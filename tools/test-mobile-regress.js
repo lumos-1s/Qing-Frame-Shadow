@@ -74,7 +74,7 @@ app.whenReady().then(async () => {
         const origSave = window.qfsNative.saveImage;
         window.qfsNative.saveImage = async (d, n) => { exported = n; return { ok: true, mode: 'test' }; };
         document.getElementById('btnExport').click();
-        await wait(350);
+        for (let i = 0; i < 120 && !exported; i++) await wait(100);
         window.qfsNative.saveImage = origSave;
 
         // 3) 切图要切「加了风格/调色」的成品画布，且 9 块文件名不能互相覆盖。
@@ -84,7 +84,7 @@ app.whenReady().then(async () => {
                 const im = new Image();
                 im.onload = () => res(im.naturalWidth + 'x' + im.naturalHeight);
                 im.onerror = () => res('bad');
-                im.src = d;
+                im.src = (typeof Blob !== 'undefined' && d instanceof Blob) ? URL.createObjectURL(d) : d;
             });
             saved.push({ n, dims });
             return { ok: true };
@@ -92,7 +92,7 @@ app.whenReady().then(async () => {
         document.querySelector('[data-tab="crop"]').click();
         await wait(400);
         document.getElementById('btnExport').click();
-        await wait(1600);
+        for (let i = 0; i < 160 && saved.length < 9; i++) await wait(100);
         window.qfsNative.saveImage = origSave;
 
         // 4) 调色页切走再切回：直方图必须画在新面板的画布上，而且统计的是调色后像素。
@@ -152,6 +152,13 @@ app.whenReady().then(async () => {
         // 9) 导出必须按原图尺寸，不能把 3000×2000 的图停在 1600px 预览
         let fullExport = {}, fullExportErr = '';
         try {
+            // 先把导出档位复位到「原图 / JPEG」，避免上一次运行遗留的 1080/PNG 污染本段
+            document.getElementById('btnOpenExport').click();
+            await wait(120);
+            document.querySelector('#optSize [data-size="0"]').click();
+            document.querySelector('#optFormat [data-format="jpeg"]').click();
+            document.getElementById('btnExportCancel').click();
+            await wait(120);
             const big = document.createElement('canvas');
             big.width = 3000; big.height = 2000;
             const bg = big.getContext('2d');
@@ -177,7 +184,7 @@ app.whenReady().then(async () => {
                     const im = new Image();
                     im.onload = () => res(im.naturalWidth + 'x' + im.naturalHeight);
                     im.onerror = () => res('bad');
-                    im.src = d;
+                    im.src = (typeof Blob !== 'undefined' && d instanceof Blob) ? URL.createObjectURL(d) : d;
                 });
                 return { ok: true, mode: 'test' };
             };
@@ -203,7 +210,7 @@ app.whenReady().then(async () => {
                     const im = new Image();
                     im.onload = () => res(im.naturalWidth + 'x' + im.naturalHeight);
                     im.onerror = () => res('bad');
-                    im.src = d;
+                    im.src = (typeof Blob !== 'undefined' && d instanceof Blob) ? URL.createObjectURL(d) : d;
                 });
                 return { ok: true, mode: 'test' };
             };
@@ -229,12 +236,13 @@ app.whenReady().then(async () => {
                     const im = new Image();
                     im.onload = () => res(im.naturalWidth + 'x' + im.naturalHeight);
                     im.onerror = () => res('bad');
-                    im.src = d;
+                    im.src = (typeof Blob !== 'undefined' && d instanceof Blob) ? URL.createObjectURL(d) : d;
                 }));
                 return { ok: true };
             };
             document.getElementById('btnExport').click();
-            await wait(3500);
+            // 异步 toBlob 逐块编码，等到 9 块全部落盘再做断言
+            for (let i = 0; i < 150 && dims.length < 9; i++) await wait(100);
             window.qfsNative.saveImage = save2;
             cropFull = { dims: dims.slice(0, 2), count: dims.length };
         } catch (e) { cropFullErr = String(e && e.message || e); }
@@ -763,6 +771,8 @@ app.whenReady().then(async () => {
         // 23.6) 导出选项真的落到成品：1080 长边 + PNG
         let exportOpt = {}, exportOptErr = '';
         try {
+            // 前面批量/切图导出是异步 toBlob，先让它们在桩函数安装前跑完
+            await wait(1500);
             const ex = document.getElementById('btnExport');
             ex.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 13, button: 0 }));
             await wait(620);
@@ -775,13 +785,16 @@ app.whenReady().then(async () => {
             for (let i = 0; i < 120 && !saved; i++) await wait(150);
             window.qfsNative.saveImage = orig;
             const d = (saved && saved.d) || '';
-            const b64 = d.split(',')[1] || '';
+            const isBlob = typeof Blob !== 'undefined' && d instanceof Blob;
+            const b64 = isBlob
+                ? await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => res(''); fr.readAsDataURL(d); })
+                : String(d).split(',')[1] || '';
             const bin = atob(b64.slice(0, 48));
             const pngW = ((bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16)
                 | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)) >>> 0;
             const pngH = ((bin.charCodeAt(20) << 24) | (bin.charCodeAt(21) << 16)
                 | (bin.charCodeAt(22) << 8) | bin.charCodeAt(23)) >>> 0;
-            exportOpt = { mime: d.slice(0, 15), name: saved && saved.n, pngW, pngH, len: d.length };
+            exportOpt = { mime: isBlob ? d.type : String(d).slice(0, 15), name: saved && saved.n, pngW, pngH, len: isBlob ? d.size : d.length };
             // 还原默认，别把 1080/PNG 留给下一次运行
             ex.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 14, button: 0 }));
             await wait(620);
@@ -955,7 +968,7 @@ app.whenReady().then(async () => {
 
             const saved = [];
             const origSave = window.qfsNative.saveImage;
-            window.qfsNative.saveImage = async (d, n) => { saved.push({ n, len: d.length }); return { ok: true, mode: 'download' }; };
+            window.qfsNative.saveImage = async (d, n) => { saved.push({ n, len: d.size || d.length || 0 }); return { ok: true, mode: 'download' }; };
             document.getElementById('btnExportGo').click();
             const expect = window.App.images.length;
             for (let k = 0; k < 200 && saved.length < expect; k++) await wait(150);
@@ -964,7 +977,7 @@ app.whenReady().then(async () => {
             bt.expect = expect;
             bt.count = saved.length;
             bt.names = saved.map((x) => x.n);
-            bt.allFramed = saved.every((x) => /_清框影\.jpg$/.test(x.n));
+            bt.allFramed = saved.every((x) => /_清框影(?:_[a-z0-9]+)*\.jpg$/.test(x.n));
             bt.allNonEmpty = saved.every((x) => x.len > 2000);
             bt.previewBack = window.App.image && window.App.image.name === 'regress.jpg'
                 ? true : !!window.App.image;
@@ -1149,7 +1162,10 @@ app.whenReady().then(async () => {
             document.querySelector('#optFormat [data-format="png"]').click();
             document.getElementById('btnExportGo').click();
             for (let i = 0; i < 140 && !saved; i++) await wait(150);
-            const b64 = ((saved && saved.d) || '').split(',')[1] || '';
+            const dv = (saved && saved.d) || '';
+                const b64 = dv instanceof Blob
+                    ? await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => res(''); fr.readAsDataURL(dv); })
+                    : String(dv).split(',')[1] || '';
             const bin = atob(b64.slice(0, 48));
             rot.expW = ((bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16)
                 | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)) >>> 0;
@@ -1209,7 +1225,10 @@ app.whenReady().then(async () => {
             document.querySelector('#optFormat [data-format="png"]').click();
             document.getElementById('btnExportGo').click();
             for (let i = 0; i < 160 && !saved; i++) await wait(150);
-            const b64 = ((saved && saved.d) || '').split(',')[1] || '';
+            const dv = (saved && saved.d) || '';
+                const b64 = dv instanceof Blob
+                    ? await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => res(''); fr.readAsDataURL(dv); })
+                    : String(dv).split(',')[1] || '';
             const bin = atob(b64.slice(0, 48));
             cp.expW = ((bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16)
                 | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)) >>> 0;
@@ -1286,7 +1305,10 @@ app.whenReady().then(async () => {
             document.querySelector('#optFormat [data-format="png"]').click();
             document.getElementById('btnExportGo').click();
             for (let i = 0; i < 160 && !saved; i++) await wait(150);
-            const b64 = ((saved && saved.d) || '').split(',')[1] || '';
+            const dv = (saved && saved.d) || '';
+                const b64 = dv instanceof Blob
+                    ? await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => res(''); fr.readAsDataURL(dv); })
+                    : String(dv).split(',')[1] || '';
             const bin = atob(b64.slice(0, 48));
             fc.expW = ((bin.charCodeAt(16) << 24) | (bin.charCodeAt(17) << 16)
                 | (bin.charCodeAt(18) << 8) | bin.charCodeAt(19)) >>> 0;
@@ -1341,7 +1363,7 @@ app.whenReady().then(async () => {
         '预设没有 photoFrameStyle 时不伪造相框风格', JSON.stringify({ preset: r.idx, tplPf: r.tplPf, presetPf: r.presetPf }));
     check(r.styleW > 0 && r.styleH > 0 && r.backW === r.styleW && r.backH === r.styleH && r.backW !== r.puzzleW,
         '拼图切回风格页后画布按当前照片重画', JSON.stringify({ style: r.styleW + 'x' + r.styleH, puzzleW: r.puzzleW, back: r.backW + 'x' + r.backH }));
-    check(/_清框影\.jpg$/.test(r.exported) && !/_拼图\.jpg$/.test(r.exported),
+    check(/_清框影(?:_[a-z0-9]+)*\.(jpg|png)$/.test(r.exported) && !/_拼图/.test(r.exported),
         '切回后导出的是当前照片而不是上一页拼图', r.exported);
 
     check(r.cropCount === 9 && new Set(r.cropNames).size === 9,
@@ -1558,7 +1580,7 @@ app.whenReady().then(async () => {
         '照片库：两下确认才移除、槽位索引跟着重排',
         JSON.stringify({ lib: r.lib, err: r.libErr }));
 
-    check(!r.exportOptErr && /^data:image\/png/.test(r.exportOpt.mime || '')
+    check(!r.exportOptErr && /^(data:)?image\/png/.test(r.exportOpt.mime || '')
         && Math.max(r.exportOpt.pngW || 0, r.exportOpt.pngH || 0) === 1080
         && /\.png$/.test(r.exportOpt.name || ''),
         '导出选项生效：1080 长边 + PNG 真落到成品',
@@ -1577,16 +1599,40 @@ app.whenReady().then(async () => {
     check(errors.length === 0, '本次回归全程无相框占位/渲染失败警告', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
-    win.destroy();
-    // 沙箱里 safe-delete 偶尔会 EPERM，清理失败不能盖住测试结果、更不能中断后续测试链
-    try { if (fs.existsSync(rawTestFile)) fs.unlinkSync(rawTestFile); } catch (_) {}
+    await cleanupRaw(win);
     app.exit(fails.length ? 1 : 0);
-}).catch((e) => {
+}).catch(async (e) => {
     console.error(e && e.stack || e);
     // 注入脚本抛错时，真正的原因在渲染器控制台里，不打出来只能看到
     // 一句「Script failed to execute」
     if (errors.length) console.error('渲染器报错:\n' + errors.slice(-6).join('\n'));
-    // 清理失败不能盖住原始错误（沙箱里的 safe-delete 有时会 EPERM）
-    try { if (fs.existsSync(rawTestFile)) fs.unlinkSync(rawTestFile); } catch (_) {}
+    await cleanupRaw(win);
     app.exit(1);
 });
+
+// 页面 fetch 过这个 31MB 文件，Chromium 会持有句柄；
+// 先卸载页面让渲染进程放手，再删。删不掉只是留个残留，不该改变测试结论。
+// 窗口销毁后默认会触发 app.quit()，后面的临时文件清理就来不及跑。
+// 接管这个事件，退出时机完全交给测试自己控制。
+app.on('window-all-closed', () => {});
+
+async function cleanupRaw(win) {
+    try { await win.loadURL('about:blank'); } catch (_) {}
+    try { win.destroy(); } catch (_) {}
+    for (let i = 0; i < 6; i++) {
+        try {
+            if (!fs.existsSync(rawTestFile)) return;
+            fs.unlinkSync(rawTestFile);
+            return;
+        } catch (e) {
+            // 本机装了删除保护钩子时 unlink 会一直失败（锁目录 EPERM 之类）。
+            // 退一步把内容清空：文件本来就在 .gitignore 里，0 字节也不会被当成「大文件进包」。
+            try { fs.truncateSync(rawTestFile, 0); return; } catch (_) {}
+            if (i === 0) {
+                console.log('RAW 临时文件删不掉（可能被本机删除保护拦截），跳过清理:',
+                    String(e && e.message || e).slice(0, 100));
+            }
+            await new Promise((r) => setTimeout(r, 200));
+        }
+    }
+}

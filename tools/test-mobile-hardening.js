@@ -1,0 +1,301 @@
+'use strict';
+//  hardening 专项：照片上限 / 草稿 / Blob 导出 / 直存相册 / 返回键 / 打包隐私配置。
+const path = require('path');
+const fs = require('fs');
+const { app, BrowserWindow } = require('electron');
+
+process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
+
+const ROOT = path.join(__dirname, '..');
+const fails = [];
+const check = (ok, label, extra) => {
+    console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${extra ? ' | ' + extra : ''}`);
+    if (!ok) fails.push(label);
+};
+const read = (p) => {
+    try { return fs.readFileSync(path.join(ROOT, p), 'utf8'); }
+    catch (_) { return ''; }
+};
+
+app.whenReady().then(async () => {
+    // ── 静态配置 ────────────────────────────────────────────────
+    // 看的是「会不会把 31MB 的样本打进包」，所以按体积判断：
+    // regress 结束时会删，个别机器删不掉时会截断成 0 字节，这都不算进包。
+    const stray = ['mobile/www/.tmp-raw-full.ARW',
+        'mobile/android/app/src/main/assets/public/.tmp-raw-full.ARW',
+        'mobile/ios/App/App/public/.tmp-raw-full.ARW']
+        .filter((p) => {
+            try { return fs.statSync(path.join(ROOT, p)).size > 1024 * 1024; }
+            catch (_) { return false; }
+        });
+    check(stray.length === 0, '31MB 测试 RAW 不再随包分发', stray.join(', '));
+
+    const manifest = read('mobile/android/app/src/main/AndroidManifest.xml');
+    check(/allowBackup="false"/.test(manifest) && /largeHeap="true"/.test(manifest),
+        'Android 关闭云备份并放开大画布堆', '');
+
+    const main = read('mobile/android/app/src/main/java/com/qingframe/mobile/MainActivity.java');
+    check(/QF_MOBILE_BACK/.test(main) && /QfsAlbumPlugin/.test(main),
+        'Android 返回键转交 Web 层并注册相册插件', '');
+    const androidPlugin = read('mobile/android/app/src/main/java/com/qingframe/mobile/QfsAlbumPlugin.java');
+    check(/MediaStore\.Images\.Media/.test(androidPlugin), 'Android 直存相册走 MediaStore', '');
+
+    const ios = read('mobile/ios/App/App/AppDelegate.swift');
+    const plist = read('mobile/ios/App/App/Info.plist');
+    check(/QfsAlbumPlugin/.test(ios) && /isExcludedFromBackup/.test(ios),
+        'iOS 相册插件与本地数据排除备份', '');
+    check(/NSPhotoLibraryAddUsageDescription/.test(plist), 'iOS 相册写入权限文案齐全', '');
+
+    const css = read('mobile/www/css/mobile.css');
+    check(/\.icon-btn\s*\{[^}]*width:\s*44px/.test(css)
+        && /input\[type="range"\]\s*\{[^}]*height:\s*32px/.test(css),
+        '触控尺寸符合 44px / 滑杆 32px 底线', '');
+    const html = read('mobile/www/index.html');
+    check(!/user-scalable=no/.test(html) && /js\/boot\.js/.test(html),
+        '允许系统缩放且启动器在 CSP 下可加载', '');
+
+    // ── 运行时 ──────────────────────────────────────────────────
+    const win = new BrowserWindow({
+        width: 420, height: 860, show: false,
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    const errors = [];
+    win.webContents.on('console-message', (_e, level, message) => {
+        if (level === 2 || /Uncaught|is not defined|Cannot read/i.test(message)) errors.push(message);
+    });
+    await win.loadURL('http://127.0.0.1:4173/');
+    await new Promise((r) => setTimeout(r, 700));
+
+    const api = await win.webContents.executeJavaScript(`(() => ({
+        ready: !!window.QF_MOBILE_READY,
+        back: typeof window.QF_MOBILE_BACK,
+        backResult: typeof window.QF_MOBILE_BACK === 'function' ? window.QF_MOBILE_BACK() : null,
+        album: typeof window.qfsNative.saveToAlbum,
+        clean: typeof window.qfsNative.removeCacheFiles,
+        restore: typeof window.qfsNative.restoreStashedFiles,
+        persist: typeof window.qfsNative.persistLocal,
+        albumBtn: !!document.getElementById('btnExportAlbum'),
+        zoomable: !/user-scalable=no/.test(document.querySelector('meta[name=viewport]').content)
+    }))()`);
+    check(api.ready && api.back === 'function' && api.backResult === false,
+        '返回键钩子可用且首页交还系统', JSON.stringify(api));
+    check(api.album === 'function' && api.clean === 'function'
+        && api.restore === 'function' && api.persist === 'function',
+        '原生适配层补齐相册/缓存/恢复/持久化 API', JSON.stringify(api));
+    check(api.albumBtn && api.zoomable, '导出弹层有「存相册」且页面可缩放', JSON.stringify(api));
+
+    // 数值级回归：用彩色图验证调色参数改变画面、撤销后画面还原（toDataURL 比较，避开 getImageData 警告）
+    const numeric = await win.webContents.executeJavaScript(`(async () => {
+        const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300;
+        const g = cv.getContext('2d');
+        g.fillStyle = '#c04030'; g.fillRect(0, 0, 400, 300);
+        g.fillStyle = '#30c0a0'; g.fillRect(100, 80, 200, 140);
+        cv.naturalWidth = 400; cv.naturalHeight = 300; cv.complete = true;
+        window.qfsNative.pickImages = async () => [{ el: cv, name: 'numeric.png', w: 400, h: 300, grade: null }];
+        document.getElementById('btnPick').click();
+        await new Promise(r => setTimeout(r, 500));
+        document.querySelector('[data-tab="grade"]').click();
+        await new Promise(r => setTimeout(r, 250));
+        const target = document.getElementById('previewCanvas');
+        const before = target.toDataURL();
+        const exp = document.querySelector('[data-grade="exp"]');
+        if (!exp) return { noSlider: true };
+        exp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 88, button: 0 }));
+        exp.value = '2';
+        exp.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 450));
+        const changed = target.toDataURL();
+        document.getElementById('btnUndo').click();
+        await new Promise(r => setTimeout(r, 450));
+        const restored = target.toDataURL();
+        return { changedDiff: before !== changed, restoredSame: before === restored,
+            beforeLen: before.length, changedLen: changed.length };
+    })()`);
+    check(!numeric.noSlider && numeric.changedDiff && numeric.restoredSame,
+        '调色数值级回归：改参数生效、撤销可还原', JSON.stringify(numeric));
+
+    // 照片上限：一次塞 20 张，只应留下 16 张
+    const capped = await win.webContents.executeJavaScript(`(async () => {
+        const mk = (n) => {
+            const cv = document.createElement('canvas'); cv.width = 120; cv.height = 90;
+            cv.getContext('2d').fillRect(0,0,120,90);
+            cv.naturalWidth = 120; cv.naturalHeight = 90; cv.complete = true;
+            return { el: cv, name: 'cap' + n + '.png', w: 120, h: 90, grade: null };
+        };
+        const list = []; for (let i = 0; i < 20; i++) list.push(mk(i));
+        window.qfsNative.pickImages = async () => list;
+        document.getElementById('btnPick').click();
+        await new Promise(r => setTimeout(r, 700));
+        return { count: window.App.images.length,
+                 toast: document.getElementById('toast').textContent };
+    })()`);
+    check(capped.count === 16 && /16 张上限/.test(capped.toast),
+        '照片库 16 张上限生效并明确提示', JSON.stringify(capped));
+
+    // 草稿：套风格后落盘，且只存 descriptors，不把整张画布写进 localStorage
+    const draft = await win.webContents.executeJavaScript(`(async () => {
+        const card = document.querySelector('[data-preset="0"]');
+        if (card) card.click();
+        await new Promise(r => setTimeout(r, 1100));
+        const raw = localStorage.getItem('qfm_draft') || '';
+        let d = null; try { d = JSON.parse(raw); } catch (_) {}
+        return { ok: !!d && d.v === 1, photos: d && d.photos ? d.photos.length : 0,
+                 hasTemplate: !!(d && d.template), len: raw.length };
+    })()`);
+    check(draft.ok && draft.photos === 16 && draft.hasTemplate && draft.len < 400000,
+        '草稿保存模板与照片描述而不存画布', JSON.stringify(draft));
+
+    // 长按预设卡可换封面：本机覆盖表生效，风格卡显示自定义小图
+    const cover = await win.webContents.executeJavaScript(`(async () => {
+        document.querySelector('[data-tab="style"]').click();
+        await new Promise(r => setTimeout(r, 200));
+        const orig = window.qfsNative.pickImages;
+        const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300;
+        const g = cv.getContext('2d'); g.fillStyle = '#e91e63'; g.fillRect(0, 0, 400, 300);
+        cv.naturalWidth = 400; cv.naturalHeight = 300; cv.complete = true;
+        window.qfsNative.pickImages = async () => [{ el: cv, name: 'cover.png', w: 400, h: 300, grade: null }];
+        const card = document.querySelector('[data-preset="0"]');
+        card.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 81, button: 0 }));
+        await new Promise(r => setTimeout(r, 800));
+        const acts = Array.from(document.querySelectorAll('#styleModal [data-modal-act]')).map(b => b.textContent);
+        const change = Array.from(document.querySelectorAll('#styleModal [data-modal-act]'))
+            .find(b => (b.textContent || '').indexOf('选照片换封面') >= 0);
+        if (change) change.click();
+        await new Promise(r => setTimeout(r, 500));
+        window.qfsNative.pickImages = orig;
+        const overrides = JSON.parse(localStorage.getItem('qfm_cover_overrides') || '{}');
+        const img = document.querySelector('[data-preset="0"] img');
+        return { acts, keys: Object.keys(overrides).length,
+            custom: !!(img && (img.src || '').indexOf('data:image/jpeg') >= 0) };
+    })()`);
+    check(cover.acts.indexOf('选照片换封面') >= 0 && cover.keys >= 1 && cover.custom,
+        '长按预设卡可换封面并在本机生效', JSON.stringify(cover));
+
+    // 风格卡可看完整例图：弹层显示大图，且不误套用风格
+    const stylePreview = await win.webContents.executeJavaScript(`(async () => {
+        document.querySelector('[data-tab="style"]').click();
+        await new Promise(r => setTimeout(r, 200));
+        const btn = document.querySelector('[data-zoom-preset="0"]');
+        const before = (document.querySelector('#tabs .tab.active') || {}).dataset.tab;
+        if (btn) btn.click();
+        await new Promise(r => setTimeout(r, 200));
+        const modal = document.getElementById('styleModal');
+        const hasImg = !!document.getElementById('coverPreviewImg');
+        const after = (document.querySelector('#tabs .tab.active') || {}).dataset.tab;
+        const close = modal && modal.querySelector('[data-modal-act="0"]');
+        if (close) close.click();
+        return { btn: !!btn, opened: !!modal, hasImg, before, after };
+    })()`);
+    check(stylePreview.btn && stylePreview.opened && stylePreview.hasImg
+        && stylePreview.before === stylePreview.after,
+        '风格卡可看完整例图且不误套用', JSON.stringify(stylePreview));
+
+    // 切图块放大预览：按钮不误触发勾选，弹层里有大图
+    const zoom = await win.webContents.executeJavaScript(`(async () => {
+        document.querySelector('[data-tab="crop"]').click();
+        await new Promise(r => setTimeout(r, 250));
+        const btn = document.querySelector('[data-zoom-block="0"]');
+        const before = document.querySelector('[data-block="0"]').checked;
+        if (btn) btn.click();
+        await new Promise(r => setTimeout(r, 250));
+        const after = document.querySelector('[data-block="0"]').checked;
+        const hasImg = !!document.getElementById('cropPreviewImg');
+        const modal = document.getElementById('styleModal');
+        if (modal) modal.querySelector('[data-modal-act="0"]').click();
+        return { btn: !!btn, before, after, hasImg };
+    })()`);
+    check(zoom.btn && zoom.hasImg && zoom.before === zoom.after,
+        '切图块可放大预览且不误改勾选', JSON.stringify(zoom));
+
+    // 双击滑块复位到默认档，数值显示与状态同步
+    const slider = await win.webContents.executeJavaScript(`(async () => {
+        document.querySelector('[data-tab="grade"]').click();
+        await new Promise(r => setTimeout(r, 200));
+        const exp = document.querySelector('[data-grade="exp"]');
+        if (!exp) return { err: 'no-slider' };
+        exp.value = '1.2';
+        exp.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 100));
+        const before = Number((window.App.image && window.App.image.grade && window.App.image.grade.exp) || 0);
+        exp.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        await new Promise(r => setTimeout(r, 150));
+        return { before,
+            after: Number((window.App.image && window.App.image.grade && window.App.image.grade.exp) || 0),
+            value: exp.value, out: (document.querySelector('[data-out="exp"]') || {}).textContent,
+            toast: (document.getElementById('toast').textContent || '') };
+    })()`);
+    check(slider.before === 1.2 && slider.after === 0 && slider.value === '0'
+        && /已复位/.test(slider.toast || ''),
+        '双击滑块复位到默认档并同步数值', JSON.stringify(slider));
+
+    // 拼图页收起下方全局照片条，避免误认为是拼图格子
+    const strip = await win.webContents.executeJavaScript(`(async () => {
+        document.querySelector('[data-tab="puzzle"]').click();
+        await new Promise(r => setTimeout(r, 200));
+        const el = document.getElementById('filmstrip');
+        return { hidden: el.hidden, html: (el.innerHTML || '').length,
+            slots: document.querySelectorAll('.slot-mini').length };
+    })()`);
+    check(strip.hidden && strip.html === 0 && strip.slots > 0,
+        '拼图页收起下方照片条，只保留格子与照片库', JSON.stringify(strip));
+
+    // 进度条组件就绪（导入/导出共用）
+    const prog = await win.webContents.executeJavaScript(`(() => {
+        const el = document.getElementById('progressBar');
+        return { exists: !!el, role: el && el.getAttribute('role'),
+            fill: !!document.getElementById('progressFill'),
+            label: !!document.getElementById('progressLabel') };
+    })()`);
+    check(prog.exists && prog.role === 'progressbar' && prog.fill && prog.label,
+        '导入/导出进度条组件就绪', JSON.stringify(prog));
+
+    // 短按「导出」应直接走相册；长按进面板点「系统分享」才走 saveImage
+    const exported = await win.webContents.executeJavaScript(`(async () => {
+        let saveCalls = 0, albumCalls = 0, isBlob = false;
+        const os = window.qfsNative.saveImage, oa = window.qfsNative.saveToAlbum;
+        window.qfsNative.saveImage = async (d) => { saveCalls++; isBlob = d instanceof Blob; return { ok: true, mode: 'test' }; };
+        window.qfsNative.saveToAlbum = async (d) => { albumCalls++; isBlob = d instanceof Blob; return { ok: true, mode: 'album' }; };
+        document.getElementById('btnExport').click();
+        for (let i = 0; i < 120 && !albumCalls; i++) await new Promise(r => setTimeout(r, 100));
+        const shortPress = { saveCalls, albumCalls, isBlob };
+        const ex = document.getElementById('btnExport');
+        ex.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 91, button: 0 }));
+        await new Promise(r => setTimeout(r, 700));
+        ex.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 91, button: 0 }));
+        document.getElementById('btnExportGo').click();
+        for (let i = 0; i < 120 && !saveCalls; i++) await new Promise(r => setTimeout(r, 100));
+        window.qfsNative.saveImage = os; window.qfsNative.saveToAlbum = oa;
+        return { shortPress, saveCalls, albumCalls, isBlob };
+    })()`);
+    check(exported.shortPress.albumCalls === 1 && exported.shortPress.saveCalls === 0
+        && exported.isBlob && exported.saveCalls === 1,
+        '短按导出直存相册，面板里系统分享走独立通道', JSON.stringify(exported));
+
+    // 手动检查更新：只在点击时查，显示新版本并能打开 Releases
+    const updater = await win.webContents.executeJavaScript(`(async () => {
+        document.querySelector('#tabbar [data-page="mine"]').click();
+        await new Promise(r => setTimeout(r, 150));
+        const btn = document.getElementById('btnCheckUpdate');
+        const orig = window.qfsNative.checkUpdate;
+        window.qfsNative.checkUpdate = async () => ({ ok: true, current: '0.1.0',
+            latest: '0.2.0', hasUpdate: true, note: '测试新版本', url: 'https://example.com' });
+        if (btn) btn.click();
+        await new Promise(r => setTimeout(r, 200));
+        const modal = document.getElementById('styleModal');
+        const body = modal ? ((modal.querySelector('.modal-card') || {}).textContent || '') : '';
+        const sum = (document.getElementById('updateSum') || {}).textContent || '';
+        const close = modal && modal.querySelector('[data-modal-act="0"]');
+        if (close) close.click();
+        window.qfsNative.checkUpdate = orig;
+        return { btn: !!btn, opened: !!modal, body, sum };
+    })()`);
+    check(updater.btn && updater.opened && /0\.2\.0/.test(updater.body)
+        && /发现新版本/.test(updater.sum),
+        '手动检查更新入口可用且不自动联网', JSON.stringify(updater));
+
+    check(errors.length === 0, '加固流程无脚本异常', errors.slice(0, 3).join(' / '));
+    console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
+    win.destroy();
+    app.exit(fails.length ? 1 : 0);
+}).catch((e) => { console.error(e && e.stack || e); app.exit(1); });

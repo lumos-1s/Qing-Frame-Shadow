@@ -12,6 +12,8 @@
     let selectedKeys = new Set();
     let draftLogoText = '';
     let info = {};
+    // 分边边距正在编辑哪一条：all | top | bottom | left | right
+    let edgeTarget = 'all';
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -54,6 +56,77 @@
             : (Number((t.baseMargin || {}).bgBlurEnable) || 0) === 1;
     }
 
+    // 分边边距：引擎按 baseMargin.marginTop/Bottom/Left/Right 画，
+    // 桌面一直只有「整体百分比」一个滑杆，想做「拍立得下边留白更多」只能改预设。
+    // 这里把四边拆开，直接写绝对值（px），同时把 ref* 跟着改，
+    // 免得回头拖整体百分比时被旧基准拉回去。
+    function edgeVals(t) {
+        const m = t.baseMargin || (t.baseMargin = {});
+        return {
+            top: Math.round(num(m.marginTop, 0)),
+            bottom: Math.round(num(m.marginBottom, 0)),
+            left: Math.round(num(m.marginLeft, 0)),
+            right: Math.round(num(m.marginRight, 0))
+        };
+    }
+    function edgeCur(t) {
+        const v = edgeVals(t);
+        return edgeTarget === 'all' ? v.top : (v[edgeTarget] || 0);
+    }
+    function setEdge(t, val) {
+        const m = t.baseMargin || (t.baseMargin = {});
+        const v = Math.max(0, Math.round(val));
+        if (edgeTarget === 'all') {
+            m.marginTop = m.marginBottom = m.marginLeft = m.marginRight = v;
+            m.refTop = m.refBottom = m.refLeft = m.refRight = v;
+        } else {
+            const suf = edgeTarget.charAt(0).toUpperCase() + edgeTarget.slice(1);
+            m['margin' + suf] = v;
+            m['ref' + suf] = v;
+        }
+        // 已按绝对值摆好，再乘一次比例会翻倍
+        m.globalMargin = 1;
+    }
+    function edgeRowHtml(t) {
+        const v = edgeVals(t);
+        const chips = [['all', '全部'], ['top', '上'], ['bottom', '下'], ['left', '左'], ['right', '右']]
+            .map(([k, label]) => `<button type="button" class="edge-chip${k === edgeTarget ? ' active' : ''}"`
+                + ` data-edge="${k}">${label}${k === 'all' ? '' : `<b>${v[k]}</b>`}</button>`).join('');
+        return `<div class="ctl-row ctl-row-first"><label>边距大小</label></div>`
+            + `<div class="edge-chips">${chips}</div>`
+            + `<div class="ctl-row edge-slider-row"><input type="range" id="edgeSlider" min="0" max="400" step="1"`
+            + ` value="${edgeCur(t)}"><output id="edgeOut">${edgeCur(t)}</output></div>`
+            + `<p class="ctl-hint">点「全部」四边同时改；选上/下/左/右只调那一条</p>`;
+    }
+    function bindEdge(panel, onChange) {
+        const slider = panel.querySelector('#edgeSlider');
+        if (!slider) return;
+        const out = panel.querySelector('#edgeOut');
+        panel.querySelectorAll('[data-edge]').forEach((b) => {
+            b.addEventListener('click', () => {
+                edgeTarget = b.dataset.edge;
+                panel.querySelectorAll('[data-edge]').forEach((x) => {
+                    x.classList.toggle('active', x.dataset.edge === edgeTarget);
+                });
+                const cur = edgeCur(tmpl);
+                slider.value = cur;
+                if (out) out.textContent = cur;
+            });
+        });
+        slider.addEventListener('input', () => {
+            const v = Number(slider.value);
+            setEdge(tmpl, v);
+            if (out) out.textContent = v;
+            const vals = edgeVals(tmpl);
+            panel.querySelectorAll('[data-edge]').forEach((x) => {
+                const k = x.dataset.edge;
+                const bEl = k === 'all' ? null : x.querySelector('b');
+                if (bEl) bEl.textContent = vals[k];
+            });
+            onChange();
+        });
+    }
+
     function layerOf(t) {
         const list = t.layerList || (t.layerList = []);
         let l = list.find((x) => x && x.visible !== false);
@@ -74,7 +147,9 @@
         const sg = l.shadowGlowConfig || (l.shadowGlowConfig = {});
         const set = (fn) => (v) => fn(v, t);
         return [
-            { g: 'basic', label: '边距大小', type: 'range', min: 20, max: 200, step: 5, unit: '%',
+            // 相框风格只认 globalMargin 比例，摆不了分边；图层/卡片才是四边独立
+            { g: 'basic', label: '边距大小', type: isFrameTpl(t) ? 'range' : 'edge',
+              min: 20, max: 200, step: 5, unit: '%', tpl: t,
               only: 'rowGlobalMargin',
               value: Math.round((m.globalMargin == null ? 1 : m.globalMargin) * 100),
               set: set((v, o) => applyGlobalMargin(o, v / 100)) },
@@ -600,6 +675,7 @@
     function rowHtml(c) {
         const id = c.id;
         let input = '';
+        if (c.type === 'edge') return edgeRowHtml(c.tpl);
         if (c.type === 'range') {
             const shown = (c.label === '参数字号' && Number(c.value) === 0) ? '自动' : c.value + (c.unit || '');
             input = `<input type="range" data-ctl="${id}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}">`
@@ -729,6 +805,7 @@
             if (window.StyleParams && window.StyleParams.reset) window.StyleParams.reset(tmpl, style);
             onRebuild();
         });
+        bindEdge(panel, onChange);
         const add = panel.querySelector('#btnAddText');
         if (add) add.addEventListener('click', () => { addText(tmpl); onRebuild(); });
         const del = panel.querySelector('#btnDeleteText');

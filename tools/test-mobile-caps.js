@@ -61,10 +61,8 @@ app.whenReady().then(async () => {
                 .map(x => x.textContent.trim());
             const hash = () => {
                 const cv = document.getElementById('previewCanvas');
-                const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
-                let s = 0;
-                for (let i = 0; i < d.length; i += 401) s = (s * 31 + d[i]) % 1000000007;
-                return s;
+                // 纯色测试图上按像素抽样会得到一样的哈希，直接比整幅编码更可靠
+                return cv.width + 'x' + cv.height + ':' + cv.toDataURL('image/png').length;
             };
             const toggleBlur = async (on) => {
                 const row = Array.from(document.querySelectorAll('#panel .ctl-row')).find((x) => {
@@ -162,6 +160,68 @@ app.whenReady().then(async () => {
             await openEdit('text');
             out.cyberTextLabels = labels();
             out.cyberTextGroups = groups();
+
+            // 6) 分边边距：图层模板可以只调一条边，拖了要真改画布
+            await apply('NOMO复古相机');
+            await openEdit('border');
+            const chips = Array.from(document.querySelectorAll('#panel [data-edge]'));
+            out.edgeChips = chips.map((x) => x.dataset.edge);
+            out.edgeLabels = chips.map((x) => x.textContent.replace(/\\s+/g, ''));
+            const h0 = hash();
+            const m0 = Object.assign({}, window.App.template.baseMargin || {});
+            const downChip = chips.find((x) => x.dataset.edge === 'bottom');
+            if (downChip) {
+                downChip.click();
+                await wait(120);
+                const sl = document.getElementById('edgeSlider');
+                out.edgeSliderStart = sl ? Number(sl.value) : -1;
+                sl.value = 160;
+                sl.dispatchEvent(new Event('input', { bubbles: true }));
+                await wait(600);
+                const m1 = window.App.template.baseMargin || {};
+                out.edgeAfterOne = [Number(m1.marginTop), Number(m1.marginBottom), Number(m1.marginLeft)];
+                out.edgeOneChanged = hash() !== h0;
+                out.edgeChipText = (document.querySelector('#panel [data-edge="bottom"] b') || {}).textContent;
+                // 「全部」：四边一起拉到同一个值
+                const allChip = chips.find((x) => x.dataset.edge === 'all');
+                allChip.click();
+                await wait(120);
+                sl.value = 90;
+                sl.dispatchEvent(new Event('input', { bubbles: true }));
+                await wait(340);
+                const m2 = window.App.template.baseMargin || {};
+                out.edgeAll = [Number(m2.marginTop), Number(m2.marginBottom), Number(m2.marginLeft), Number(m2.marginRight)];
+                out.edgeGlobal = Number(m2.globalMargin);
+            }
+            out.edgeBase = [Number(m0.marginTop), Number(m0.marginBottom)];
+
+            // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
+            await apply('NOMO复古相机');
+            await wait(300);
+            const eb = document.getElementById('exifBadge');
+            out.exifShown = !!eb && !eb.hidden && getComputedStyle(eb).display !== 'none';
+            out.exifNum0 = (document.getElementById('exifBadgeNum') || {}).textContent;
+            const r0 = eb ? eb.getBoundingClientRect() : null;
+            out.exifHitSelf = r0 ? (document.elementFromPoint(r0.x + r0.width / 2, r0.y + r0.height / 2) === eb) : false;
+            eb.click();
+            await wait(500);
+            const subBtn = document.querySelector('[data-edit-sub="text"]');
+            out.exifSub = !!subBtn && subBtn.classList.contains('active');
+            out.exifGroupOpen = Array.from(document.querySelectorAll('#panel details')).some((g) => {
+                const s = g.querySelector('summary');
+                return s && /EXIF/.test(s.textContent) && g.open;
+            });
+            const exifRow = Array.from(document.querySelectorAll('#panel .ctl-row')).find((x) => {
+                const l = x.querySelector('label');
+                return l && l.textContent.trim() === 'EXIF 参数条';
+            });
+            if (exifRow) {
+                const cb = exifRow.querySelector('input');
+                cb.checked = true;
+                cb.dispatchEvent(new Event('change', { bubbles: true }));
+                await wait(320);
+                out.exifNum1 = (document.getElementById('exifBadgeNum') || {}).textContent;
+            }
         } catch (e) { out.err = String(e && e.stack || e); }
         return out;
     })()`);
@@ -209,6 +269,23 @@ app.whenReady().then(async () => {
         && has(r.cyberTextLabels, '参数字号'),
         '赛博故障文字页：无签名与通用 EXIF 行',
         JSON.stringify({ labels: r.cyberTextLabels, groups: r.cyberTextGroups, err: r.err }));
+    check(!r.err && (r.edgeChips || []).length === 5
+        && (r.edgeLabels || []).indexOf('全部') >= 0 && (r.edgeLabels || []).some((x) => /^下/.test(x)),
+        '分边边距：五条边各一枚胶囊，全部在首位',
+        JSON.stringify({ chips: r.edgeChips, labels: r.edgeLabels, err: r.err }));
+    check(!r.err && r.edgeOneChanged && r.edgeAfterOne && r.edgeAfterOne[1] === 160
+        && r.edgeAfterOne[0] === r.edgeBase[0] && String(r.edgeChipText) === '160',
+        '分边边距：只改「下」，其余边不动且画布重绘',
+        JSON.stringify({ after: r.edgeAfterOne, base: r.edgeBase, chip: r.edgeChipText,
+            changed: r.edgeOneChanged, err: r.err }));
+    check(!r.err && Array.isArray(r.edgeAll) && r.edgeAll.join(',') === '90,90,90,90' && r.edgeGlobal === 1,
+        '分边边距：「全部」四边同值，比例复位为 1 不翻倍',
+        JSON.stringify({ all: r.edgeAll, global: r.edgeGlobal, err: r.err }));
+    check(!r.err && r.exifShown && r.exifHitSelf && r.exifNum0 === '0' && r.exifSub
+        && r.exifGroupOpen && r.exifNum1 === '1',
+        'EXIF 浮标：可点、直达文字页并展开 EXIF 分组，角标随开关更新',
+        JSON.stringify({ shown: r.exifShown, hit: r.exifHitSelf, n0: r.exifNum0,
+            sub: r.exifSub, open: r.exifGroupOpen, n1: r.exifNum1, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

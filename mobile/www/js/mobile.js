@@ -11,10 +11,39 @@
         page: 'home', homeQuery: '',
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
         filter: '全部', activeSlot: 0, importing: false, exporting: false,
-        query: '', favOnly: false, pendingDel: -1,
+        query: '', favOnly: false, pendingDel: -1, panelScroll: {},
         puzzle: { enabled: 1, layout: 'grid4', gap: 6, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff', slots: {} },
         crop: { rows: 3, cols: 3, pad: 0, offX: 0, offY: 0, picked: new Set(), blocks: [], touched: false }
     };
+
+    // 手机内存红线：每张照片常驻 1600px 代理，RAW 还有半尺寸原图。
+    // 照片库不设上限的话，连拔几十张再导出必崩；16 张覆盖绝大多数拼图场景。
+    const MAX_PHOTOS = 16;
+    // 所有本地持久化都走这层：原生端会同时镜像到 Capacitor Preferences，
+    // 避免 iOS WebView 清掉 localStorage 后「我的风格 / 收藏 / 草稿」凭空消失。
+    const Store = {
+        get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : v; } catch (_) { return d; } },
+        set(k, v) {
+            if (window.qfsNative && typeof window.qfsNative.persistLocal === 'function') {
+                window.qfsNative.persistLocal(k, String(v));
+            } else { try { localStorage.setItem(k, String(v)); } catch (_) {} }
+        },
+        remove(k) {
+            if (window.qfsNative && typeof window.qfsNative.removeLocal === 'function') {
+                window.qfsNative.removeLocal(k);
+            } else { try { localStorage.removeItem(k); } catch (_) {} }
+        }
+    };
+
+    // 非当前照片只留 160×160 缩略图；封面缓存和调色逐像素缓存是内存大头，切走就删。
+    function trimPhotoCaches(list) {
+        (list || []).forEach((im) => {
+            if (!im || im === state.image) return;
+            Object.keys(im).forEach((k) => { if (k.indexOf('_cover') === 0) delete im[k]; });
+            if (im._gradeCache) delete im._gradeCache;
+            if (typeof A.invalidateGrade === 'function') A.invalidateGrade(im);
+        });
+    }
 
     const textEditor = document.getElementById('textEditor');
     let textOrig = '';
@@ -23,8 +52,8 @@
     // 快照在「动手之前」压栈（面板 pointerdown / 元素按下 / 套预设前），
     // 拖一次滑块只算一步；撤销时跳过与当前状态相同的空步。
     const UNDO_MAX = 20;
-    const undoStack = [];
-    const redoStack = [];
+    let undoStack = [];
+    let redoStack = [];
     // ── 照片方向：把用户点的旋转/翻转记成操作序列，导出时在全尺寸上重放 ────
     // 不直接把角度写进模板：模板是「相框/文字」的容器，方向属于照片本身。
     // 代理画布旋转后按 im.base 重建，撤销就能靠操作序列回到任意一步。
@@ -430,10 +459,15 @@
         const dock = document.getElementById('historyDock');
         if (dock) dock.hidden = undoStack.length === 0 && redoStack.length === 0;
     }
+    function stepLabel() {
+        const name = state.preset && (state.preset.templateName || state.preset._fileName);
+        const tab = ({ style: '风格', edit: '版式', grade: '调色', puzzle: '拼图', crop: '切图' })[state.tab] || state.tab;
+        return `${tab}${name ? ' · ' + name : ''}`;
+    }
     function pushUndo() {
         const s = snapNow();
-        if (undoStack.length && undoStack[undoStack.length - 1] === s) return false;
-        undoStack.push(s);
+        if (undoStack.length && undoStack[undoStack.length - 1].s === s) return false;
+        undoStack.push({ s, label: stepLabel(), t: Date.now() });
         if (undoStack.length > UNDO_MAX) undoStack.shift();
         redoStack.length = 0;
         updateUndoUI();
@@ -470,10 +504,10 @@
         let s = null;
         while (undoStack.length) {
             const c = undoStack.pop();
-            if (c !== cur) { s = c; break; }
+            if (c.s !== cur) { s = c.s; break; }
         }
         if (s == null) { updateUndoUI(); hint('没有可撤销的操作'); return; }
-        redoStack.push(cur);
+        redoStack.push({ s: cur, label: stepLabel(), t: Date.now() });
         applySnap(s);
         hint('已撤销');
     }
@@ -482,20 +516,124 @@
         let s = null;
         while (redoStack.length) {
             const c = redoStack.pop();
-            if (c !== cur) { s = c; break; }
+            if (c.s !== cur) { s = c.s; break; }
         }
         if (s == null) { updateUndoUI(); hint('没有可重做的操作'); return; }
-        undoStack.push(cur);
+        undoStack.push({ s: cur, label: stepLabel(), t: Date.now() });
         applySnap(s);
         hint('已重做');
     }
-    document.getElementById('btnUndo').addEventListener('click', undo);
+
+    // 长按撤销 = 打开操作历史，可跳到任意一步（短按仍是单步撤销）
+    function openHistoryModal() {
+        const fmt = (t) => {
+            const d = new Date(t);
+            return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+        };
+        const past = undoStack.map((it, i) =>
+            `<button class="hist-item" data-hist-undo="${i}" type="button">↶ ${esc(it.label)}<small>${fmt(it.t)}</small></button>`).reverse().join('');
+        const future = redoStack.map((it, i) =>
+            `<button class="hist-item" data-hist-redo="${i}" type="button">↷ ${esc(it.label)}<small>${fmt(it.t)}</small></button>`).reverse().join('');
+        const el = openStyleModal({
+            title: '操作历史',
+            body: `<div class="hist-list">${past}${future}${past || future ? '' : '<p class="panel-note">还没有操作步骤</p>'}</div>`
+                + '<p class="panel-note">点任意一步直接跳过去，后面的步骤会进入重做列表。</p>',
+            actions: [{ label: '关闭', primary: true, onClick: () => closeStyleModal() }]
+        });
+        el.querySelectorAll('[data-hist-undo]').forEach((b) => b.addEventListener('click', () => {
+            const i = Number(b.dataset.histUndo);
+            const target = undoStack[i];
+            if (!target) return;
+            redoStack = undoStack.slice(i + 1).reverse();
+            undoStack.length = i + 1;
+            closeStyleModal();
+            applySnap(target.s);
+            hint(`已跳到「${target.label}」`);
+        }));
+        el.querySelectorAll('[data-hist-redo]').forEach((b) => b.addEventListener('click', () => {
+            const i = Number(b.dataset.histRedo);
+            const target = redoStack[i];
+            if (!target) return;
+            undoStack = undoStack.concat(redoStack.slice(0, i));
+            redoStack = redoStack.slice(i + 1);
+            closeStyleModal();
+            applySnap(target.s);
+            hint(`已跳到「${target.label}」`);
+        }));
+    }
+    const undoBtn = document.getElementById('btnUndo');
+    let undoHold = 0, undoHoldFired = false;
+    undoBtn.addEventListener('pointerdown', () => {
+        undoHoldFired = false;
+        clearTimeout(undoHold);
+        undoHold = setTimeout(() => { undoHoldFired = true; undoHold = 0; openHistoryModal(); }, 550);
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+        undoBtn.addEventListener(ev, () => clearTimeout(undoHold)));
+    undoBtn.addEventListener('click', () => {
+        clearTimeout(undoHold);
+        if (undoHoldFired) { undoHoldFired = false; return; }
+        undo();
+    });
     document.getElementById('btnRedo').addEventListener('click', redo);
     // 面板里任何一次「按下/聚焦」都先记一版：滑块拖一次只压一步
-    panel.addEventListener('pointerdown', () => pushUndo(), true);
+    panel.addEventListener('pointerdown', () => { state.panelInteracting = true; pushUndo(); }, true);
+    // 松手后再补一帧，保证拖动中的 RAF 合并帧与最终值一致
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
+        panel.addEventListener(ev, () => {
+            if (!state.panelInteracting) return;
+            state.panelInteracting = false;
+            renderPreviewSoon();
+        }, true);
+    });
     panel.addEventListener('focusin', (e) => {
         const t = e.target;
         if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) pushUndo();
+    }, true);
+
+    // 双击滑块（或它的标签/数值）复位：调色回到 0，细节回到 LR 默认，
+    // 其余控件回到进入面板时的值。触屏 dblclick 不可靠，用 pointerdown 时间差兜底。
+    let lastRangeTap = { el: null, t: 0 };
+    let lastRangeReset = 0;
+    function rangeFromTarget(t) {
+        if (!t) return null;
+        if (t.tagName === 'INPUT' && t.type === 'range') return t;
+        if (typeof t.closest === 'function') {
+            const row = t.closest('.ctl-row, .grade-row, .avatar-zoom-row');
+            if (row) return row.querySelector('input[type="range"]');
+        }
+        return null;
+    }
+    function resetRange(input) {
+        if (!input) return false;
+        const def = input.dataset.reset != null ? input.dataset.reset : input.defaultValue;
+        if (def == null || def === '') return false;
+        const row = input.closest && input.closest('.ctl-row, .grade-row, .avatar-zoom-row');
+        const lab = row && row.querySelector('label');
+        const name = lab ? lab.textContent.trim() : '该项';
+        if (String(input.value) === String(def)) { hint(`「${name}」已是默认档`); return true; }
+        input.value = def;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        lastRangeReset = Date.now();
+        hint(`已复位「${name}」`);
+        return true;
+    }
+    panel.addEventListener('dblclick', (e) => {
+        if (Date.now() - lastRangeReset < 400) return; // 触屏兜底已处理，别重复提示
+        const r = rangeFromTarget(e.target);
+        if (r && resetRange(r)) { e.preventDefault(); e.stopPropagation(); }
+    });
+    panel.addEventListener('pointerdown', (e) => {
+        const r = rangeFromTarget(e.target);
+        if (!r) { lastRangeTap = { el: null, t: 0 }; return; }
+        const now = Date.now();
+        if (lastRangeTap.el === r && now - lastRangeTap.t < 340 && now - lastRangeReset > 400) {
+            e.preventDefault();
+            resetRange(r);
+            lastRangeTap = { el: null, t: 0 };
+        } else {
+            lastRangeTap = { el: r, t: now };
+        }
     }, true);
 
     let lastTap = { t: 0, key: '' };
@@ -504,7 +642,21 @@
     let viewZoom = 1;
     let viewPan = { x: 0, y: 0 };
     let pinch = null;
+    let dragControl = null;
     const activePointers = new Map();
+    // 记住最近一次动过的滑杆，之后可以直接在照片上横向拖动继续调它
+    panel.addEventListener('input', (e) => {
+        const t = e.target;
+        if (t && t.tagName === 'INPUT' && t.type === 'range') {
+            state.lastControl = {
+                input: t,
+                min: Number(t.min) || 0,
+                max: Number(t.max) || 100,
+                step: Number(t.step) || 1,
+                t: Date.now()
+            };
+        }
+    }, true);
     function applyView() {
         canvas.style.transformOrigin = 'center center';
         canvas.style.transform = `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`;
@@ -529,6 +681,40 @@
     }
     // 原生适配层（HEIC 兜底解码）在 mobile.js 之前加载，通过它复用同一个 toast
     window.qfHint = hint;
+
+    // 耗时操作统一进度条：导入/导出/切图都走这里，进度文字和百分比同时更新。
+    // 显示进度时把 toast 收起来，避免两条提示叠在顶部同一位置。
+    const progressBar = document.getElementById('progressBar');
+    function showProgress(label, pct) {
+        if (!progressBar) return;
+        progressBar.hidden = false;
+        const n = Math.max(0, Math.min(100, Number(pct) || 0));
+        const lab = document.getElementById('progressLabel');
+        if (lab) lab.textContent = label || '正在处理…';
+        const pctEl = document.getElementById('progressPct');
+        if (pctEl) pctEl.textContent = Math.round(n) + '%';
+        const fill = document.getElementById('progressFill');
+        if (fill) fill.style.width = n + '%';
+        progressBar.setAttribute('aria-valuenow', String(Math.round(n)));
+        // 同步文本到 toast 节点但不显示它：既让读屏/测试拿得到当前文案，也不和进度条重叠
+        if (toast) { toast.textContent = label || ''; toast.hidden = true; clearTimeout(toastTimer); }
+    }
+    function hideProgress() {
+        if (progressBar) progressBar.hidden = true;
+        releaseWakeLock();
+    }
+    // 导出较久，尽量保持屏幕常亮；切后台被系统暂停时给个提示
+    let wakeLock = null;
+    function acquireWakeLock() {
+        try {
+            if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+                navigator.wakeLock.request('screen').then((w) => { wakeLock = w; }).catch(() => {});
+            }
+        } catch (_) {}
+    }
+    function releaseWakeLock() {
+        try { if (wakeLock) { wakeLock.release(); wakeLock = null; } } catch (_) {}
+    }
 
     function clone(v) { return JSON.parse(JSON.stringify(v)); }
     function numv(v, d) { const n = Number(v); return isFinite(n) ? n : d; }
@@ -563,7 +749,9 @@
     function currentStrip() {
         const host = document.getElementById('filmstrip');
         if (!host) return '';
-        if (state.images.length < 2) {
+        // 拼图页自己有「格子条 + 照片库」两层，下面再挂一条全局照片条会让人
+        // 误以为它也是拼图格子；切到拼图时整条收起。
+        if (state.tab === 'puzzle' || state.images.length < 2) {
             host.hidden = true;
             host.innerHTML = '';
             return '';
@@ -593,6 +781,65 @@
             const src = state.image ? thumbOf(state.image, 0.5) : '';
             if (src) th.src = src; else th.removeAttribute('src');
         }
+        updateExifBadge();
+    }
+
+    // EXIF 是这 App 的招牌，但设置藏在「版式 › 文字」最底部。
+    // 画布右上角挂一枚浮标：角标数字 = 当前生效的参数项，一点直达。
+    function exifActiveCount() {
+        const t = state.template || {};
+        const decor = t.decorConfig || {};
+        const man = t.manualExif || {};
+        let n = 0;
+        ['brand', 'model', 'focal', 'aperture', 'iso', 'shutter']
+            .forEach((k) => { if (String(man[k] || '').trim()) n += 1; });
+        if (Number(decor.exifAutoText) === 1) n += 1;
+        return n;
+    }
+    function updateExifBadge() {
+        const el = document.getElementById('exifBadge');
+        if (!el) return;
+        const n = exifActiveCount();
+        el.hidden = !state.image;
+        el.classList.toggle('off', n === 0);
+        const num = document.getElementById('exifBadgeNum');
+        if (num) num.textContent = String(n);
+        el.title = n ? `${n} 项相机参数正在显示` : '还没加相机参数';
+        placeExifBadge();
+    }
+    // 画布是等比缩放居中的，浮标要贴住照片右上角，而不是贴在整块舞台角落。
+    // 「对比原图」那枚圆钮也一起摆正，否则两颗按钮一高一低。
+    function placeExifBadge() {
+        const el = document.getElementById('exifBadge');
+        const cmp = document.getElementById('btnSplitCompare');
+        const st = document.getElementById('stage');
+        if (!el || !st || el.hidden || !canvas || !canvas.width) return;
+        const sr = st.getBoundingClientRect();
+        const cr = canvas.getBoundingClientRect();
+        if (!cr.width || !cr.height) return;
+        const top = Math.max(8, Math.round(cr.top - sr.top + 8));
+        const right = Math.max(8, Math.round(sr.right - cr.right + 8));
+        el.style.top = top + 'px';
+        el.style.right = (cmp ? right + 46 : right) + 'px';
+        if (cmp) { cmp.style.top = top + 'px'; cmp.style.right = right + 'px'; }
+    }
+    function openExifPanel() {
+        if (!state.image) { hint('先导入照片'); return; }
+        state.editSub = 'text';
+        render('edit');
+        // render 是同步的，但紧接着预览重绘可能再动一次面板；
+        // 等一拍再展开分组，免得刚设的 open 被后一次重画冲掉。
+        setTimeout(() => {
+            const groups = panel.querySelectorAll('details');
+            for (const g of groups) {
+                const s = g.querySelector('summary');
+                if (s && /EXIF/.test(s.textContent)) {
+                    g.open = true;
+                    g.scrollIntoView({ block: 'center' });
+                    break;
+                }
+            }
+        }, 80);
     }
     function updateEmpty() {
         const has = !!state.image;
@@ -617,7 +864,10 @@
         if (previewRaf) return;
         previewRaf = requestAnimationFrame(() => {
             previewRaf = 0;
-            renderPreview();
+            // 拖动/调参时必须走与成片同一条渲染管线。之前用 800px 代理换流畅度，
+            // 但锐化半径/颗粒/阴影等效果按像素尺度计算，预览和套用后对不上。
+            // RAF 合并已经把一帧内的多次输入压成一次，不需要再降尺度。
+            renderPreview(false);
         });
     }
 
@@ -644,6 +894,7 @@
             return;
         }
         if (!state.image) { updateEmpty(); return; }
+        scheduleDraftSave();
         try {
             if (typeof window.__render === 'function') window.__render(A, false);
             else paintFallback();
@@ -805,7 +1056,15 @@
         const scl = canvas.width / Math.max(1, baseW);
         textEditor.value = textOrig;
         textEditor.style.left = (rect.left - stage.left + g.x * sx) + 'px';
-        textEditor.style.top = (rect.top - stage.top + g.y * sy) + 'px';
+        // 软键盘弹起后 visualViewport 会变矮（Android）或整体上移（iOS），
+        // 靠下的文字框不做偏移就会被键盘盖住。
+        const baseTop = rect.top - stage.top + g.y * sy;
+        const vv = window.visualViewport;
+        const keyboardOffset = () => (vv ? Math.max(0, window.innerHeight - vv.height) : 0);
+        const place = () => { textEditor.style.top = Math.max(2, baseTop - keyboardOffset()) + 'px'; };
+        place();
+        textEditor._qfVvPlace = place;
+        if (vv) vv.addEventListener('resize', place);
         textEditor.style.width = Math.max(60, g.w * sx + 12) + 'px';
         textEditor.style.height = Math.max(28, g.h * sy + 8) + 'px';
         textEditor.style.fontSize = Math.max(10, (line.fontSize || 48) * scl * sx) + 'px';
@@ -823,7 +1082,13 @@
         if (!commit) state.editingText.text = textOrig;
         state.editingText = null;
         A._textEditor = null;
-        if (textEditor) { textEditor.hidden = true; textEditor.blur(); }
+        if (textEditor) {
+            if (window.visualViewport && textEditor._qfVvPlace) {
+                window.visualViewport.removeEventListener('resize', textEditor._qfVvPlace);
+                textEditor._qfVvPlace = null;
+            }
+            textEditor.hidden = true; textEditor.blur();
+        }
         renderPreviewSoon();
     }
 
@@ -955,6 +1220,13 @@
         const hit = hitElement(pt);
         if (hit) { clearPressTimer(); pushUndo(); }
         if (!hit) {
+            // 照片上横向拖动 = 继续调刚才那根滑杆（触屏上不用在滑杆和照片间来回跳）
+            const c = state.lastControl;
+            if (c && c.input && c.input.isConnected && Date.now() - c.t < 60000
+                && (state.tab === 'grade' || state.tab === 'edit' || state.tab === 'puzzle')) {
+                dragControl = { pointerId: e.pointerId, startX: e.clientX,
+                    startVal: Number(c.input.value), ctrl: c };
+            }
             const nowEmpty = Date.now();
             if (nowEmpty - lastEmptyTap < 400 && (viewZoom !== 1 || viewPan.x || viewPan.y)) {
                 lastEmptyTap = 0;
@@ -991,6 +1263,21 @@
         if (pressStart && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) > 6) clearPressTimer();
         if (activePointers.has(e.pointerId)) {
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        }
+        if (dragControl && e.pointerId === dragControl.pointerId && activePointers.size === 1) {
+            const dx = e.clientX - dragControl.startX;
+            if (Math.abs(dx) >= 3) {
+                clearPressTimer();
+                const c = dragControl.ctrl;
+                const range = c.max - c.min;
+                const step = c.step || 1;
+                let v = dragControl.startVal + (dx / 220) * range;
+                v = Math.round(v / step) * step;
+                v = Math.max(c.min, Math.min(c.max, v));
+                c.input.value = String(v);
+                c.input.dispatchEvent(new Event('input', { bubbles: true }));
+                return;
+            }
         }
         if (pinch && activePointers.size >= 2) {
             const [p1, p2] = Array.from(activePointers.values()).slice(0, 2);
@@ -1037,6 +1324,7 @@
     const endElDrag = (e) => {
         if (e && e.pointerId != null) activePointers.delete(e.pointerId);
         if (activePointers.size < 2) pinch = null;
+        if (!e || dragControl == null || e.pointerId === dragControl.pointerId) dragControl = null;
         elDrag = null;
         endPressCompare();
     };
@@ -1062,10 +1350,15 @@
         // 连点两次「导入」会同时挂两个 file picker，第一个 Promise 永远不 resolve。
         if (state.exporting || state.importing) return;
         state.importing = true;
+        showProgress('正在选择照片…', 0);
         try {
             let list = [];
-            try { list = await window.qfsNative.pickImages(); }
-            catch (e) { hint('选图失败：' + ((e && e.message) || e), 4200); return; }
+            try {
+                list = await window.qfsNative.pickImages((done, total) => {
+                    showProgress(total ? `正在导入 ${done}/${total}…` : '正在导入…',
+                        total ? done / total * 100 : 0);
+                });
+            } catch (e) { hint('选图失败：' + ((e && e.message) || e), 4200); return; }
             const errs = (typeof window.qfsNative.getPickErrors === 'function')
                 ? window.qfsNative.getPickErrors() : [];
             if (!list.length) {
@@ -1073,8 +1366,18 @@
                 return;
             }
             const firstImport = state.images.length === 0;
+            // 内存红线：代理图 + 缩略图 + RAW 半尺寸都是常驻的，照片库必须有上限。
+            const room = Math.max(0, MAX_PHOTOS - state.images.length);
+            let capped = false;
+            if (list.length > room) {
+                capped = true;
+                list = list.slice(0, room);
+                if (!list.length) { hint(`照片库最多 ${MAX_PHOTOS} 张`, 4800); return; }
+            }
             // 追加而不是替换：拼图照片库要能继续攒图；换照片也不该把已选风格一起清掉。
             state.images = state.images.concat(list);
+            trimPhotoCaches(state.images.slice(0, -list.length));
+            closeSplitCompare();
             state.image = list[0];
             if (firstImport) {
                 state.puzzle.slots = {};
@@ -1092,12 +1395,14 @@
             viewZoom = 1; viewPan = { x: 0, y: 0 }; applyView();
             const b = stageEmpty.querySelector('b');
             if (b) b.textContent = state.image.name;
-            if (errs.length) hint(`已导入 ${list.length} 张，${errs.length} 张失败：${errs[0].name}`, 4800);
-            else hint(`已导入 ${list.length} 张 · 照片库共 ${state.images.length} 张`);
+            const capNote = capped ? ` · 已达 ${MAX_PHOTOS} 张上限，多余照片未导入` : '';
+            if (errs.length) hint(`已导入 ${list.length} 张，${errs.length} 张失败：${errs[0].name}${capNote}`, 4800);
+            else hint(`已导入 ${list.length} 张 · 照片库共 ${state.images.length} 张${capNote}`, 4800);
             updateEmpty();
             if (state.page !== 'edit') showPage('edit');
             render(state.tab);
         } finally {
+            hideProgress();
             state.importing = false;
         }
     }
@@ -1105,7 +1410,9 @@
     function selectCurrent(i) {
         const im = state.images[i];
         if (!im || im === state.image) return;
+        closeSplitCompare();
         state.image = im;
+        trimPhotoCaches(state.images);
         state.crop.picked = new Set();
         state.crop.blocks = [];
         state.crop.touched = false;
@@ -1135,6 +1442,10 @@
         }
         state.pendingDel = -1;
         const gone = state.images[i];
+        if (gone && gone.file && gone.file.__qfsStored
+            && window.qfsNative && typeof window.qfsNative.removeStashed === 'function') {
+            window.qfsNative.removeStashed(gone.file.__qfsStored);
+        }
         state.images.splice(i, 1);
         // 槽位里的 imageIndex 跟着前移；指向被删照片的格子直接清空
         const slots = {};
@@ -1413,8 +1724,20 @@
     const exportOpts = { maxEdge: 0, format: 'jpeg', quality: 0.92, scope: 'current', colorSpace: 'srgb' };
     // 只用于提示文案，不进偏好（免得 localStorage 里多一个会过期的张数）
     let exportAllCount = 0;
+    // 「存相册」按钮只影响本次导出：原生直写相册，失败退系统分享；用完即清
+    let pendingAlbumSave = false;
+    async function deliverExport(data, filename) {
+        const album = pendingAlbumSave;
+        pendingAlbumSave = false;
+        if (album && window.qfsNative && typeof window.qfsNative.saveToAlbum === 'function') {
+            const r = await window.qfsNative.saveToAlbum(data, filename);
+            if (r && r.ok) return r;
+            if (r && !r.canceled) hint('直存相册失败：' + ((r && r.error) || '未知错误') + '，改用系统分享', 4800);
+        }
+        return window.qfsNative.saveImage(data, filename);
+    }
     try {
-        const saved = JSON.parse(localStorage.getItem(EXPORT_PREF_KEY) || '{}');
+        const saved = JSON.parse(Store.get(EXPORT_PREF_KEY, '{}'));
         if (saved && typeof saved === 'object') Object.assign(exportOpts, saved);
     } catch (_) { /* 坏数据就用默认 */ }
     if (['jpeg', 'png', 'webp'].indexOf(exportOpts.format) < 0) exportOpts.format = 'jpeg';
@@ -1429,7 +1752,7 @@
             Math.abs(b - exportOpts.maxEdge) < Math.abs(a - exportOpts.maxEdge) ? b : a, 0);
     }
     function saveExportOpts() {
-        try { localStorage.setItem(EXPORT_PREF_KEY, JSON.stringify(exportOpts)); } catch (_) {}
+        Store.set(EXPORT_PREF_KEY, JSON.stringify(exportOpts));
     }
     function exportMime() {
         return exportOpts.format === 'png' ? 'image/png'
@@ -1459,46 +1782,43 @@
         } catch (_) { /* 取不到像素就退回 sRGB，不输出错色文件 */ }
         return cv;
     }
-    function dataUrlBytes(dataUrl) {
-        const bin = atob(String(dataUrl).split(',')[1] || '');
-        const out = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-        return out;
-    }
-    function bytesDataUrl(bytes, mime) {
-        let bin = '';
-        for (let i = 0; i < bytes.length; i += 0x8000) {
-            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-        }
-        return `data:${mime};base64,${btoa(bin)}`;
-    }
     function exportTarget(srcLong) {
         const cap = Number(exportOpts.maxEdge) || 0;
         return cap > 0 ? Math.min(srcLong || cap, cap) : (srcLong || 0);
     }
-    function encodeImageCanvas(src) {
+    // 全尺寸画布走 toBlob（异步、可中途让出主线程），不再 toDataURL 出几十 MB 的字符串。
+    // 宽色域 ICC 直接吃 Blob 的字节，省掉 dataURL → bytes → dataURL 两次 base64 往返。
+    function canvasToBlob(cv, mime, quality) {
+        return new Promise((resolve) => {
+            try { cv.toBlob((b) => resolve(b), mime, quality); }
+            catch (_) { resolve(null); }
+        });
+    }
+    async function encodeImageCanvas(src) {
         const cv = canvasForExport(src);
-        let data;
-        if (exportOpts.format === 'png') {
-            data = cv.toDataURL('image/png');
-        } else if (exportOpts.format === 'webp') {
-            data = cv.toDataURL('image/webp', exportOpts.quality);
-            // 老 WebView 不认 webp 时会悄悄返回 PNG；回退 JPEG，保证后缀与内容一致
-            if (!data.startsWith('data:image/webp')) {
-                data = cv.toDataURL('image/jpeg', exportOpts.quality);
-            }
-        } else {
-            data = cv.toDataURL('image/jpeg', exportOpts.quality);
-            const cs = effectiveColorSpace();
-            if (cs !== 'srgb' && window.QfsIcc) {
-                try {
-                    data = bytesDataUrl(window.QfsIcc.applyIccToJpeg(dataUrlBytes(data), cs), 'image/jpeg');
-                } catch (_) { /* 嵌入失败就按原 JPEG 出，不让导出整体失败 */ }
-            }
+        const mime = exportMime();
+        let blob = await canvasToBlob(cv, mime, exportOpts.quality);
+        // 老 WebView 不认 webp 时会悄悄回退 PNG；按实际类型回退 JPEG，保证后缀与内容一致
+        if (mime === 'image/webp' && (!blob || blob.type !== 'image/webp')) {
+            blob = await canvasToBlob(cv, 'image/jpeg', exportOpts.quality);
         }
-        return data;
+        const cs = effectiveColorSpace();
+        if (blob && mime === 'image/jpeg' && cs !== 'srgb' && window.QfsIcc) {
+            try {
+                const bytes = new Uint8Array(await blob.arrayBuffer());
+                const withIcc = window.QfsIcc.applyIccToJpeg(bytes, cs);
+                blob = new Blob([withIcc], { type: 'image/jpeg' });
+            } catch (_) { /* 嵌入失败就按原 JPEG 出，不让导出整体失败 */ }
+        }
+        return blob;
     }
     function encodeCanvas() { return encodeImageCanvas(canvas); }
+    // 批量导出写进 CACHE 的文件名带时间戳，避免同名互相覆盖
+    let exportSeq = 0;
+    function uniqueExportName(base, suffix) {
+        exportSeq += 1;
+        return `${base}_${Date.now().toString(36)}_${exportSeq}.${suffix}`;
+    }
     const exportSheetEl = document.getElementById('exportSheet');
     function srcLongEdge() {
         const im = state.image;
@@ -1544,6 +1864,8 @@
             go.textContent = many ? `导出全部 ${state.images.length} 张` : '保存 / 分享';
             // 没有照片也能进来改导出设置，只是不能真的导出
             go.disabled = !state.image && !state.images.length;
+            const albumBtn = document.getElementById('btnExportAlbum');
+            if (albumBtn) albumBtn.disabled = go.disabled;
         }
         const src = srcLongEdge();
         const out = exportTarget(src) || 0;
@@ -1599,7 +1921,8 @@
             if (qBtn) { exportOpts.quality = Number(qBtn.dataset.quality) || 0.92; saveExportOpts(); paintExportOpts(); return; }
             const scBtn = t.closest('[data-scope]');
             if (scBtn) { exportOpts.scope = scBtn.dataset.scope === 'all' ? 'all' : 'current'; saveExportOpts(); paintExportOpts(); return; }
-            if (t.id === 'btnExportGo') {
+            if (t.id === 'btnExportGo' || t.id === 'btnExportAlbum') {
+                pendingAlbumSave = t.id === 'btnExportAlbum';
                 closeExportSheet();
                 if (state.tab === 'crop') exportGrid();
                 else if (exportOpts.scope === 'all' && state.tab !== 'puzzle' && state.images.length > 1) exportBatch();
@@ -1616,41 +1939,50 @@
             if (!state.images.length) { hint('先导入照片'); return; }
         } else if (!state.image) { hint('先导入照片'); return; }
         state.exporting = true;
-        let data = '';
+        acquireWakeLock();
+        let blob = null;
         let note = '';
         try {
             if (isPuzzle) {
-                hint('正在渲染拼图…', 12000);
+                showProgress('正在渲染拼图…', 15);
                 // 拼图版式坐标固定在 1000 单位，只有 exportScale 能把成品真正放大到目标长边
                 const target = exportTarget(4000) || 4000;
                 renderPreview(true, { displayMax: target, uiDprOverride: 1, exportScale: target });
                 if (target !== 4000) note = ` · 长边 ${target}px`;
-                try { data = encodeCanvas(); }
+                showProgress('正在编码拼图…', 55);
+                try { blob = await encodeCanvas(); }
                 catch (e) { hint('导出失败：' + ((e && e.message) || e), 4200); return; }
             } else {
                 // 先渲染全尺寸帧，再释放原图、编码。编码期间不再占着两张 6000px 画布。
+                showProgress('正在准备原尺寸…', 10);
                 await withFullImage(state.image, async (targetPx, fallback, capped) => {
                     if (fallback) note = ' · 全尺寸解码失败，已用预览尺寸';
                     else if (capped) note = ' · 已按 6000px 上限导出';
                     const out = Math.max(1, exportTarget(targetPx) || targetPx);
                     if (out !== targetPx) note = ` · 长边 ${out}px`;
+                    showProgress('正在渲染成品…', 45);
                     renderPreview(true, { displayMax: out, uiDprOverride: 1, exportScale: out });
                 });
-                try { data = encodeCanvas(); }
+                showProgress('正在编码…', 65);
+                try { blob = await encodeCanvas(); }
                 catch (e) { hint('导出失败：' + ((e && e.message) || e), 4200); return; }
             }
-            if (!data || data.length < 64) { hint('导出失败：画布为空'); return; }
+            if (!blob || blob.size < 32) { hint('导出失败：画布为空'); return; }
             const base = String((state.image && state.image.name) || 'photo')
                 .replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_');
             const suffix = isPuzzle ? '_拼图' : '_清框影';
-            hint('正在保存…', 12000);
-            const r = await window.qfsNative.saveImage(data, `${base}${suffix}.${exportExt()}`);
+            showProgress('正在保存…', 88);
+            const r = await deliverExport(blob, uniqueExportName(base + suffix, exportExt()));
+            hideProgress();
             if (r && r.canceled) hint('已取消保存');
-            else if (r && r.ok) hint((r.mode === 'native' ? '已调起系统分享，可存到相册' : '已下载到本机') + note);
+            else if (r && r.ok) hint((r.mode === 'album' ? '已保存到相册'
+                : r.mode === 'share-fallback' ? '已调起系统分享，可存到相册'
+                : r.mode === 'native' ? '已调起系统分享，可存到相册' : '已下载到本机') + note);
             else hint('保存失败：' + ((r && r.error) || '未知错误'), 4800);
         } catch (e) {
             hint('保存失败：' + ((e && e.message) || e), 4800);
         } finally {
+            hideProgress();
             delete A.exportScale;
             // 导出帧可能是 4000px 拼图/原尺寸，保存结束后切回 1600px 预览，别让大画布常驻
             try { renderPreview(true); } catch (_) {}
@@ -1681,6 +2013,7 @@
         if (!list.length) { hint('先导入照片'); return; }
         if (state.editingText) closeTextEditor(true);
         state.exporting = true;
+        acquireWakeLock();
         state.batchRunning = true;
         state.batchCancel = false;
         const uris = [];
@@ -1695,25 +2028,25 @@
             for (let n = 0; n < list.length; n++) {
                 if (state.batchCancel) break;
                 const im = list[n];
-                hint(`正在导出 ${n + 1}/${list.length}…（再点一次导出可取消）`, 20000);
-                // 让出一帧：全尺寸解码是同步重活，不 yield 的话进度提示根本刷不出来
+                showProgress(`正在导出 ${n + 1}/${list.length}…（再点一次可取消）`, n / list.length * 100);
+                // 让出一帧：全尺寸解码是同步重活，不 yield 的话进度条根本刷不出来
                 await new Promise((r) => setTimeout(r, 0));
                 try {
                     await withFullImage(im, async (targetPx) => {
                         const out = Math.max(1, exportTarget(targetPx) || targetPx);
                         renderFrameFor(im, { displayMax: out, uiDprOverride: 1, exportScale: out });
                     });
-                    const data = encodeCanvas();
-                    if (!data || data.length < 64) throw new Error('画布为空');
+                    const data = await encodeCanvas();
+                    if (!data || data.size < 32) throw new Error('画布为空');
                     const base = String(im.name || ('photo' + (n + 1)))
                         .replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_');
-                    const filename = `${base}_清框影.${suffix}`;
+                    const filename = uniqueExportName(base + '_清框影', suffix);
                     if (collect) {
                         const uri = await window.qfsNative.writeCacheFile(data, filename);
                         if (!uri) throw new Error('写入失败');
                         uris.push(uri);
                     } else {
-                        const r = await window.qfsNative.saveImage(data, filename);
+                        const r = await deliverExport(data, filename);
                         if (!r || !r.ok) throw new Error((r && r.error) || '保存失败');
                     }
                     ok += 1;
@@ -1723,11 +2056,13 @@
                 }
             }
             if (uris.length) {
-                hint('正在打开分享…', 8000);
+                showProgress('正在打开分享…', 96);
                 const r = await window.qfsNative.shareFiles(uris, `清框影 · ${uris.length} 张`);
-                if (r && r.canceled) hint(`已取消分享（${uris.length} 张已生成在缓存里）`, 4200);
+                // 无论成功、取消还是失败，临时文件都不留在 CACHE 里
+                if (window.qfsNative.removeCacheFiles) await window.qfsNative.removeCacheFiles(uris);
+                if (r && r.canceled) hint(`已取消分享（${ok} 张已生成，未保留缓存）`, 4200);
                 else if (r && r.ok) hint(`已导出 ${ok} 张${fail ? `，${fail} 张失败` : ''}，可存相册或直接发`);
-                else hint(`已生成 ${ok} 张，分享失败：${(r && r.error) || '未知错误'}`, 4800);
+                else hint(`分享失败：${(r && r.error) || '未知错误'}`, 4800);
             } else if (ok) {
                 hint(`已导出 ${ok} 张${fail ? `，${fail} 张失败` : ''}`);
             } else if (state.batchCancel) {
@@ -1736,6 +2071,7 @@
                 hint('批量导出失败：没有成功的照片', 4800);
             }
         } finally {
+            hideProgress();
             delete A.exportScale;
             // 批量渲染改过 A.image/template，也按别的照片重算过字号：切回当前照片的预览
             try {
@@ -1777,17 +2113,102 @@
         return cv;
     }
 
+    // 切图块放大预览：用当前成品画布现切一块，弹层里双指缩放 / 拖动 / 双击复位
+    function openCropPreview(i) {
+        const src = (canvas && canvas.width) ? canvas : (state.image && state.image.el);
+        if (!src) { hint('先导入照片'); return; }
+        let block = null, w = 0, h = 0;
+        try {
+            block = sliceOne(src, state.crop.rows, state.crop.cols, i,
+                state.crop.pad, state.crop.offX, state.crop.offY);
+            w = block.width; h = block.height;
+            if (!w || !h) throw new Error('空画布');
+            const url = block.toDataURL('image/jpeg', 0.85);
+            openStyleModal({
+                title: `第 ${i + 1} 块 · ${w}×${h}`,
+                body: `<div class="crop-preview-stage"><img id="cropPreviewImg" src="${url}" alt="第 ${i + 1} 块"></div>`
+                    + '<p class="panel-note">双指缩放 · 放大后拖动 · 双击复位</p>',
+                actions: [{ label: '关闭', primary: true, onClick: () => closeStyleModal() }]
+            });
+            bindCropPreviewZoom(document.getElementById('cropPreviewImg'));
+        } catch (e) {
+            hint('这块还没生成预览：' + ((e && e.message) || e), 4200);
+        } finally {
+            if (block) { block.width = 0; block.height = 0; }
+        }
+    }
+    function bindCropPreviewZoom(img) {
+        if (!img) return;
+        let z = 1, pan = { x: 0, y: 0 }, pinch = null;
+        const pts = new Map();
+        const apply = () => {
+            img.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${z})`;
+        };
+        img.addEventListener('pointerdown', (e) => {
+            pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            try { img.setPointerCapture(e.pointerId); } catch (_) {}
+            if (pts.size === 2) {
+                const [a, b] = Array.from(pts.values());
+                pinch = { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), z, pan: Object.assign({}, pan) };
+            }
+        });
+        img.addEventListener('pointermove', (e) => {
+            if (!pts.has(e.pointerId)) return;
+            pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (pts.size >= 2 && pinch) {
+                const [a, b] = Array.from(pts.values());
+                z = Math.max(1, Math.min(6, pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+                apply();
+            } else if (pts.size === 1 && z > 1) {
+                const prev = img._qfLastPoint;
+                if (prev) { pan.x += e.clientX - prev.x; pan.y += e.clientY - prev.y; apply(); }
+                img._qfLastPoint = { x: e.clientX, y: e.clientY };
+            }
+        });
+        const end = (e) => {
+            pts.delete(e.pointerId);
+            if (pts.size < 2) pinch = null;
+            if (!pts.size) img._qfLastPoint = null;
+        };
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => img.addEventListener(ev, end));
+        img.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            z = 1; pan = { x: 0, y: 0 }; apply();
+        });
+    }
+
     // ── 风格收藏：91 款风格横滑找太慢，收藏与搜索都存本地 ─────────────────
     const FAV_KEY = 'qfm_favs';
     const favSet = new Set();
     try {
-        (JSON.parse(localStorage.getItem(FAV_KEY) || '[]') || []).forEach((k) => {
+        (JSON.parse(Store.get(FAV_KEY, '[]')) || []).forEach((k) => {
             if (k) favSet.add(String(k));
         });
     } catch (_) { /* 坏数据就当没收藏过 */ }
     function favKey(p) { return p ? String(p._fileName || p.templateName || '') : ''; }
+
+    // ── 自定义封面：内置预设的封面可以在本机换成自己的照片。
+    // 不改动随包预设文件，只按预设 key 存一张小图覆盖显示；换设备不影响别人。
+    const COVER_KEY = 'qfm_cover_overrides';
+    let coverOverrides = {};
+    try {
+        const raw = JSON.parse(Store.get(COVER_KEY, '{}'));
+        if (raw && typeof raw === 'object') coverOverrides = raw;
+    } catch (_) { coverOverrides = {}; }
+    function coverFor(key, fallback) { return (key && coverOverrides[key]) || fallback || ''; }
+    function setCoverOverride(key, dataUrl) {
+        if (!key) return false;
+        coverOverrides[key] = String(dataUrl);
+        try { Store.set(COVER_KEY, JSON.stringify(coverOverrides)); return true; }
+        catch (_) { delete coverOverrides[key]; return false; }
+    }
+    function clearCoverOverride(key) {
+        if (!key) return;
+        delete coverOverrides[key];
+        try { Store.set(COVER_KEY, JSON.stringify(coverOverrides)); } catch (_) {}
+    }
     function saveFavs() {
-        try { localStorage.setItem(FAV_KEY, JSON.stringify(Array.from(favSet))); } catch (_) {}
+        Store.set(FAV_KEY, JSON.stringify(Array.from(favSet)));
     }
 
     // ── 我的风格：把调好的模板存下来，换照片直接复用，也能用分享码发给别人 ────
@@ -1797,13 +2218,13 @@
     const MY_STYLE_BYTES = 512 * 1024;
     let myStyles = [];
     try {
-        const raw = JSON.parse(localStorage.getItem(MY_STYLE_KEY) || '[]');
+        const raw = JSON.parse(Store.get(MY_STYLE_KEY, '[]'));
         if (Array.isArray(raw)) {
             myStyles = raw.filter((x) => x && x.name && x.tpl && typeof x.tpl === 'object').slice(0, MY_STYLE_MAX);
         }
     } catch (_) { myStyles = []; }
     function saveMyStyles() {
-        try { localStorage.setItem(MY_STYLE_KEY, JSON.stringify(myStyles)); return true; }
+        try { Store.set(MY_STYLE_KEY, JSON.stringify(myStyles)); return true; }
         catch (_) { return false; }
     }
     function myStyleNameSet() { return new Set(myStyles.map((x) => x.name)); }
@@ -1845,6 +2266,69 @@
             return '';
         }
     }
+    // 长按风格卡换封面：选一张照片，居中裁成 4:3 小图，按预设 key 覆盖本机显示
+    async function pickCustomCover(key, name) {
+        if (state.importing || state.exporting) { hint('正在处理照片，请稍候'); return; }
+        let list = [];
+        try { list = await window.qfsNative.pickImages(); }
+        catch (e) { hint('选图失败：' + ((e && e.message) || e), 4200); return; }
+        if (!list.length) return;
+        const el = list[0] && list[0].el;
+        if (!el) { hint('这张照片读不出来'); return; }
+        try {
+            const iw = el.naturalWidth || el.width || 0;
+            const ih = el.naturalHeight || el.height || 0;
+            if (!iw || !ih) throw new Error('图片尺寸无效');
+            const cv = document.createElement('canvas');
+            cv.width = 400; cv.height = 300;
+            const g = cv.getContext('2d');
+            let sw = iw, sh = iw * 3 / 4;
+            if (sh > ih) { sh = ih; sw = ih * 4 / 3; }
+            g.drawImage(el, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, 400, 300);
+            if (!setCoverOverride(key, cv.toDataURL('image/jpeg', 0.78))) {
+                hint('本机空间不足，封面没存上', 4200); return;
+            }
+            render(state.tab);
+            if (state.page === 'home') renderHome();
+            hint(`已把「${name}」的封面换成你的照片`);
+        } catch (e) { hint('换封面失败：' + ((e && e.message) || e), 4200); }
+    }
+    // 风格卡是固定尺寸横滑卡，封面会被裁；这个弹层显示完整例图，可缩放/拖动
+    function openCoverPreview(src, name) {
+        if (!src) { hint('这个风格还没有例图'); return; }
+        openStyleModal({
+            title: name || '风格例图',
+            body: `<div class="cover-preview-stage"><img id="coverPreviewImg" src="${esc(src)}" alt="${esc(name || '风格例图')}"></div>`
+                + '<p class="panel-note">双指缩放 · 放大后拖动 · 双击复位</p>',
+            actions: [{ label: '关闭', primary: true, onClick: () => closeStyleModal() }]
+        });
+        bindCropPreviewZoom(document.getElementById('coverPreviewImg'));
+    }
+    function openCoverActions(idx) {
+        const p = (window.QF_PRESETS || [])[idx];
+        if (!p) return;
+        const key = favKey(p);
+        const name = p.templateName || p._fileName || '这个风格';
+        const has = !!(key && coverOverrides[key]);
+        const acts = [{ label: '取消', onClick: () => closeStyleModal() }];
+        if (has) acts.push({ label: '恢复默认封面', onClick: () => {
+            clearCoverOverride(key);
+            closeStyleModal();
+            render(state.tab);
+            if (state.page === 'home') renderHome();
+            hint('已恢复默认封面');
+        } });
+        acts.push({ label: '选照片换封面', primary: true, onClick: () => {
+            closeStyleModal();
+            pickCustomCover(key, name);
+        } });
+        openStyleModal({
+            title: name,
+            body: '<p class="panel-note">封面只在这台设备上替换，风格本身不变。选一张照片后会居中裁成 4:3 小图。</p>',
+            actions: acts
+        });
+    }
+
     function saveMyStyle(name) {
         if (!state.template) { hint('先套一个风格再存'); return; }
         const finalName = String(name || '').trim().slice(0, 18) || nextStyleName();
@@ -2106,16 +2590,44 @@
             });
         }
     }
+    async function pickMyCover(i) {
+        const s = myStyles[i];
+        if (!s) return;
+        if (state.importing || state.exporting) { hint('正在处理照片，请稍候'); return; }
+        let list = [];
+        try { list = await window.qfsNative.pickImages(); }
+        catch (e) { hint('选图失败：' + ((e && e.message) || e), 4200); return; }
+        if (!list.length) return;
+        const el = list[0] && list[0].el;
+        if (!el) return;
+        try {
+            const iw = el.naturalWidth || el.width || 0;
+            const ih = el.naturalHeight || el.height || 0;
+            if (!iw || !ih) throw new Error('图片尺寸无效');
+            const cv = document.createElement('canvas');
+            cv.width = 400; cv.height = 300;
+            const g = cv.getContext('2d');
+            let sw = iw, sh = iw * 3 / 4;
+            if (sh > ih) { sh = ih; sw = ih * 4 / 3; }
+            g.drawImage(el, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, 400, 300);
+            s.cover = cv.toDataURL('image/jpeg', 0.78);
+            if (!saveMyStyles()) { hint('本机空间不足，封面没存上', 4200); return; }
+            render(state.tab);
+            if (state.page === 'home') renderHome();
+            hint(`已换「${s.name}」的封面`);
+        } catch (e) { hint('换封面失败：' + ((e && e.message) || e), 4200); }
+    }
     function openMyStyleActions(i) {
         const s = myStyles[i];
         if (!s) return;
         openStyleModal({
             title: `管理「${s.name}」`,
-            body: `<p class="modal-note">可以改名；删除不可撤销，之后只能靠分享码找回。</p>`,
+            body: '<p class="modal-note">可以改名或换封面；删除不可撤销，之后只能靠分享码找回。</p>',
             actions: [
                 { label: '取消' },
                 { label: '删除', primary: true, onClick: () => { closeStyleModal(); removeMyStyle(i); } },
-                { label: '重命名', onClick: () => { closeStyleModal(); openRenameStyleModal(i); } }
+                { label: '重命名', onClick: () => { closeStyleModal(); openRenameStyleModal(i); } },
+                { label: '换封面', onClick: () => { closeStyleModal(); pickMyCover(i); } }
             ]
         });
     }
@@ -2167,11 +2679,12 @@
         // 横向大卡：封面就是风格效果，点一下立刻套到画布上（实时预览）
         const cards = shown.map(({ p, i, wall, name, tag, key }) => {
             const active = state.preset && state.preset._fileName === p._fileName;
-            const cover = wall && wall.cover ? wall.cover : '';
+            const cover = coverFor(key, wall && wall.cover ? wall.cover : '');
             const on = favSet.has(key);
             return `<div class="style-cell" data-q="${esc((name + ' ' + tag).toLowerCase())}">`
                 + `<button class="style-big${active ? ' active' : ''}" data-preset="${i}" aria-label="${esc(name)}">`
                 + `${cover ? `<img src="${esc(cover)}" loading="lazy" alt="">` : ''}<span>${esc(name)}</span></button>`
+                + (cover ? `<button class="style-zoom" data-zoom-preset="${i}" type="button" aria-label="看完整例图 ${esc(name)}" title="看完整例图">⤢</button>` : '')
                 + `<button class="fav-btn${on ? ' on' : ''}" data-fav="${esc(key)}" aria-label="${on ? '取消收藏' : '收藏'} ${esc(name)}" title="收藏">★</button>`
                 + `</div>`;
         }).join('');
@@ -2184,6 +2697,7 @@
                     ${s2.cover ? `<img src="${esc(s2.cover)}" alt="">` : ''}<span>${esc(s2.name)}</span>
                     <small class="own-badge">我的</small>
                 </button>
+                ${s2.cover ? `<button class="style-zoom" data-zoom-my="${i}" type="button" aria-label="看完整例图 ${esc(s2.name)}" title="看完整例图">⤢</button>` : ''}
             </div>`).join('') : '';
         return `
             <div class="style-head"><h2>选一个风格</h2>
@@ -2315,11 +2829,11 @@
     const GRADE_STORE = 'qfm_grades';
     let gradePresets = [];
     try {
-        const raw = JSON.parse(localStorage.getItem(GRADE_STORE) || '[]');
+        const raw = JSON.parse(Store.get(GRADE_STORE, '[]'));
         if (Array.isArray(raw)) gradePresets = raw.filter((x) => x && x.name && x.grade).slice(0, 12);
     } catch (_) { gradePresets = []; }
     function saveGradePresets() {
-        try { localStorage.setItem(GRADE_STORE, JSON.stringify(gradePresets)); } catch (_) {}
+        try { Store.set(GRADE_STORE, JSON.stringify(gradePresets)); } catch (_) {}
     }
     function gradeHasLook(g) {
         if (!g) return false;
@@ -2392,15 +2906,15 @@
         const g = state.image.grade || {};
         const rows = GRADE_UI.map(([k, label, min, max, step]) => {
             const v = Number(g[k]) || 0;
-            return `<div class="grade-row"><label>${label}</label>`
-                + `<input type="range" data-grade="${k}" min="${min}" max="${max}" step="${step}" value="${v}">`
+            return `<div class="grade-row"><label title="双击复位">${label}</label>`
+                + `<input type="range" data-grade="${k}" data-reset="0" min="${min}" max="${max}" step="${step}" value="${v}">`
                 + `<output data-out="${k}">${v}</output></div>`;
         }).join('');
         const d = g.det || {};
         const detRows = DETAIL_UI.map(([k, label, min, max, step, def]) => {
             const v = Number(d[k] === undefined ? def : d[k]);
-            return `<div class="grade-row"><label>${label}</label>`
-                + `<input type="range" data-det="${k}" min="${min}" max="${max}" step="${step}" value="${v}">`
+            return `<div class="grade-row"><label title="双击复位">${label}</label>`
+                + `<input type="range" data-det="${k}" data-reset="${def}" min="${min}" max="${max}" step="${step}" value="${v}">`
                 + `<output data-out="det-${k}">${v}</output></div>`;
         }).join('');
         return `${currentStrip()}
@@ -2431,6 +2945,7 @@
             .replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_');
         const tag = `${rows}x${cols}`;
         state.exporting = true;
+        acquireWakeLock();
         // 与批量导出同一组标志：切图导出途中再点一次「导出块」就能停下。
         state.batchRunning = true;
         state.batchCancel = false;
@@ -2439,23 +2954,27 @@
         try {
             // 切图必须从「加风格/调色后的全尺寸成品」上切；预览画布只有 1600px，
             // 9 块放大到手机相册尺寸会明显糊。渲染完立即还原代理，逐块编码。
+            showProgress('正在准备成品…', 8);
             await withFullImage(state.image, async (targetPx, fallback, capped) => {
                 if (fallback) note = ' · 全尺寸解码失败，已用预览尺寸';
                 else if (capped) note = ' · 已按 6000px 上限导出';
                 // 长边档位同样要生效：先从成片切块，再按 maxEdge 缩放整张成片
                 const out = Math.max(1, exportTarget(targetPx) || targetPx);
                 if (out !== targetPx) note += ` · 长边 ${out}px`;
+                showProgress('正在渲染成品…', 35);
                 renderPreview(true, { displayMax: out, uiDprOverride: 1, exportScale: out });
             });
             for (let n = 0; n < picks.length; n++) {
                 if (state.batchCancel) { canceled = true; break; }
                 const i = picks[n];
-                hint(`正在导出 ${n + 1}/${picks.length}…（再点一次导出可取消）`, 20000);
+                showProgress(`正在导出 ${n + 1}/${picks.length} 块…（再点一次可取消）`,
+                    35 + n / picks.length * 60);
                 let block = null;
                 try {
                     block = sliceOne(canvas, rows, cols, i, state.crop.pad, state.crop.offX, state.crop.offY);
-                    const data = encodeImageCanvas(block);
-                    const r = await window.qfsNative.saveImage(data, `${base}_${tag}_${i + 1}.${exportExt()}`);
+                    const data = await encodeImageCanvas(block);
+                    const r = await deliverExport(data,
+                        uniqueExportName(`${base}_${tag}_${i + 1}`, exportExt()));
                     if (r && r.canceled) { canceled = true; break; }
                     if (r && r.ok) ok++; else fail++;
                 } catch (_) { fail++; }
@@ -2467,6 +2986,7 @@
                 : `已导出 ${ok}/${picks.length} 块${fail ? `，${fail} 块失败` : ''}`) + note,
             canceled || fail ? 4200 : 2800);
         } finally {
+            hideProgress();
             delete A.exportScale;
             try { renderPreview(true); } catch (_) {}
             state.exporting = false;
@@ -2508,7 +3028,8 @@
             if (s > 0) g.drawImage(cv, (cv.width - s) / 2, (cv.height - s) / 2, s, s, 0, 0, 96, 96);
             const checked = state.crop.picked.has(i) ? ' checked' : '';
             return `<label class="crop-cell"><input type="checkbox" data-block="${i}"${checked}>`
-                + `<img src="${t.toDataURL('image/jpeg', 0.5)}" alt=""><small>${i + 1}</small></label>`;
+                + `<img src="${t.toDataURL('image/jpeg', 0.5)}" alt=""><small>${i + 1}</small>`
+                + `<button class="crop-zoom" data-zoom-block="${i}" type="button" aria-label="放大预览第 ${i + 1} 块" title="放大预览">⤢</button></label>`;
         }).join('');
         return `${currentStrip()}
             <div class="chips">${presets}</div>
@@ -2547,20 +3068,58 @@
         if (state.editingText) closeTextEditor(true);
         // 切页签/切照片/撤销都会走到这里：裁剪取景框是临时的，先收掉再重画
         if (cropEdit) closeCropEdit(false);
+        const oldTab = state.tab;
+        if (panel && panel.scrollTop) state.panelScroll[oldTab] = panel.scrollTop;
         state.tab = name || state.tab;
+        scheduleDraftSave();
         if (state.tab === 'puzzle') clampActiveSlot();
         // 切页签先把画布画回当前照片，否则从拼图切回风格/调色时会继续显示拼图，
         // 此时点「保存」导出的是上一页的拼图。
         if (state.tab !== 'puzzle' && state.image) renderPreview(true);
+        // 切到拼图时全局照片条必须立刻收起（currentStrip 只在非拼图页调用）
+        if (state.tab === 'puzzle') currentStrip();
+        const keepScroll = state.panelScroll[state.tab] || 0;
         panel.innerHTML = (PAGES[state.tab] || PAGES.style)();
+        panel.scrollTop = keepScroll;
         // 搜索词存在时重画面板（切 tab / 套风格 / 撤销）也要重新收起不匹配的卡，
         // 否则输入框还在显示关键词，墙上的卡却全回来了。
         if (state.tab === 'style') applyStyleQuery();
         document.querySelectorAll('#tabs .tab').forEach((b) => {
             b.classList.toggle('active', b.dataset.tab === state.tab);
         });
+        panel.querySelectorAll('[data-zoom-preset]').forEach((b) => {
+            b.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const p = (window.QF_PRESETS || [])[Number(b.dataset.zoomPreset)];
+                if (!p) return;
+                const key = favKey(p), name = p.templateName || p._fileName || '风格例图';
+                const wall = wallOf(name);
+                openCoverPreview(coverFor(key, wall && wall.cover ? wall.cover : ''), name);
+            });
+        });
+        panel.querySelectorAll('[data-zoom-my]').forEach((b) => {
+            b.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const s = myStyles[Number(b.dataset.zoomMy)];
+                if (s) openCoverPreview(s.cover, s.name);
+            });
+        });
         panel.querySelectorAll('[data-preset]').forEach((b) => {
-            b.addEventListener('click', () => applyPreset((window.QF_PRESETS || [])[Number(b.dataset.preset)]));
+            // 轻点套用；长按 650ms 打开封面管理（换自己的封面 / 恢复默认）
+            const idx = Number(b.dataset.preset);
+            let hold = 0, fired = false;
+            b.addEventListener('pointerdown', () => {
+                fired = false;
+                clearTimeout(hold);
+                hold = setTimeout(() => { fired = true; hold = 0; openCoverActions(idx); }, 650);
+            });
+            ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+                b.addEventListener(ev, () => clearTimeout(hold)));
+            b.addEventListener('click', () => {
+                clearTimeout(hold);
+                if (fired) { fired = false; return; }
+                applyPreset((window.QF_PRESETS || [])[idx]);
+            });
         });
         const plainBtn = document.getElementById('btnPlainStyle');
         if (plainBtn) plainBtn.addEventListener('click', applyPlainStyle);
@@ -2633,7 +3192,7 @@
             b.addEventListener('click', () => { state.editSub = b.dataset.editSub; render('edit'); });
         });
         if (state.tab === 'edit' && window.QF_EditPanel) {
-            window.QF_EditPanel.bind(panel, () => { syncSignaturePref(); renderPreviewSoon(); },
+            window.QF_EditPanel.bind(panel, () => { syncSignaturePref(); updateExifBadge(); renderPreviewSoon(); },
                 () => { render('edit'); renderPreviewSoon(); },
                 () => { state.preset = null; A.template = state.template; },
                 () => { importLogoImage(); });
@@ -2801,6 +3360,13 @@
                 render('crop');
             });
         });
+        panel.querySelectorAll('[data-zoom-block]').forEach((b) => {
+            b.addEventListener('click', (e) => {
+                // 按钮在 label 里，必须拦住默认行为，否则会顺手切换勾选框
+                e.preventDefault(); e.stopPropagation();
+                openCropPreview(Number(b.dataset.zoomBlock));
+            });
+        });
         panel.querySelectorAll('[data-block]').forEach((b) => {
             b.addEventListener('change', () => {
                 const i = Number(b.dataset.block);
@@ -2868,10 +3434,17 @@
         if (exportHeld) { exportHeld = false; return; }
         // 批量导出跑到一半时，再点一次导出 = 停在第 n 张
         if (state.exporting) {
-            if (state.batchRunning) state.batchCancel = true;
+            if (state.batchRunning) {
+                state.batchCancel = true;
+                hint('已取消导出，正在收尾…', 8000);
+            }
             return;
         }
+        // 短按「导出」= 直接存相册（用户点导出就是想要成品进相册）。
+        // 长按 620ms 才进设置面板，那里可以改尺寸/格式或选「系统分享」。
+        pendingAlbumSave = true;
         if (state.tab === 'crop') exportGrid();
+        else if (exportOpts.scope === 'all' && state.tab !== 'puzzle' && state.images.length > 1) exportBatch();
         else exportCurrent();
     });
 
@@ -2883,6 +3456,104 @@
         if (state.page !== 'edit') showPage('edit');
         render(tab.dataset.tab);
     });
+
+    /* ── 草稿：编辑状态存本机，照片本体由原生沙盒文件恢复。
+          不存画布本身（太大且解码结果不可序列化），只存模板 / 调色 / 方向序列 /
+          拼图槽位和每张照片的沙盒文件名。 ── */
+    const DRAFT_KEY = 'qfm_draft';
+    let draftTimer = 0;
+    function scheduleDraftSave() {
+        if (state.restoring || draftTimer) return;
+        draftTimer = setTimeout(() => { draftTimer = 0; saveDraft(); }, 700);
+    }
+    function saveDraft() {
+        if (state.restoring) return;
+        if (!state.image || !state.images.length) { Store.remove(DRAFT_KEY); return; }
+        try {
+            Store.set(DRAFT_KEY, JSON.stringify({
+                v: 1,
+                photos: state.images.map((im) => ({
+                    name: im.name, stored: (im.file && im.file.__qfsStored) || '',
+                    isRaw: !!im.isRaw, ops: im.ops || [], grade: im.grade || null,
+                    cropRatio: im.cropRatio || ''
+                })),
+                current: Math.max(0, state.images.indexOf(state.image)),
+                template: state.template,
+                presetFile: state.preset && state.preset._fileName,
+                puzzle: state.puzzle,
+                crop: {
+                    rows: state.crop.rows, cols: state.crop.cols, pad: state.crop.pad,
+                    offX: state.crop.offX, offY: state.crop.offY,
+                    picked: Array.from(state.crop.picked)
+                },
+                tab: state.tab, editSub: state.editSub
+            }));
+        } catch (e) { console.warn('[mobile] 草稿保存失败', e); }
+    }
+    async function restoreDraft() {
+        if (state.images.length || typeof window.qfsNative.restoreStashedFiles !== 'function') return;
+        const raw = Store.get(DRAFT_KEY, '');
+        if (!raw) return;
+        let d;
+        try { d = JSON.parse(raw); } catch (_) { return; }
+        if (!d || d.v !== 1 || !Array.isArray(d.photos) || !d.photos.length) return;
+        state.restoring = true;
+        try {
+            const files = await window.qfsNative.restoreStashedFiles();
+            if (!files.length) return;
+            const byName = new Map(files.map((f) => [f.__qfsStored || f.name, f]));
+            const imgs = [];
+            for (const p of d.photos.slice(0, MAX_PHOTOS)) {
+                const f = byName.get(p.stored);
+                if (!f) continue;
+                let im = null;
+                try {
+                    if (p.isRaw && typeof window.qfRawDecode === 'function') {
+                        im = await window.qfRawDecode(f);
+                    } else {
+                        const dec = await window.qfsNative.decodeStill(f);
+                        im = {
+                            el: dec.el, name: f.name, w: dec.el.width, h: dec.el.height,
+                            srcW: dec.srcW, srcH: dec.srcH, heic: dec.heic,
+                            exif: dec.exif || {}, grade: null, file: f
+                        };
+                    }
+                } catch (_) { continue; }
+                im.name = p.name || f.name;
+                im.file = f;
+                im.ops = p.ops || [];
+                im.cropRatio = p.cropRatio || '';
+                if (p.grade) im.grade = p.grade;
+                ensureImgBase(im);
+                rebuildImageCanvas(im);
+                imgs.push(im);
+            }
+            if (!imgs.length) return;
+            state.images = imgs;
+            state.image = imgs[Math.min(Math.max(0, Number(d.current) || 0), imgs.length - 1)];
+            Object.assign(A, { image: state.image, images: state.images });
+            if (d.template) { state.template = d.template; A.template = state.template; }
+            state.preset = (d.presetFile && (window.QF_PRESETS || []).find((p) => p._fileName === d.presetFile)) || null;
+            if (d.puzzle) state.puzzle = Object.assign(state.puzzle, d.puzzle);
+            if (d.crop) {
+                state.crop.rows = Math.max(1, Number(d.crop.rows) || 3);
+                state.crop.cols = Math.max(1, Number(d.crop.cols) || 3);
+                state.crop.pad = Number(d.crop.pad) || 0;
+                state.crop.offX = Number(d.crop.offX) || 0;
+                state.crop.offY = Number(d.crop.offY) || 0;
+                state.crop.picked = new Set(Array.isArray(d.crop.picked) ? d.crop.picked : []);
+                state.crop.blocks = [];
+                state.crop.touched = false;
+            }
+            state.tab = d.tab || 'style';
+            state.editSub = d.editSub || 'border';
+            scalePresetFonts(state.template, state.image);
+            updateEmpty();
+            render(state.tab);
+            hint('已恢复上次编辑');
+        } catch (e) { console.warn('[mobile] 草稿恢复失败', e); }
+        finally { state.restoring = false; }
+    }
 
     /* ══ 页面路由：首页 / 编辑 / 我的 ═══════════════════════════════
        首页负责「发现」，编辑页负责「调整」，我的负责「资产与设置」。
@@ -2971,9 +3642,47 @@
         const items = (window.QF_WALL && window.QF_WALL.items) || [];
         return items.find((it) => it.preset === name) || null;
     }
+    // 每个分类配一句「适合拍什么」。比只给分类名更有逛的欲望，
+    // 也顺手把「这个风格到底干嘛用」说清楚了。
+    const TAG_LINES = {
+        '胶片': '富士与柯达的颗粒，一卷一段旧时光',
+        '水印': '把相机型号和参数，安静地留在画面一角',
+        '拍立得': '白光边框与手写日期，等它慢慢显影',
+        '极简': '只留一条细线，让照片自己说话',
+        '复古': '褪色的边缘，像刚从旧相册里抽出来',
+        '黑白': '去掉颜色，只剩光线和形状',
+        '艺术': '画意、拼贴与错位，把照片变成作品',
+        '个性': '不按套路的框法，留给不想太规整的那张',
+        '高级感': '克制的留白与质感，撑得住大屏',
+        '氛围': '光影与渐变，先把情绪铺满',
+        '光影': '逆光、漏光、暗角，都是光留下的痕迹',
+        '创意': '换个框法，照片就有了新讲法',
+        '质感': '纸纹、布纹、金属，摸得到的表面',
+        '邮票': '齿孔与邮戳，把瞬间寄给未来',
+        '票根': '把旅行做成票根，每个瞬间都有独一无二的名字',
+        '手作': '剪贴与拼合，留下手工的温度',
+        '潮流': '现在最流行的那几种框法',
+        '杂志': '刊头、版式与留白，像翻开一页内页',
+        '星空': '深空底色，托住夜色里的那点亮',
+        '现代': '干净的几何，适合城市与建筑',
+        '影院': '宽银幕与字幕条，给画面加一点戏',
+        '奢华': '金线、暗纹与深色，压得住场面'
+    };
+    function tagLine(tag) { return TAG_LINES[tag] || ''; }
+    // 品牌区右侧的斜排相纸：取墙上前几张封面，有成品就压在最上面
+    function brandStackHtml(topCover) {
+        const items = (window.QF_WALL && window.QF_WALL.items) || [];
+        const covers = items.map((it) => it && it.cover).filter(Boolean).slice(0, 4);
+        if (topCover) {
+            if (covers.length >= 4) covers[3] = topCover; else covers.push(topCover);
+        }
+        return covers.slice(0, 4).map((c) => `<img src="${esc(c)}" alt="">`).join('');
+    }
     function homeCardHtml(idx, name, cover, tag) {
+        const p = (window.QF_PRESETS || [])[idx];
+        const shownCover = coverFor(p ? favKey(p) : '', cover);
         return `<button class="home-card" type="button" data-home-preset="${idx}" aria-label="${esc(name)}">`
-            + `${cover ? `<img src="${esc(cover)}" loading="lazy" alt="">` : ''}`
+            + `${shownCover ? `<img src="${esc(shownCover)}" loading="lazy" alt="">` : ''}`
             + `${tag ? `<span class="home-card-badge">${esc(tag)}</span>` : ''}`
             + `<span class="home-card-name">${esc(name)}</span></button>`;
     }
@@ -2983,22 +3692,23 @@
             + `<span class="home-card-badge">我的</span>`
             + `<span class="home-card-name">${esc(s2.name)}</span></button>`;
     }
-    function homeSection(title, tag, cards, more, muted, filterTag) {
+    function homeSection(title, tag, cards, more, muted, filterTag, line) {
         if (!cards) return '';
         return `<section class="home-section">
             <div class="home-sec-head"><h3>${esc(title)}</h3>${tag ? `<span class="home-sec-tag${muted ? ' muted' : ''}">${esc(tag)}</span>` : ''}
             ${more ? `<button class="home-sec-more" type="button" data-open-styles data-tag="${esc(filterTag || '')}">${esc(more)}</button>` : ''}</div>
+            ${line ? `<p class="home-sec-line">${esc(line)}</p>` : ''}
             <div class="home-rail">${cards}</div></section>`;
     }
     const RECENT_KEY = 'qfm_recent';
     let recentKeys = [];
-    try { recentKeys = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').filter(Boolean).slice(0, 8); }
+    try { recentKeys = JSON.parse(Store.get(RECENT_KEY, '[]')).filter(Boolean).slice(0, 8); }
     catch (_) { recentKeys = []; }
     function rememberRecent(p) {
         const key = favKey(p);
         if (!key) return;
         recentKeys = [key, ...recentKeys.filter((k) => k !== key)].slice(0, 8);
-        try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentKeys)); } catch (_) {}
+        try { Store.set(RECENT_KEY, JSON.stringify(recentKeys)); } catch (_) {}
     }
     function homeRecentHtml() {
         if (!recentKeys.length) return '';
@@ -3040,7 +3750,7 @@
                     if (!wall || wall.tag !== tag) return;
                     cards.push(homeCardHtml(i, name, wall.cover, ''));
                 });
-                return homeSection(tag, `${n} 款`, cards.join(''), '全部 ›', true, tag);
+                return homeSection(tag, `${n} 款`, cards.join(''), '全部 ›', true, tag, tagLine(tag));
             }).join('');
     }
     function homeSearchHtml(q) {
@@ -3067,26 +3777,27 @@
         const im = state.image;
         if (hero) {
             if (im) {
-                // 左文右图：缩略图用 contain，边框不会被 hero 的横条比例裁掉
-                const bg = styledCover() || coverOf(im, 900);
-                hero.className = 'home-hero filled';
+                // 继续编辑：标题换成当前预设，右侧相纸堆最上面那张就是刚做的成品
+                hero.className = 'home-brand resume';
                 hero.style.backgroundImage = '';
-                hero.innerHTML = `<div class="hero-txt">
-                        <div class="hero-kicker">继续编辑</div>
-                        <h2>${esc((state.template && state.template.templateName) || '未套用风格')}</h2>
-                        <p>${esc(dimsOf(im))} · ${state.images.length} 张照片</p>
-                        <button class="hero-btn" type="button" data-goto-edit>回到编辑</button>
+                hero.innerHTML = `<div class="home-brand-txt">
+                        <div class="brand-kicker">继续编辑</div>
+                        <h1>${esc((state.template && state.template.templateName) || '选个风格开始')}</h1>
+                        <p class="brand-line">${esc(dimsOf(im))} · ${state.images.length} 张照片</p>
+                        <button class="brand-btn" type="button" data-goto-edit>回到编辑</button>
                     </div>
-                    ${bg ? `<img class="hero-thumb" src="${esc(bg)}" alt="当前成品">` : ''}`;
+                    <div class="brand-stack">${brandStackHtml(styledCover())}</div>`;
             } else {
-                hero.className = 'home-hero is-empty';
+                hero.className = 'home-brand';
                 hero.style.backgroundImage = '';
-                // 空态只留一条引导：首屏优先给风格，别让一张 136px 的卡把列表压到第二屏
-                hero.innerHTML = `<div class="hero-txt">
-                        <h2>给照片一个边框</h2>
-                        <p>${(window.QF_PRESETS || []).length} 款风格 · 相机参数水印 · 本地处理</p>
+                // 空态只留一句主张 + 一个动作：首屏优先把风格组露出来
+                hero.innerHTML = `<div class="home-brand-txt">
+                        <h1>给照片一个边框</h1>
+                        <p class="brand-line">相机参数水印 · 胶片质感 · 本地处理</p>
+                        <p class="brand-meta">${(window.QF_PRESETS || []).length} 款风格</p>
+                        <button class="brand-btn" type="button" data-pick>导入照片</button>
                     </div>
-                    <button class="hero-btn" type="button" data-pick>导入照片</button>`;
+                    <div class="brand-stack">${brandStackHtml('')}</div>`;
             }
         }
         const host = document.getElementById('homeSections');
@@ -3118,18 +3829,18 @@
     const USER_NAME_KEY = 'qfm_user_name';
     const USER_SIGN_KEY = 'qfm_user_signature';
     function getUserName() {
-        try { return localStorage.getItem(USER_NAME_KEY) || ''; } catch (_) { return ''; }
+        try { return Store.get(USER_NAME_KEY, '') || ''; } catch (_) { return ''; }
     }
     function setUserName(v) {
-        try { localStorage.setItem(USER_NAME_KEY, v); } catch (_) {}
+        try { Store.set(USER_NAME_KEY, v); } catch (_) {}
     }
     function getUserSignature() {
-        try { return localStorage.getItem(USER_SIGN_KEY) || ''; } catch (_) { return ''; }
+        try { return Store.get(USER_SIGN_KEY, '') || ''; } catch (_) { return ''; }
     }
     function setUserSignature(v) {
         try {
-            if (v) localStorage.setItem(USER_SIGN_KEY, v);
-            else localStorage.removeItem(USER_SIGN_KEY);
+            if (v) Store.set(USER_SIGN_KEY, v);
+            else Store.remove(USER_SIGN_KEY);
         } catch (_) {}
     }
     // 编辑页「署名内容」也能改署名，改完同步回偏好，切预设时才不会退回旧值。
@@ -3227,9 +3938,9 @@
         try { if (typeof window.getElementBitmap === 'function') window.getElementBitmap(dataUrl); } catch (_) {}
         // 存进本机图标池，换风格/重启后还能再找回来（与桌面 qfs_custom_icons 同键）
         try {
-            const saved = JSON.parse(localStorage.getItem('qfs_custom_icons') || '[]');
+            const saved = JSON.parse(Store.get('qfs_custom_icons', '[]'));
             saved.push({ name, dataUrl, custom: true });
-            localStorage.setItem('qfs_custom_icons', JSON.stringify(saved.slice(-30)));
+            Store.set('qfs_custom_icons', JSON.stringify(saved.slice(-30)));
         } catch (_) {}
         state.editSub = 'element';
         render('edit');
@@ -3311,14 +4022,29 @@
     });
     document.getElementById('panelGrip').addEventListener('click', () => {
         const page = document.getElementById('pageEdit');
-        const on = page.classList.toggle('expanded');
-        hint(on ? '面板已展开' : '面板已收起');
+        const small = window.matchMedia && window.matchMedia('(max-height: 700px)').matches;
+        if (page.classList.contains('panel-collapsed')) {
+            page.classList.remove('panel-collapsed');
+            hint('面板已恢复');
+        } else if (!small && !page.classList.contains('expanded')) {
+            page.classList.add('expanded');
+            hint('面板已展开');
+        } else {
+            page.classList.remove('expanded');
+            page.classList.add('panel-collapsed');
+            hint('面板已收起 · 画布放大，可看清预览');
+        }
+        // 面板高度变了，画布跟着变高变矮，浮标也要重新贴
+        requestAnimationFrame(() => { renderPreviewSoon(); placeExifBadge(); });
     });
     // 缩略图只在编辑页露出；此时点它复位缩放/平移，而不是「跳到已经在的页面」
     document.getElementById('hdrThumb').addEventListener('click', () => {
         if (state.page === 'edit') resetView();
         else showPage('edit');
     });
+    document.getElementById('exifBadge').addEventListener('click', openExifPanel);
+    // 键盘收起 / 横竖屏切换 / 面板高度变化后，浮标要重新贴回照片右上角
+    window.addEventListener('resize', () => { placeExifBadge(); });
     const filmstripEl = document.getElementById('filmstrip');
     if (filmstripEl) {
         filmstripEl.addEventListener('click', (e) => {
@@ -3358,7 +4084,7 @@
         '<b>照片与资料</b>照片、风格、昵称、头像与署名都在本机处理与保存，不上传本项目服务器。'
         + '<b>账号</b>没有账号体系，也不收集登录信息、分析数据或埋点。'
         + '<b>本机存储</b>设置、模板、头像等保存在应用数据目录；卸载时系统可能保留这些文件，需要可手动清除。'
-        + '<b>网络</b>手机版不主动联网；分享码由你手动复制发给别人，是否发送完全由你决定。'
+        + '<b>网络</b>默认每天启动后最多向 GitHub 请求一次版本号（可在「我的 → 自动检查更新」里关闭，也可随时手动检查）；只读取版本信息，不上传照片或任何本机数据。只有你点「更新」时才会下载安装包，并校验 SHA-512 后交给系统安装器。分享码由你手动复制发给别人，是否发送完全由你决定。'
         + '<b>联系</b>隐私问题可通过项目 Issues 提出。'));
     document.getElementById('btnAbout').addEventListener('click', () => openLegalModal('关于我们',
         '<b>清框影</b>为摄影爱好者提供最好的边框。照片全程本地处理，不上传、不需要账号。'
@@ -3381,6 +4107,146 @@
         });
     });
 
+    // ── 更新检查：默认每天启动后最多查一次；手动检查忽略「跳过/每天」限制。
+    // 只读取 version.json（版本、说明、APK 地址、SHA-512），不上传任何本机数据。
+    const AUTO_KEY = 'qfm_auto_update';
+    const LAST_KEY = 'qfm_update_checked';
+    const SKIP_KEY = 'qfm_update_skipped';
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    function autoUpdateMode() {
+        const v = Store.get(AUTO_KEY, 'daily');
+        return v === 'off' ? 'off' : 'daily';
+    }
+    function paintAutoUpdate() {
+        const el = document.getElementById('autoUpdateSum');
+        if (el) el.textContent = autoUpdateMode() === 'off' ? '已关闭' : '每天一次';
+    }
+    document.getElementById('btnAutoUpdate').addEventListener('click', () => {
+        Store.set(AUTO_KEY, autoUpdateMode() === 'off' ? 'daily' : 'off');
+        paintAutoUpdate();
+        hint(autoUpdateMode() === 'off' ? '已关闭自动检查更新' : '已开启：每天启动后检查一次');
+    });
+    paintAutoUpdate();
+
+    async function checkUpdateRun(force) {
+        if (typeof window.qfsNative.checkUpdate !== 'function') {
+            if (force) hint('当前版本不支持检查更新');
+            return;
+        }
+        const sum = document.getElementById('updateSum');
+        if (sum) sum.textContent = '正在检查…';
+        const r = await window.qfsNative.checkUpdate();
+        Store.set(LAST_KEY, String(Date.now()));
+        if (sum) sum.textContent = r.ok
+            ? (r.hasUpdate ? `发现新版本 ${r.latest}` : `已是最新 v${r.current}`)
+            : '检查失败 · 可去 Releases 看';
+        if (!force) {
+            // 自动检查：无更新 / 失败 / 已跳过该版本时静默，不打扰用户
+            if (!r.ok || !r.hasUpdate || Store.get(SKIP_KEY, '') === r.latest) return;
+        }
+        const body = r.ok
+            ? `<p class="panel-note">当前版本 <b>v${esc(r.current || '0.1.0')}</b>，最新版本 <b>v${esc(r.latest || r.current || '—')}</b>。</p>`
+                + (r.hasUpdate
+                    ? `<p class="panel-note">${esc(r.note || '有新版本可下载')}</p>`
+                        + (r.canDownload
+                            ? '<p class="panel-note">点「更新」下载安装包，校验 SHA-512 通过后交给系统安装器。</p>'
+                            : '<p class="panel-note">当前版本清单未提供校验值，请打开 Releases 手动下载。</p>')
+                    : '<p class="panel-note">已是最新版本。</p>')
+            : `<p class="panel-note">暂时无法连接版本服务器（${esc(r.error || '网络不可用')}）。可以打开 Releases 页面查看。</p>`;
+        const acts = [{ label: '关闭', onClick: () => closeStyleModal() }];
+        if (r.ok && r.hasUpdate) {
+            if (r.canDownload) acts.push({ label: '更新', primary: true, onClick: async () => {
+                closeStyleModal();
+                showProgress('正在下载更新…', 0);
+                const d = await window.qfsNative.downloadUpdate(r);
+                hideProgress();
+                if (d && d.ok) hint('已交给系统安装器，请确认安装');
+                else hint('更新失败：' + ((d && d.error) || '未知错误'), 4800);
+            } });
+            else acts.push({ label: '打开 Releases', primary: true, onClick: () => {
+                window.qfsNative.openExternal(r.url);
+                closeStyleModal();
+            } });
+            acts.push({ label: '稍后', onClick: () => closeStyleModal() });
+            acts.push({ label: '跳过此版本', onClick: () => {
+                Store.set(SKIP_KEY, String(r.latest || ''));
+                closeStyleModal();
+                hint(`已跳过 v${r.latest || ''}，下个版本才会再提醒`);
+            } });
+        } else if (!r.ok || !r.hasUpdate) {
+            acts.push({ label: '打开 Releases', primary: true, onClick: () => {
+                window.qfsNative.openExternal(r.url);
+                closeStyleModal();
+            } });
+        }
+        openStyleModal({ title: '检查更新', body, actions: acts });
+    }
+    function autoCheckOnBoot() {
+        if (autoUpdateMode() !== 'daily') return;
+        const last = Number(Store.get(LAST_KEY, '0')) || 0;
+        if (last && Date.now() - last < DAY_MS) return;
+        checkUpdateRun(false);
+    }
+    document.getElementById('btnCheckUpdate').addEventListener('click', () => checkUpdateRun(true));
+    setTimeout(autoCheckOnBoot, 1500);
+
+    // 分屏对比：原图与当前效果并排，中线可拖动；与「长按看原图」互不冲突
+    let splitCompare = false, splitAt = 0.5;
+    const stageEl = document.getElementById('stage');
+    const cmpWrap = document.createElement('div');
+    cmpWrap.id = 'compareWrap';
+    cmpWrap.hidden = true;
+    cmpWrap.innerHTML = '<canvas id="compareOrig"></canvas><div id="compareHandle" aria-label="拖动对比"><span></span></div>';
+    stageEl.appendChild(cmpWrap);
+    const cmpBtn = document.createElement('button');
+    cmpBtn.id = 'btnSplitCompare';
+    cmpBtn.type = 'button';
+    cmpBtn.textContent = '◑';
+    cmpBtn.title = '分屏对比（拖动中线）';
+    cmpBtn.setAttribute('aria-label', '分屏对比');
+    stageEl.appendChild(cmpBtn);
+    const compareOrig = document.getElementById('compareOrig');
+    const compareHandle = document.getElementById('compareHandle');
+    function applySplit() {
+        const pct = Math.round(splitAt * 100);
+        compareOrig.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        compareHandle.style.left = pct + '%';
+    }
+    function drawCompareOrig() {
+        if (!state.image || !state.image.el || !canvas.width) return;
+        compareOrig.width = canvas.width;
+        compareOrig.height = canvas.height;
+        const g = compareOrig.getContext('2d');
+        g.clearRect(0, 0, compareOrig.width, compareOrig.height);
+        g.drawImage(state.image.el, 0, 0, compareOrig.width, compareOrig.height);
+        applySplit();
+    }
+    function closeSplitCompare() {
+        if (!splitCompare) return;
+        splitCompare = false;
+        cmpWrap.hidden = true;
+        cmpBtn.classList.remove('active');
+    }
+    cmpBtn.addEventListener('click', () => {
+        splitCompare = !splitCompare;
+        cmpWrap.hidden = !splitCompare;
+        cmpBtn.classList.toggle('active', splitCompare);
+        if (splitCompare) { drawCompareOrig(); hint('拖动中线对比原图与效果'); }
+    });
+    let splitDrag = false;
+    compareHandle.addEventListener('pointerdown', (e) => {
+        splitDrag = true;
+        try { compareHandle.setPointerCapture(e.pointerId); } catch (_) {}
+        e.stopPropagation();
+    });
+    compareHandle.addEventListener('pointermove', (e) => {
+        if (!splitDrag) return;
+        const r = cmpWrap.getBoundingClientRect();
+        splitAt = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+        applySplit();
+    });
+    ['pointerup', 'pointercancel'].forEach((ev) => compareHandle.addEventListener(ev, () => { splitDrag = false; }));
+
     // 用户头像：加载本机头像，换头像后重绘预览（引擎读 window.__qfsAvatarImg）
     if (window.QF_Avatar) window.QF_Avatar.bind({ onChange: () => renderPreview(true), hint });
 
@@ -3391,4 +4257,16 @@
     updateUndoUI();
     showPage('home');
     window.QF_MOBILE_READY = true;
+    // 退到后台 / 切页面时立刻落盘，别等 700ms 的防抖（系统可能直接杀进程）
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            saveDraft();
+            if (state.exporting) state.exportInterrupted = true;
+        } else if (state.exportInterrupted && state.exporting) {
+            state.exportInterrupted = false;
+            hint('刚才切到后台，导出可能已暂停；请保持在前台直到完成', 6000);
+        }
+    });
+    window.addEventListener('pagehide', saveDraft);
+    restoreDraft();
 })();

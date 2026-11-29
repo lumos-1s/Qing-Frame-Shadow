@@ -2,9 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0B0C0B">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://raw.githubusercontent.com https://github.com; worker-src 'self'">
   <title>清框影</title>
   <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
   <link rel="apple-touch-icon" href="img/apple-touch-icon-180.png">
@@ -23,7 +23,7 @@
     <div class="header-acts">
       <button id="btnPick" class="icon-btn" aria-label="导入照片" title="导入照片">＋</button>
       <button id="btnSettings" class="icon-btn" aria-label="我的" title="我的">◍</button>
-      <button id="btnExport" class="export-btn" type="button">导出</button>
+      <button id="btnExport" class="export-btn" type="button" title="短按：直接存相册 · 长按：导出设置">导出</button>
     </div>
   </header>
 
@@ -54,6 +54,10 @@
         <button id="btnUndo" type="button" aria-label="撤销" title="撤销" disabled>↶</button>
         <button id="btnRedo" type="button" aria-label="重做" title="重做" disabled>↷</button>
       </div>
+      <!-- EXIF 浮标：相机参数是这 App 的招牌，不该埋在「版式 › 文字」三层之下 -->
+      <button id="exifBadge" class="exif-badge" type="button" aria-label="打开 EXIF 参数" hidden>
+        EXIF<i id="exifBadgeNum">0</i>
+      </button>
       <!-- 自由裁剪：框只覆盖照片本身（进裁剪时画布切成「只画照片」），
            所以这里的百分比就是照片的百分比，导出时按同一组比例重放 -->
       <div id="cropLayer" hidden>
@@ -161,6 +165,12 @@
         <button class="mine-row" id="btnChangelog" type="button">
           <span class="mine-ico">≡</span><span class="mine-label">更新内容</span><span class="mine-arrow">›</span>
         </button>
+        <button class="mine-row" id="btnCheckUpdate" type="button">
+          <span class="mine-ico">↻</span><span class="mine-label">检查更新</span><em id="updateSum">手动检查</em><span class="mine-arrow">›</span>
+        </button>
+        <button class="mine-row" id="btnAutoUpdate" type="button">
+          <span class="mine-ico">◷</span><span class="mine-label">自动检查更新</span><em id="autoUpdateSum">每天一次</em><span class="mine-arrow">›</span>
+        </button>
         <div class="mine-row mine-row-static"><span class="mine-ico">⌁</span><span class="mine-label">运行平台</span><em id="minePlatform">web</em></div>
         <div class="mine-row mine-row-static"><span class="mine-ico">◇</span><span class="mine-label">版本</span><em>0.1.0 · 内测版</em></div>
       </section>
@@ -175,6 +185,11 @@
   </nav>
 
   <div id="toast" hidden role="status"></div>
+  <!-- 导入/导出进度：耗时操作给可见反馈，避免用户以为点了没反应 -->
+  <div id="progressBar" hidden role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="progress-top"><span id="progressLabel">正在处理…</span><b id="progressPct">0%</b></div>
+    <div class="progress-track"><div id="progressFill"></div></div>
+  </div>
 </div>
 
 <!-- 导出选项：范围 / 长边 / 格式 / 画质；记住上次选择 -->
@@ -222,7 +237,8 @@
     <p class="panel-note" id="exportHint">—</p>
     <div class="modal-acts">
       <button id="btnExportCancel" type="button">取消</button>
-      <button id="btnExportGo" class="act-btn primary" type="button">保存 / 分享</button>
+      <button id="btnExportGo" type="button">系统分享</button>
+      <button id="btnExportAlbum" class="act-btn primary" type="button">存相册</button>
     </div>
   </div>
 </div>
@@ -286,6 +302,7 @@
 <script src="js/grade-extra.js"></script>
 <script src="js/avatar.js"></script>
 <script src="js/changelog.js"></script>
-<script src="js/mobile.js"></script>
+<!-- 先等原生偏好镜像补回 localStorage（iOS 可能被系统清掉），再启动手机 UI -->
+<script type="module" src="js/boot.js"></script>
 </body>
 </html>
