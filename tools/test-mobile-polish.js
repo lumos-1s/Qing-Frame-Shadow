@@ -234,6 +234,21 @@ app.whenReady().then(async () => {
             out.back3 = window.QF_MOBILE_BACK();
             out.pageAfter2 = document.getElementById('app').dataset.page;
             out.back4 = window.QF_MOBILE_BACK();
+
+            // 首页卡片：封面按原比例完整显示（以前 cover 会把两侧边框裁掉）
+            document.querySelector('#tabbar [data-page="home"]').click();
+            await wait(360);
+            const hc = document.querySelector('.home-card img');
+            if (hc) {
+                const hr = hc.getBoundingClientRect();
+                const cr2 = hc.closest('.home-card').getBoundingClientRect();
+                out.homeCover = {
+                    fit: getComputedStyle(hc).objectFit,
+                    img: [Math.round(hr.width), Math.round(hr.height)],
+                    card: Math.round(cr2.width),
+                    nat: hc.naturalWidth + 'x' + hc.naturalHeight
+                };
+            }
         } catch (e) { out.err = String(e && e.stack || e); }
         return out;
     })()`);
@@ -288,6 +303,10 @@ app.whenReady().then(async () => {
         && /px$/.test(r.grip.inline || '') && !/expanded|panel-collapsed/.test(r.grip.cls || ''),
         '把手可拖拽：上推 80px 面板随之变高，且不吃掉点击切换',
         JSON.stringify({ grip: r.grip, err: r.err }));
+    check(!r.err && r.homeCover && r.homeCover.fit === 'contain'
+        && r.homeCover.img[1] === 132 && r.homeCover.card === 172,
+        '首页封面：原比例完整显示、卡宽收在 172',
+        JSON.stringify({ cover: r.homeCover, err: r.err }));
     check(errors.length === 0, '细节流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
