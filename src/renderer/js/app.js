@@ -361,7 +361,7 @@ window.App = {
             if (p && typeof p.keepGps === 'boolean' && this.dom.chkKeepGps) this.dom.chkKeepGps.checked = p.keepGps;
             if (this.dom.chkKeepGps) this.dom.chkKeepGps.disabled = !(this.dom.chkKeepExif && this.dom.chkKeepExif.checked);
             if (p && typeof p.fontScale === 'number' && p.fontScale > 0) this.applyFontScale(p.fontScale);
-            if (p && (p.theme === 'dark' || p.theme === 'light')) this.applyTheme(p.theme);
+            if (p && (p.theme === 'dark' || p.theme === 'light' || p.theme === 'system')) this.applyTheme(p.theme);
             // 密度与折叠状态也来自 prefs；GUI 用例的 get-prefs 返回 {}，于是按默认值落地
             if (window.QfsPanelDensity) window.QfsPanelDensity.setPrefs(p);
             this.applyPreviewQuality(!!(p && p.previewQuality === 'full'));
@@ -711,6 +711,8 @@ window.App = {
             this._saveExportPrefs();
         });
         d.btnSyncSel.addEventListener('click', () => this.syncToSelected());
+        const syncTop = this.$('btnSyncSelTop');
+        if (syncTop) syncTop.addEventListener('click', () => this.syncToSelected());
         d.btnUndo.addEventListener('click', () => this.undo());
         d.btnRedo.addEventListener('click', () => this.redo());
         d.btnReset.addEventListener('click', () => this.resetAll());
@@ -1911,6 +1913,7 @@ window.App = {
         fill.fillOpacity = $('slFillOpacity') ? parseInt($('slFillOpacity').value, 10) : 100;
         fill.gradientType = $('cbGradientType') ? $('cbGradientType').value : 'linear';
         fill.gradientAngle = $('slGradientAngle') ? parseInt($('slGradientAngle').value, 10) : 45;
+        fill.blurRadius = $('slFillBlur') ? parseInt($('slFillBlur').value, 10) : 40;
         fill.textureSrc = fill.textureSrc || '';
         fill.textureScale = $('slTextureScale') ? parseInt($('slTextureScale').value, 10) / 100 : 1;
         fill.textureBlend = $('cbTextureBlend') ? $('cbTextureBlend').value : 'normal';
@@ -2390,6 +2393,11 @@ window.App = {
             if ($('cbGradientType')) $('cbGradientType').value = fill.gradientType || 'linear';
             if ($('slGradientAngle')) $('slGradientAngle').value = fill.gradientAngle || 45;
             this.updateLabel('lblGradientAngle', fill.gradientAngle || 45);
+            if ($('slFillBlur')) $('slFillBlur').value = fill.blurRadius || 40;
+            this.updateLabel('outFillBlur', (fill.blurRadius || 40) + '');
+            // 只有「图片模糊」才需要模糊程度，别的填充类型留着这行是噪音
+            const blurRow = $('rowFillBlur');
+            if (blurRow) blurRow.style.display = (fill.fillType || 'solid') === 'blur' ? '' : 'none';
             if ($('slTextureScale')) $('slTextureScale').value = Math.round((fill.textureScale || 1) * 100);
             this.updateLabel('lblTextureScale', Math.round((fill.textureScale || 1) * 100) + '%');
             if ($('cbTextureBlend')) $('cbTextureBlend').value = fill.textureBlend || 'normal';
@@ -3522,6 +3530,8 @@ window.App = {
             elMap.set(im, t);
             t.title = im.name;
             t.addEventListener('click', e => {
+                // 刚拖完一张：pointerup 后紧跟着的 click 不算选中，否则拖完就跳到目标图
+                if (this._thumbDragMoved) { e.stopPropagation(); return; }
                 // 单击 = 选中并切换为当前主图(恢复该图自己的边框模板);Ctrl/Shift+单击 = 追加/取消多选
                 if (e.shiftKey || e.ctrlKey || e.metaKey) { e.stopPropagation(); this.toggleSelect(i); return; }
                 // 拼图模式：单击照片 = 放入当前选中格；直接切主图会把拼图整个切走
@@ -3562,6 +3572,52 @@ window.App = {
                         () => many ? this.confirmRemoveImages(targets) : this.removeImage(ctxI)],
                 ]);
             });
+            // 桌面胶片条：左键拖一张放到另一张上即改顺序。
+            // 不改 this.images 里的对象，只改数组位置；拼图槽位存的是下标，必须同步重映射。
+            wrap.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0 || (e.target.closest && e.target.closest('.thumb-check'))) return;
+                const startX = e.clientX;
+                let target = i, dragging = false;
+                const onMove = (ev) => {
+                    if (!dragging && Math.abs(ev.clientX - startX) < 6) return;
+                    if (!dragging) {
+                        dragging = true;
+                        strip.classList.add('dragging');
+                        wrap.classList.add('dragging');
+                        try { wrap.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件 */ }
+                    }
+                    ev.preventDefault();
+                    strip.querySelectorAll('.thumb-item.drag-over').forEach(x => x.classList.remove('drag-over'));
+                    let over = null;
+                    for (const it of strip.querySelectorAll('.thumb-item')) {
+                        const r = it.getBoundingClientRect();
+                        if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+                            over = it; break;
+                        }
+                    }
+                    if (over) {
+                        over.classList.add('drag-over');
+                        const img = over.querySelector('img.thumb');
+                        target = img ? Number(img.dataset.idx) : i;
+                    } else target = i;
+                };
+                const onUp = () => {
+                    wrap.removeEventListener('pointermove', onMove);
+                    wrap.removeEventListener('pointerup', onUp);
+                    wrap.removeEventListener('pointercancel', onUp);
+                    strip.classList.remove('dragging');
+                    wrap.classList.remove('dragging');
+                    strip.querySelectorAll('.thumb-item.drag-over').forEach(x => x.classList.remove('drag-over'));
+                    if (!dragging) return;
+                    this._thumbDragMoved = true;
+                    // click 在 pointerup 之后同步派发，setTimeout(0) 保证它已经过去才复位
+                    setTimeout(() => { this._thumbDragMoved = false; }, 0);
+                    if (target !== i) this.reorderImages(i, target);
+                };
+                wrap.addEventListener('pointermove', onMove);
+                wrap.addEventListener('pointerup', onUp);
+                wrap.addEventListener('pointercancel', onUp);
+            });
             wrap.appendChild(t);
             wrap.appendChild(cb);
             if (isSrc) {
@@ -3589,6 +3645,42 @@ window.App = {
         if (typeof this.updateImmersiveEntry === 'function') this.updateImmersiveEntry();
         // 左侧照片库与胶片条共用同一份缩略图数据，勾选/入格后同步刷新
         if (this._sideMode === 'photo' && typeof this.renderPhotoLibrary === 'function') this.renderPhotoLibrary();
+    },
+
+    // 胶片条拖拽排序：只改 this.images 的数组位置，照片对象本身不动，
+    // 这样每张图自己的模板 / 调色 / 缩略图缓存都跟着走，不会串图。
+    reorderImages(from, to) {
+        if (!this.images || !Number.isInteger(from) || !Number.isInteger(to)
+            || from === to || from < 0 || to < 0 || from >= this.images.length || to >= this.images.length) return false;
+        const old = this.images.slice();
+        const curImg = this.image;
+        const selSet = new Set((this.batchSel || []).map(i => old[i]).filter(Boolean));
+        const idxSet = new Set((this.selectedIdx || []).map(i => old[i]).filter(Boolean));
+        const moved = old[from];
+        const imgs = old.slice();
+        imgs.splice(from, 1);
+        imgs.splice(to, 0, moved);
+        this.images = imgs;
+        const pos = new Map(imgs.map((im, i) => [im, i]));
+        // 拼图槽位存的是 this.images 的下标；旧下标 → 旧对象 → 新下标，不能留在原地。
+        const pk = (typeof this.tplPuzzle === 'function') ? this.tplPuzzle() : null;
+        if (pk && Array.isArray(pk.slots)) {
+            for (const sc of pk.slots) {
+                if (!sc || sc.imageIndex == null) continue;
+                const im = old[sc.imageIndex];
+                if (!im) continue;
+                sc.imageIndex = pos.has(im) ? pos.get(im) : undefined;
+            }
+        }
+        this.batchSel = imgs.map((im, i) => selSet.has(im) ? i : -1).filter(i => i >= 0);
+        this.selectedIdx = imgs.map((im, i) => idxSet.has(im) ? i : -1).filter(i => i >= 0);
+        this.currentIdx = pos.has(curImg) ? pos.get(curImg) : imgs.indexOf(moved);
+        this.image = imgs[this.currentIdx] || moved;
+        this.buildThumbnails();
+        if (this.scheduleRender) this.scheduleRender(true);
+        if (this.scheduleDraft) this.scheduleDraft();
+        this.setStatus(`已把「${moved.name || '照片'}」移到第 ${to + 1} 张`);
+        return true;
     },
 
     // 勾选切换(checkbox;与 Ctrl/Shift 多选同一份 batchSel,按勾选顺序排队)
@@ -3879,11 +3971,14 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
             slFontScale.addEventListener('change', () => this._saveFontScale());
         }
         if (btnFontScaleReset) btnFontScaleReset.addEventListener('click', () => { this.applyFontScale(1); this._saveFontScale(); });
+        const btnClearStorage = $('btnClearStorage');
+        if (btnClearStorage) btnClearStorage.addEventListener('click', () => this.clearStorageCache());
         const segTheme = $('segTheme');
         if (segTheme) segTheme.addEventListener('click', (e) => {
             const b = e.target.closest('[data-theme]');
             if (!b) return;
-            const theme = b.dataset.theme === 'light' ? 'light' : 'dark';
+            const picked = b.dataset.theme;
+            const theme = picked === 'light' || picked === 'system' ? picked : 'dark';
             this.applyTheme(theme);
             if (window.qingframe && window.qingframe.savePrefs) {
                 window.qingframe.savePrefs({ theme }).catch(() => {});
@@ -4590,8 +4685,14 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         }
     },
 
-    onSelectCustom() {
+    onSelectCustom(id) {
         this.onSettingCommit();
+        // 「模糊程度」只服务「图片模糊」这一种填充：切完立刻反映，别等下次 refreshUI
+        if (id === 'cbFillType') {
+            const row = document.getElementById('rowFillBlur');
+            const v = document.getElementById('cbFillType') ? document.getElementById('cbFillType').value : 'solid';
+            if (row) row.style.display = v === 'blur' ? '' : 'none';
+        }
     },
 
     onTextCustom() {
@@ -4992,6 +5093,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         const tab = (opts && opts.tab) || this.settingsTab();
         this.switchSettingsTab(tab, { persist: false, resetScroll: false });
         await this.refreshSettingsExportDir();
+        await this.refreshStorageInfo();
         // 关于区已并入设置,打开设置时顺带把版本/系统信息填上
         await this.refreshAboutInfo();
         await this.syncUpdateMirrorField();
@@ -5099,6 +5201,33 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         }
         const clearBtn = this.$('btnEpClearDir');
         if (clearBtn) clearBtn.disabled = !dir;
+    },
+
+    // 设置页「本地缓存」：只读统计；测试壳里没有这个 IPC 时显示「不可用」而不是崩。
+    async refreshStorageInfo() {
+        const el = this.$('storageInfoText');
+        const api = window.qingframe;
+        if (!el || !api || !api.getStorageInfo) return;
+        try {
+            const r = await api.getStorageInfo();
+            if (!r || r.ok === false) { el.textContent = '不可用'; return; }
+            const mb = (n) => (Number(n) / 1048576).toFixed(1) + ' MB';
+            el.textContent = `草稿缓存 ${mb(r.draftBytes)}（${r.draftCount || 0} 个文件） · 临时文件 ${mb(r.tmpBytes)}`;
+        } catch (e) { el.textContent = '不可用'; }
+    },
+
+    async clearStorageCache() {
+        const api = window.qingframe;
+        if (!api || !api.clearStorageCache) return;
+        const ask = (typeof window.confirm === 'function')
+            ? window.confirm('清理本地缓存？\n\n草稿里外置的自定义 Logo / 头像会失效，已保存的样式、调色预设与照片不受影响。')
+            : true;
+        if (!ask) return;
+        try {
+            const r = await api.clearStorageCache();
+            this.setStatus(r && r.ok === false ? '清理失败：' + (r.error || '未知原因') : '本地缓存已清理');
+        } catch (e) { this.setStatus('清理失败：' + (e && e.message || e)); }
+        await this.refreshStorageInfo();
     },
 
     // 新手引导:首次启动展示 3 步上手,点"开始使用"后记 localStorage,不再弹出
@@ -5331,6 +5460,44 @@ document.addEventListener('DOMContentLoaded', () => App.init());
         if (wc.onMaximizedChange) wc.onMaximizedChange((v) => pwMax.classList.toggle('is-max', !!v));
     }
     if (pwExit) pwExit.addEventListener('click', () => wc.close());
+
+    // Windows 11 贴靠布局：自绘标题栏拿不到原生 Snap 飞出菜单，悬停最大化按钮给一个等价入口。
+    const snapMenu = document.getElementById('snapMenu');
+    if (snapMenu && qf.platform === 'win32' && wc.snap) {
+        let hoverTimer = 0, hideTimer = 0;
+        const hideSnap = () => { clearTimeout(hideTimer); clearTimeout(hoverTimer); snapMenu.hidden = true; };
+        const showSnap = (btn) => {
+            clearTimeout(hideTimer);
+            const r = btn.getBoundingClientRect();
+            snapMenu.hidden = false;
+            const mw = snapMenu.offsetWidth || 190, mh = snapMenu.offsetHeight || 150;
+            snapMenu.style.left = Math.max(4, Math.min(r.right - mw, window.innerWidth - mw - 4)) + 'px';
+            snapMenu.style.top = Math.min(r.bottom + 4, window.innerHeight - mh - 4) + 'px';
+        };
+        const wire = (btn) => {
+            if (!btn) return;
+            btn.addEventListener('mouseenter', () => {
+                clearTimeout(hoverTimer);
+                hoverTimer = setTimeout(() => showSnap(btn), 320);
+            });
+            btn.addEventListener('mouseleave', () => {
+                clearTimeout(hoverTimer);
+                hideTimer = setTimeout(hideSnap, 260);
+            });
+            btn.addEventListener('click', hideSnap);
+        };
+        wire(max);
+        wire(pwMax);
+        snapMenu.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+        snapMenu.addEventListener('mouseleave', hideSnap);
+        snapMenu.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-snap]');
+            if (!b) return;
+            wc.snap(b.dataset.snap);
+            hideSnap();
+        });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !snapMenu.hidden) hideSnap(); });
+    }
 
     // 键盘出入口：全屏后标题栏按钮还在，但很多人第一反应是按 Esc/F11。
     // F11 是约定俗成的全屏键；Esc 只在确认全屏中、且没有菜单/弹窗抢键时才退，

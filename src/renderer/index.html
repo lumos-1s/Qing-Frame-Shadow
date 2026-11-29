@@ -169,6 +169,11 @@
             <div class="toolbar-group">
                 <button id="btnUndo" class="tbtn icon" title="撤销 (Ctrl+Z)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5H2.5V3.5"/><path d="M12.5 12.5a5 5 0 0 0-9.4-2.2L2.5 5.5"/><path d="M2.5 8.8V13H7"/></svg><span class="tbtn-label">撤销</span></button>
                 <button id="btnRedo" class="tbtn icon" title="重做 (Ctrl+Y)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5h1.5v-2"/><path d="M3.5 12.5a5 5 0 0 1 9.4-2.2l.6-4.8"/><path d="M13.5 8.8V13H9"/></svg><span class="tbtn-label">重做</span></button>
+                <!-- 多选照片时露出来：批量同步是核心工作流，不该一直藏在「…」里 -->
+                <button id="btnSyncSelTop" class="tbtn sync-top" type="button" title="将当前边框 / 调色应用到选中的照片 (Ctrl+D)" hidden>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8l-2.2-2.2"/><path d="M13.5 10.5h-8l2.2 2.2"/><path d="M12.8 3.6v3.2h-3.2"/><path d="M3.2 12.4v-3.2h3.2"/></svg>
+                    <span class="tbtn-label">同步到选中</span>
+                </button>
                 <div class="tool-split" id="toolMoreWrap">
                     <button id="btnToolbarMore" class="tbtn icon" type="button" title="更多编辑操作：同步到选中 / 重置 / 随机" aria-haspopup="true" aria-expanded="false" aria-label="更多编辑操作">⋯</button>
                     <div class="tool-pop tool-pop-right" id="toolbarMoreMenu" hidden>
@@ -230,6 +235,9 @@
                         <button id="sideTabGrade" class="side-mode-tab" type="button" data-side-mode="grade" role="tab" aria-selected="false">调色预设</button>
                         <button id="sideTabPhoto" class="side-mode-tab" type="button" data-side-mode="photo" role="tab" aria-selected="false" hidden>照片</button>
                     </div>
+                    <button id="btnPresetView" class="panel-collapse-btn" type="button" title="预设列表 / 缩略图网格" aria-label="切换预设视图">
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
+                    </button>
                     <button id="btnSidebarCollapse" class="panel-collapse-btn" type="button" title="收起素材栏 (Ctrl+[)" aria-label="收起素材栏">
                         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
                     </button>
@@ -527,9 +535,16 @@
                                     <select id="cbFillType" class="ctl-sel">
                                         <option value="solid">纯色</option>
                                         <option value="gradient">渐变</option>
+                                        <option value="photo">照片配色</option>
+                                        <option value="blur">图片模糊</option>
                                         <option value="texture">纹理</option>
                                         <option value="transparent">透明</option>
                                     </select>
+                                </div>
+                                <div class="param-row" id="rowFillBlur">
+                                    <label>模糊程度</label>
+                                    <input type="range" id="slFillBlur" min="4" max="120" step="2" value="40" />
+                                    <output id="outFillBlur">40</output>
                                 </div>
                                 <div class="param-row">
                                     <label>填充颜色</label>
@@ -1461,15 +1476,16 @@
                                 <button type="button" class="mini-btn" id="btnExpandAll" title="展开全部低频参数组">全部展开</button>
                             </div>
                             <span class="pg-title-actions" id="gradeTitleActions">
-                                <button id="btnGradeReset" class="mini-btn" type="button" title="全部归零，回到照片本色">重置</button>
                                 <span class="grade-more-wrap" id="gradeMoreWrap">
-                                    <button id="btnGradeMore" class="mini-btn grade-more-btn" type="button" aria-haspopup="true" aria-expanded="false" title="更多调色操作">⋯</button>
+                                    <button id="btnGradeMore" class="mini-btn grade-more-btn" type="button" aria-haspopup="true" aria-expanded="false" title="更多调色操作：复制 / 粘贴 / 重置 / 导入预设">⋯</button>
                                     <span class="tab-more-menu grade-more-menu" id="gradeMoreMenu" hidden>
                                         <button id="btnGradeApplyAll" class="tab-more-action" type="button" title="把这套参数复制给本次导入的所有照片">应用到全部</button>
                                         <button id="btnGradeApplySelected" class="tab-more-action" type="button" title="只把这套调色参数复制给胶片条里多选的照片（不含当前照片）">应用到选中</button>
                                         <button id="btnGradeCopySet" class="tab-more-action" type="button" title="复制这张照片的调色 + 边框设置（不写系统剪贴板）">复制设置</button>
                                         <button id="btnGradePasteSet" class="tab-more-action" type="button" title="把复制的设置粘贴到胶片条里多选的照片">粘贴设置</button>
                                         <button id="btnGradeImportXmp" class="tab-more-action" type="button" title="导入 Lightroom / Camera Raw 的 .xmp 调色预设">导入 LR 预设</button>
+                                        <div class="tool-pop-sep" role="separator"></div>
+                                        <button id="btnGradeReset" class="tab-more-action warn" type="button" title="全部归零，回到照片本色（可撤销）">重置调色</button>
                                     </span>
                                 </span>
                             </span>
@@ -1597,7 +1613,7 @@
                                 </div>
                                 <div class="param-row" id="rowGradeCon">
                                     <label>对比度</label>
-                                    <input type="range" id="slGradeCon" class="ctl-rng" min="-100" max="100" step="1" value="0" />
+                                    <input type="range" id="slGradeCon" class="ctl-rng rng-con" min="-100" max="100" step="1" value="0" />
                                     <span class="pval" id="lblGradeCon">0</span>
                                 </div>
                                 <div class="param-row" id="rowGradeHi">
@@ -1980,6 +1996,7 @@
         <footer id="statusbar">
             <span id="stRes" class="st-item">原片 --</span>
             <span id="stInfo" class="st-item">未导入照片</span>
+            <span id="stSel" class="st-item st-selected" hidden></span>
             <span id="stStyle" class="st-item st-style" role="button" tabindex="0" hidden title="点击在左侧素材库定位当前样式"></span>
             <span id="stCanvas" class="st-item grow"><span id="stSize">输出 --×--</span><span id="stMsg"></span></span>
             <button id="btnCompare" class="st-btn" title="按住查看原图（触屏可点按，空格 按住）/ 松开恢复"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8v12.4"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4" fill="currentColor" fill-opacity=".25" stroke="none"/></svg>对比原图</button>
@@ -2115,7 +2132,7 @@
                 <section class="settings-sec">
                     <div class="settings-sec-title">外观</div>
                     <div class="settings-row">
-                        <div class="settings-label">界面缩放</div>
+                        <div class="settings-label">界面缩放（字与间距）</div>
                         <div class="settings-control">
                             <div class="settings-scale">
                                 <input id="slFontScale" class="ctl-rng" type="range" min="0.8" max="1.4" step="0.05" value="1" aria-label="界面缩放" />
@@ -2125,7 +2142,7 @@
                         </div>
                     </div>
                     <div class="settings-row">
-                        <div class="settings-label">参数栏密度</div>
+                        <div class="settings-label">参数行距（不改字号）</div>
                         <div class="settings-control">
                             <div class="density-btns">
                                 <button class="mini-btn active" id="btnDensityAuto" type="button" aria-pressed="true" title="调色页签紧凑、其余页签舒适">自动</button>
@@ -2141,6 +2158,7 @@
                             <div class="seg" id="segTheme" role="group" aria-label="主题">
                                 <button class="seg-btn" type="button" data-theme="light" aria-pressed="false">浅色</button>
                                 <button class="seg-btn active" type="button" data-theme="dark" aria-pressed="true">深色</button>
+                                <button class="seg-btn" type="button" data-theme="system" aria-pressed="false">跟随系统</button>
                             </div>
                         </div>
                     </div>
@@ -2170,6 +2188,20 @@
                                 <button class="mini-btn primary" id="btnPickExportDir" type="button">选择文件夹</button>
                                 <button class="mini-btn" id="btnClearExportDir" type="button">改回每次询问</button>
                             </div>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="settings-sec">
+                    <div class="settings-sec-title">本地缓存</div>
+                    <div class="settings-row">
+                        <div class="settings-label">临时文件</div>
+                        <div class="settings-control">
+                            <code class="settings-path" id="storageInfoText">统计中…</code>
+                            <div class="storage-actions">
+                                <button class="mini-btn" id="btnClearStorage" type="button">清理缓存</button>
+                            </div>
+                            <div class="settings-hint">草稿里外置的图片与 .qfs 临时文件都能再生；清理后「恢复上次会话」里的自定义 Logo / 头像会失效，已保存的样式与照片不受影响。</div>
                         </div>
                     </div>
                 </section>
@@ -2778,6 +2810,16 @@
                     <span class="pw-brand-tag">QINGFRAME</span>
                 </div>
             </div>
+            <!-- 风格墙筛选：91 款靠滚不动找，搜索 / 分类 / 收藏 / 最近使用在此收口 -->
+            <div class="pw-filter" id="pwFilter" role="group" aria-label="筛选预设">
+                <input id="pwSearch" class="pw-search" type="search" placeholder="搜索风格名 / 分类…" aria-label="搜索风格" autocomplete="off">
+                <select id="pwTag" class="pw-tag-select" aria-label="按分类筛选">
+                    <option value="">全部分类</option>
+                </select>
+                <button id="pwFav" class="pw-filter-btn" type="button" aria-pressed="false" title="只看收藏的风格">收藏</button>
+                <button id="pwRecent" class="pw-filter-btn" type="button" aria-pressed="false" title="只看最近用过的风格">最近</button>
+                <span id="pwFilterCount" class="pw-filter-count" aria-live="polite"></span>
+            </div>
             <div class="pw-head-right">
                 <div class="pw-head-tools">
                     <div id="pwMode" class="pw-mode" role="group" aria-label="封面墙浏览方式">
@@ -2796,7 +2838,7 @@
                     <button id="pwPhoto" class="pw-skip pw-quiet pw-photo" type="button" hidden
                             title="用当前照片实时预览所有预设（点击卡片套用）">本图预览</button>
                     <button id="pwCovers" class="pw-skip pw-quiet" type="button" title="批量换封面：打开封面文件夹。只换一张的话，把鼠标移到卡片上点右上角「换封面」，或右键卡片">换封面</button>
-                    <button id="pwSkip" class="pw-skip" type="button" title="跳过，直接进入工作台">进入工作台</button>
+                    <button id="pwSkip" class="pw-skip is-primary" type="button" title="跳过，直接进入工作台">进入工作台</button>
                 </div>
                 <!-- 首页是覆盖整个窗口的全屏层，自绘标题栏的窗口按钮被盖住了，这里补一组 -->
                 <div class="pw-winbtns" role="group" aria-label="窗口控制">
@@ -2822,6 +2864,19 @@
             <div id="pwRail" class="pw-rail" aria-hidden="true" hidden><i></i></div>
         </div>
 <!--        <div class="pw-hint">按住拖动浏览 · 点击卡片开始编辑</div>-->
+    </div>
+
+    <!-- Windows 11 贴靠布局：自绘标题栏没有原生 Snap 飞出菜单，悬停最大化按钮时弹这个 -->
+    <div id="snapMenu" class="snap-menu" role="menu" aria-label="贴靠布局" hidden>
+        <button type="button" role="menuitem" data-snap="tl" title="贴靠左上四分之一">左上</button>
+        <button type="button" role="menuitem" data-snap="top" title="贴靠上半屏">上半</button>
+        <button type="button" role="menuitem" data-snap="tr" title="贴靠右上四分之一">右上</button>
+        <button type="button" role="menuitem" data-snap="left" title="贴靠左半屏">左半</button>
+        <button type="button" role="menuitem" data-snap="maximize" title="最大化">最大化</button>
+        <button type="button" role="menuitem" data-snap="right" title="贴靠右半屏">右半</button>
+        <button type="button" role="menuitem" data-snap="bl" title="贴靠左下四分之一">左下</button>
+        <button type="button" role="menuitem" data-snap="bottom" title="贴靠下半屏">下半</button>
+        <button type="button" role="menuitem" data-snap="br" title="贴靠右下四分之一">右下</button>
     </div>
 
     <!-- ═══ 全局错误提示 (错误兜底) ═══ -->

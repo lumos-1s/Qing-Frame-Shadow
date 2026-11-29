@@ -363,6 +363,49 @@ app.whenReady().then(async () => {
                 ratio: window.App.template.canvasRatio
             };
 
+            // 14) 背景填充：照片配色 / 图片模糊 要真的写回 fillType 并改画面
+            await apply('NOMO复古相机');
+            await openEdit('border');
+            const findFillSel = () => Array.from(document.querySelectorAll('#panel select')).find((s) => {
+                const row = s.closest('.ctl-row');
+                const l = row && row.querySelector('label');
+                return l && l.textContent.trim() === '填充方式';
+            });
+            const fillSel = findFillSel();
+            out.fillOpts = fillSel ? Array.from(fillSel.options).map((o) => o.value) : [];
+            const hashBefore = hash();
+            if (fillSel) {
+                fillSel.value = 'photo';
+                fillSel.dispatchEvent(new Event('change', { bubbles: true }));
+                await wait(700);
+            }
+            const layer0 = (window.App.template.layerList || [])[0] || {};
+            out.fillPhoto = {
+                type: ((layer0.fillConfig || {}).fillType) || '',
+                changed: hash() !== hashBefore,
+                hasBlurRow: Array.from(document.querySelectorAll('#panel .ctl-row > label'))
+                    .some((l) => l.textContent.trim() === '模糊半径')
+            };
+            const fillSel2 = findFillSel();
+            if (fillSel2) {
+                fillSel2.value = 'blur';
+                fillSel2.dispatchEvent(new Event('change', { bubbles: true }));
+                await wait(700);
+            }
+            const layer1 = (window.App.template.layerList || [])[0] || {};
+            out.fillBlur = {
+                type: ((layer1.fillConfig || {}).fillType) || '',
+                hasBlurRow: Array.from(document.querySelectorAll('#panel .ctl-row > label'))
+                    .some((l) => l.textContent.trim() === '模糊半径')
+            };
+            // 复原，别影响后面的用例
+            const fillSel3 = findFillSel();
+            if (fillSel3) {
+                fillSel3.value = 'solid';
+                fillSel3.dispatchEvent(new Event('change', { bubbles: true }));
+                await wait(500);
+            }
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -498,6 +541,13 @@ app.whenReady().then(async () => {
         && r.reset.ratio !== '1:1',
         '恢复预设默认：模板里的临时改动被清掉，比例回到预设原样',
         JSON.stringify({ reset: r.reset, err: r.err }));
+    check(!r.err && (r.fillOpts || []).indexOf('photo') >= 0 && (r.fillOpts || []).indexOf('blur') >= 0
+        && r.fillPhoto && r.fillPhoto.type === 'photo' && r.fillPhoto.changed && !r.fillPhoto.hasBlurRow,
+        '背景填充：照片配色写回 fillType 并改画面，模糊半径不露出',
+        JSON.stringify({ opts: r.fillOpts, photo: r.fillPhoto, err: r.err }));
+    check(!r.err && r.fillBlur && r.fillBlur.type === 'blur' && r.fillBlur.hasBlurRow,
+        '背景填充：切到图片模糊后出现模糊半径',
+        JSON.stringify({ blur: r.fillBlur, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

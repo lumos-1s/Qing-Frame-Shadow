@@ -228,9 +228,16 @@
               set: set((v, o) => { o.blurTextGap = v; }) },
 
             { g: 'fill', label: '填充方式', type: 'select',
-              options: [['transparent', '透明'], ['solid', '纯色'], ['gradient', '渐变'], ['texture', '纹理']],
+              options: [['transparent', '透明'], ['solid', '纯色'], ['gradient', '渐变'],
+                  ['photo', '照片配色'], ['blur', '图片模糊'], ['texture', '纹理']],
               value: f.fillType || 'transparent',
-              set: set((v, o) => { layerOf(o).fillConfig.fillType = v; }) },
+              set: set((v, o) => { layerOf(o).fillConfig.fillType = v; }),
+              // 切到模糊/纯色这类会影响行数，重排一次面板
+              rebuild: true },
+            { g: 'fill', label: '模糊半径', type: 'range', min: 4, max: 120, step: 2, unit: '',
+              only: 'rowFillBlur',
+              value: Math.round(num(f.blurRadius, 40)),
+              set: set((v, o) => { layerOf(o).fillConfig.blurRadius = v; }) },
             { g: 'fill', label: '填充颜色', type: 'color', value: color(f.fillHex, '#eeeeee'),
               set: set((v, o) => { layerOf(o).fillConfig.fillHex = v.replace('#', ''); }) },
             { g: 'fill', label: '填充透明度', type: 'range', min: 0, max: 100, step: 1, unit: '%',
@@ -790,6 +797,9 @@
         vis.rowBlurTextGap = blurAdv;
         // EXIF 参数条只对图层/卡片有效；相框风格自己画参数，勾了也不会变
         vis.rowExifText = !frame;
+        // 模糊程度只在「图片模糊」这种填充下才有意义
+        const curLayer = layerOf(tmpl);
+        vis.rowFillBlur = String(((curLayer.fillConfig || {}).fillType) || '') === 'blur';
         const posOK = !frame || ((window.StyleCaps && window.StyleCaps.supportsOffset)
             ? window.StyleCaps.supportsOffset(pfName) : true);
         let out = '';
@@ -862,6 +872,8 @@
                 onChange();
                 // 开关背景模糊会切换渲染管线（图层 → 卡片），图层组是否可见要跟着重排
                 if (c.label === '开启背景模糊') onRebuild();
+                // 填充方式决定「模糊程度」在不在，必须重排
+                if (c.label === '填充方式') onRebuild();
             });
         });
         const reset = panel.querySelector('#btnBorderParamReset');

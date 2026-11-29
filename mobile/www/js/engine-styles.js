@@ -8854,15 +8854,19 @@ const w = natW;
                 }
             }
 
-            // 相框样式也支持画布比例(只扩大、不裁切)。仅当用户启用了背景模糊(bgBlurEnable)
-            // 时补边才用模糊照片延伸,否则回退四角采样纯色,避免没开模糊却出现模糊
-            const useBlurFill = (t.baseMargin && (t.baseMargin.bgBlurEnable || 0) === 1);
+            // 相框样式也支持画布比例(只扩大、不裁切)。补边用什么料由 bgFillMode 决定：
+            //  auto（默认，沿用旧行为）/ blur（模糊照片）/ photo（照片平均色）/ solid（纯色）
+            const bgMode = String(t.bgFillMode || 'auto');
+            const blurOn = (t.baseMargin && (t.baseMargin.bgBlurEnable || 0) === 1);
+            const useBlurFill = bgMode === 'blur' || (bgMode === 'auto' && blurOn);
             const preExpandW = out.width, preExpandH = out.height;
             // 全出血 + 圆角时四角已被裁成透明；补边色改从源照片四角取，
             // 这样只调「图片圆角」不会让画布底色跟着变（原来会变成 scrim 黑或兜底白）。
             const canvasRatio = effectiveCanvasRatio(t);
-            const fillColor = (photoCoversCanvas && img && canvasRatio !== 'original')
-                ? cornerColorOf(img) : null;
+            let fillColor = null;
+            if (bgMode === 'solid') fillColor = t.bgFillColor || '#ffffff';
+            else if (bgMode === 'photo' && img) fillColor = cornerColorOf(img);
+            else if (bgMode === 'auto' && photoCoversCanvas && img && canvasRatio !== 'original') fillColor = cornerColorOf(img);
             out = expandToRatio(out, canvasRatio, useBlurFill ? img : null, (t.baseMargin && t.baseMargin.bgBlurRadius) || 30, fillColor);
             // 补边是「原画布居中贴进更大的画布」，照片矩形要跟着平移同样的偏移，
             // 否则按比例补边后蒙版范围会整体左/上偏（照片越偏离中心越明显）。

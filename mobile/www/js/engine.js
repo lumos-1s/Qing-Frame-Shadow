@@ -463,8 +463,13 @@ function drawSingleLayer(ctx, layer, cw, ch, margin) {
 
     const corners = layerCornerRadii(layer, bw, bh);
     const fill = layer.fillConfig || {};
-    applyFill(ctx, fill, bx, by, bw, bh);
-    fillLayerRect(ctx, bx, by, bw, bh, corners);
+    if ((fill.fillType || 'solid') === 'blur') {
+        // 模糊底要画图，不能只设 fillStyle
+        fillLayerPhotoBlur(ctx, fill, bx, by, bw, bh, corners);
+    } else {
+        applyFill(ctx, fill, bx, by, bw, bh);
+        fillLayerRect(ctx, bx, by, bw, bh, corners);
+    }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
 
@@ -516,8 +521,57 @@ function applyFill(ctx, fill, x, y, w, h) {
     const type = fill.fillType || 'solid';
     if (type === 'gradient') { applyGradient(ctx, fill, x, y, w, h); return; }
     if (type === 'transparent') { ctx.fillStyle = 'rgba(0,0,0,0)'; return; }
+    // 照片配色：整张缩到 1×1 取平均色，当作能代表画面的底色
+    if (type === 'photo') {
+        const app = (typeof window !== 'undefined') ? window.App : null;
+        const img = app && app.image && app.image.el;
+        ctx.fillStyle = photoFillColor(img, rgba(parseColor(fill.fillHex, fill.fillOpacity)));
+        return;
+    }
     if (type === 'texture' && fill.textureSrc && setTextureFill(ctx, fill, x, y, w, h)) return;
     ctx.fillStyle = rgba(parseColor(fill.fillHex, fill.fillOpacity));
+}
+
+// 每张照片只算一次平均色（WeakMap 以图片元素为键，换照片自动失效）
+const PHOTO_FILL_CACHE = new WeakMap();
+function photoFillColor(img, fallback) {
+    if (!img || !img.naturalWidth) return fallback || '#ffffff';
+    if (PHOTO_FILL_CACHE.has(img)) return PHOTO_FILL_CACHE.get(img);
+    let col = fallback || '#ffffff';
+    try {
+        const c = document.createElement('canvas');
+        c.width = 1; c.height = 1;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img, 0, 0, 1, 1);
+        const d = g.getImageData(0, 0, 1, 1).data;
+        if (d[3] > 0) col = 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+    } catch (_) { /* 取不到色就退回给定底色 */ }
+    PHOTO_FILL_CACHE.set(img, col);
+    return col;
+}
+
+// 图片模糊：把照片放大后整块糊掉当底色。模糊后看不出等比变形，直接拉伸即可。
+function fillLayerPhotoBlur(ctx, fill, x, y, w, h, corners) {
+    const app = (typeof window !== 'undefined') ? window.App : null;
+    const img = app && app.image && app.image.el;
+    ctx.save();
+    const r = corners && (corners.tl || corners.tr || corners.bl || corners.br);
+    if (r) {
+        buildRoundedPath(ctx, x, y, w, h, corners.tl, corners.tr, corners.bl, corners.br);
+        ctx.clip();
+    }
+    if (img && img.naturalWidth > 0) {
+        const br = Math.max(1, Number(fill.blurRadius) || 40);
+        const pad = Math.ceil(br * 3);
+        const dim = clamp(Number(fill.blurDim == null ? 100 : fill.blurDim), 20, 100) / 100;
+        ctx.filter = 'blur(' + br + 'px)' + (dim < 1 ? ' brightness(' + dim + ')' : '');
+        ctx.drawImage(img, x - pad, y - pad, w + pad * 2, h + pad * 2);
+        ctx.filter = 'none';
+    } else {
+        ctx.fillStyle = rgba(parseColor(fill.fillHex, fill.fillOpacity));
+        ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
 }
 
 function applyGradient(ctx, fill, x, y, w, h) {
