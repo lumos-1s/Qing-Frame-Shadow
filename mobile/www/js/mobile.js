@@ -1401,6 +1401,7 @@
             });
             const target = byLabel('署名内容')
                 || ['品牌', '型号', '焦距', '光圈', 'ISO', '快门'].map(byLabel).find(Boolean);
+            // 无头测试窗口拿不到系统焦点，focus 是否成功只能靠这份记录判断
             window.__qfTextQuick = { rows: rows.length, found: !!target,
                 label: target ? (target.querySelector('label') || {}).textContent : '' };
             if (!target) { hint('这个风格没有可编辑的文字'); return; }
