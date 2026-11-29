@@ -378,7 +378,14 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   align-items: center; justify-content: center; gap: 2px;
   font-size: 11px; border-radius: var(--r-sm); position: relative;
 }
-#tabs .tab .ico { font-size: 16px; line-height: 1; }
+/* 线性图标：统一 1.6px 描边，颜色跟着文字走，选中变琥珀 */
+#tabs .tab .ico { width: 21px; height: 21px; display: block; }
+#tabs .tab .ico :is(path, rect, circle) {
+  fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+/* 调色图标左半实心，表达「一半亮一半暗」 */
+#tabs .tab .ico .half { fill: currentColor; stroke: none; }
 #tabs .tab.active { color: var(--primary); }
 #tabs .tab.active::after {
   content: ''; position: absolute; left: 50%; bottom: 2px; width: 16px; height: 2px;
@@ -390,8 +397,15 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   flex: 0 0 auto; height: 20px; margin-top: -4px;
   display: flex; align-items: center; justify-content: center;
   border: none; background: var(--bg);
+  /* 可拖拽调高度：别让浏览器把手指移动当成页面滚动 */
+  touch-action: none; cursor: row-resize;
 }
-#panelGrip span { width: 38px; height: 4px; border-radius: 2px; background: var(--border-strong); }
+#panelGrip span {
+  width: 44px; height: 4px; border-radius: 2px; background: #4A5048;
+  transition: width .14s ease, background .14s ease;
+}
+#panelGrip.dragging span { width: 56px; background: var(--primary); }
+#panelGrip.dragging { background: var(--bg); }
 #pageEdit.expanded #panelGrip span { background: var(--primary); }
 #pageEdit.panel-collapsed #panelGrip span { background: var(--primary-strong); }
 #pageEdit.expanded #panel { height: 52dvh; }
@@ -423,6 +437,24 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   color: var(--text-2); font-size: 13px;
 }
 .chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); font-weight: 500; }
+/* 二级导航（照片/边框/文字/元素/样式）不用胶囊：下面紧跟着分类胶囊，
+   两层长得一样会分不清哪层管什么。这里做成下划线 tab，层级一眼可辨。 */
+.edit-subs {
+  gap: 20px; padding-bottom: 0;
+  border-bottom: 1px solid var(--border); margin-bottom: 6px;
+}
+.edit-subs .chip {
+  border: none; background: transparent; border-radius: 0;
+  min-height: 38px; padding: 0 1px; color: var(--text-3);
+  position: relative; font-weight: 400;
+}
+.edit-subs .chip.active {
+  background: transparent; color: var(--primary); font-weight: 500;
+}
+.edit-subs .chip.active::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px;
+  height: 2px; border-radius: 1px; background: var(--primary);
+}
 .fav-chip {
   flex: 0 0 auto; min-height: 44px; padding: 0 12px; border-radius: var(--r-md);
   border: 1px solid var(--border); background: var(--surface);
@@ -431,7 +463,10 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .fav-chip.on { border-color: var(--primary); color: var(--primary); }
 .panel-note { font-size: 11px; line-height: 1.6; color: var(--text-3); margin-top: 8px; }
 .panel-note b { color: var(--text-2); font-weight: 500; }
-.ctl-row { display: flex; align-items: center; gap: 10px; min-height: 42px; }
+.ctl-row { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+/* 行与行之间留一点气口：控件挤成一坨时，分组线也救不回来 */
+.ctl-row + .ctl-row { margin-top: 2px; }
+.ctl-row:last-child { margin-bottom: 4px; }
 .ctl-row > label { flex: 0 0 58px; font-size: 12px; color: var(--text-3); }
 .ctl-row > input[type="range"] { flex: 1 1 auto; min-width: 0; }
 .ctl-row > input[type="color"] {
@@ -444,10 +479,30 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   background: var(--surface); color: var(--text); font-size: 13px;
 }
 .ctl-row > output { flex: 0 0 42px; text-align: right; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.ctl-group { border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px 12px; margin: 8px 0; }
-.ctl-group > summary { font-size: 13px; color: var(--text-2); list-style: none; padding: 8px 0; }
+/* 分组不再套圆角卡片：一条条发丝线分隔，像设置页而不是表单。
+   盒子套盒子只会让面板看起来更挤，信息并没有多。 */
+.ctl-group {
+  border: none; border-bottom: 1px solid var(--border);
+  border-radius: 0; padding: 0; margin: 0;
+}
+.ctl-group:last-of-type { border-bottom: none; }
+.ctl-group > summary {
+  font-size: 12.5px; color: var(--text-2); list-style: none;
+  padding: 13px 0; display: flex; align-items: center; gap: 6px;
+  letter-spacing: .1px;
+}
 .ctl-group > summary::-webkit-details-marker { display: none; }
-.ctl-hint { font-size: 11px; color: var(--text-4); }
+/* 展开指示：不靠系统三角，自己画一个更细的 */
+.ctl-group > summary::after {
+  content: ''; margin-left: auto; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--text-4); border-bottom: 1.5px solid var(--text-4);
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform .16s ease;
+}
+.ctl-group[open] > summary::after { transform: rotate(225deg) translateY(-2px); }
+.ctl-group[open] > summary { color: var(--text); }
+.ctl-group > *:not(summary) { padding-bottom: 6px; }
+.ctl-hint { font-size: 11px; color: var(--text-4); margin: 1px 0 8px; line-height: 1.5; }
 /* 分边边距：五个小胶囊直接标出每条边现在的值，点谁调谁 */
 .edge-chips {
   display: flex; gap: 6px; margin: 2px 0 6px;
@@ -819,7 +874,11 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   font-size: 10px;
 }
-#tabbar .nav-ico { font-size: 17px; line-height: 1; }
+#tabbar .nav-ico { width: 21px; height: 21px; display: block; }
+#tabbar .nav-ico :is(path, rect, circle) {
+  fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
+}
 #tabbar .nav-item.active { color: var(--on-primary); background: var(--primary); }
 #tabbar .nav-item.active .nav-ico { color: var(--on-primary); }
 /* 底部整条渐隐（含导航下方的安全区）：卡片滚到这儿是淡出，不是被切一刀 */
@@ -884,7 +943,7 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   #mHeader { min-height: calc(50px + var(--safe-top)); }
   #panel { height: 44dvh; min-height: 172px; }
   #tabs .tab { min-height: 44px; font-size: 10px; }
-  #tabs .tab .ico { font-size: 15px; }
+  #tabs .tab .ico { width: 19px; height: 19px; }
   .chip { min-height: 44px; font-size: 12px; }
   .style-big .style-shot { height: 118px; }
   .home-card { flex-basis: 168px; }

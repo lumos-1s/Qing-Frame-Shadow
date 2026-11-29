@@ -66,7 +66,28 @@ app.whenReady().then(async () => {
                 out.shotImgFill = Math.round(simg.getBoundingClientRect().height);
             }
 
-            // 1) 更新日志：滚动条走暗房配色，卡片/按钮都在屏内
+            // 0b) 把手可拖拽：上推 80px 面板变高，且不误触三档切换
+            const gripEl = document.getElementById('panelGrip');
+            const panelEl = document.getElementById('panel');
+            const gh0 = panelEl.getBoundingClientRect().height;
+            const gr = gripEl.getBoundingClientRect();
+            const gy = gr.top + gr.height / 2;
+            const gev = (type, y) => new PointerEvent(type, {
+                bubbles: true, pointerId: 61, pointerType: 'touch', isPrimary: true,
+                clientX: gr.left + gr.width / 2, clientY: y, button: 0
+            });
+            gripEl.dispatchEvent(gev('pointerdown', gy));
+            await wait(40);
+            gripEl.dispatchEvent(gev('pointermove', gy - 80));
+            await wait(60);
+            gripEl.dispatchEvent(gev('pointerup', gy - 80));
+            await wait(220);
+            out.grip = {
+                before: Math.round(gh0),
+                after: Math.round(panelEl.getBoundingClientRect().height),
+                inline: panelEl.style.height,
+                cls: document.getElementById('pageEdit').className
+            };
             document.querySelector('#tabbar [data-page="mine"]').click();
             await wait(120);
             document.getElementById('btnChangelog').click();
@@ -263,6 +284,10 @@ app.whenReady().then(async () => {
         '风格例图：横封面在竖卡里完整显示（contain + 虚化底）',
         JSON.stringify({ n: r.shotCount, fit: r.shotFit, box: r.shotBox,
             bg: r.shotBg, natural: r.shotNatural, err: r.err }));
+    check(!r.err && r.grip && r.grip.after - r.grip.before >= 60 && r.grip.after - r.grip.before <= 100
+        && /px$/.test(r.grip.inline || '') && !/expanded|panel-collapsed/.test(r.grip.cls || ''),
+        '把手可拖拽：上推 80px 面板随之变高，且不吃掉点击切换',
+        JSON.stringify({ grip: r.grip, err: r.err }));
     check(errors.length === 0, '细节流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

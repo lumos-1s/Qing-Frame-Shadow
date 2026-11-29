@@ -22,6 +22,8 @@ app.whenReady().then(async () => {
         if (/willReadFrequently/.test(message)) return; // getImageData 的常规性能提示，不是错误
         if (level === 2 || /Uncaught|is not defined|Cannot read/i.test(message)) errors.push(message);
     });
+    // 上一轮跑完的草稿会带进下一轮（EXIF 开关、手填参数），先清干净再测
+    try { await win.webContents.session.clearStorageData({ storages: ['localstorage'] }); } catch (_) {}
     await win.loadFile(INDEX);
     const exec = (x) => win.webContents.executeJavaScript(x, true);
     for (let i = 0; i < 100; i++) { if (await exec('!!window.QF_MOBILE_READY')) break; await new Promise((r) => setTimeout(r, 100)); }
@@ -195,6 +197,55 @@ app.whenReady().then(async () => {
             }
             out.edgeBase = [Number(m0.marginTop), Number(m0.marginBottom)];
 
+            // 8) 画布直拖照片：边框页单指拖 = 改 imgOffset，不用找滑杆
+            await apply('NOMO复古相机');
+            await openEdit('border');
+            const off0 = [Number((window.App.template.baseMargin || {}).imgOffsetX) || 0,
+                Number((window.App.template.baseMargin || {}).imgOffsetY) || 0];
+            const cvEl = document.getElementById('previewCanvas');
+            const rr = cvEl.getBoundingClientRect();
+            const cx0 = rr.left + rr.width / 2, cy0 = rr.top + rr.height / 2;
+            const pev = (type, x, y) => new PointerEvent(type, {
+                bubbles: true, pointerId: 31, pointerType: 'touch', isPrimary: true,
+                clientX: x, clientY: y, button: 0
+            });
+            cvEl.dispatchEvent(pev('pointerdown', cx0, cy0));
+            await wait(40);
+            cvEl.dispatchEvent(pev('pointermove', cx0 + 36, cy0 + 20));
+            await wait(60);
+            cvEl.dispatchEvent(pev('pointerup', cx0 + 36, cy0 + 20));
+            await wait(420);
+            const bm2 = window.App.template.baseMargin || {};
+            out.photoDrag = [off0, [Number(bm2.imgOffsetX) || 0, Number(bm2.imgOffsetY) || 0]];
+            out.photoDragMoved = out.photoDrag[1][0] !== off0[0] && out.photoDrag[1][1] !== off0[1];
+
+            // 9) 相机参数跨风格保留：换预设不该把填好的品牌/光圈清空
+            await apply('NOMO复古相机');
+            await openEdit('text');
+            const setField = async (label, val) => {
+                const row = Array.from(document.querySelectorAll('#panel .ctl-row')).find((x) => {
+                    const l = x.querySelector('label');
+                    return l && l.textContent.trim() === label;
+                });
+                if (!row) return false;
+                const inp = row.querySelector('[data-ctl]');
+                if (!inp) return false;
+                if (inp.type === 'checkbox') { inp.checked = !!val; inp.dispatchEvent(new Event('change', { bubbles: true })); }
+                else { inp.value = String(val); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+                await wait(140);
+                return true;
+            };
+            await setField('品牌', 'LEICA');
+            await setField('光圈', 'f/1.4');
+            await setField('EXIF 参数条', true);
+            out.exifBefore = { brand: (window.App.template.manualExif || {}).brand,
+                ap: (window.App.template.manualExif || {}).aperture,
+                on: Number((window.App.template.decorConfig || {}).exifAutoText) || 0 };
+            await apply('极简细线');
+            out.exifAfter = { brand: (window.App.template.manualExif || {}).brand,
+                ap: (window.App.template.manualExif || {}).aperture,
+                on: Number((window.App.template.decorConfig || {}).exifAutoText) || 0 };
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -217,6 +268,11 @@ app.whenReady().then(async () => {
             });
             if (exifRow) {
                 const cb = exifRow.querySelector('input');
+                // 先关一次拿到基准，再打开，验证角标确实 +1（不管预设自带几项）
+                cb.checked = false;
+                cb.dispatchEvent(new Event('change', { bubbles: true }));
+                await wait(280);
+                out.exifNumOff = (document.getElementById('exifBadgeNum') || {}).textContent;
                 cb.checked = true;
                 cb.dispatchEvent(new Event('change', { bubbles: true }));
                 await wait(320);
@@ -281,11 +337,21 @@ app.whenReady().then(async () => {
     check(!r.err && Array.isArray(r.edgeAll) && r.edgeAll.join(',') === '90,90,90,90' && r.edgeGlobal === 1,
         '分边边距：「全部」四边同值，比例复位为 1 不翻倍',
         JSON.stringify({ all: r.edgeAll, global: r.edgeGlobal, err: r.err }));
-    check(!r.err && r.exifShown && r.exifHitSelf && r.exifNum0 === '0' && r.exifSub
-        && r.exifGroupOpen && r.exifNum1 === '1',
+    check(!r.err && r.exifShown && r.exifHitSelf && Number(r.exifNum1) === Number(r.exifNumOff) + 1 && r.exifSub
+        && r.exifGroupOpen,
         'EXIF 浮标：可点、直达文字页并展开 EXIF 分组，角标随开关更新',
-        JSON.stringify({ shown: r.exifShown, hit: r.exifHitSelf, n0: r.exifNum0,
-            sub: r.exifSub, open: r.exifGroupOpen, n1: r.exifNum1, err: r.err }));
+        JSON.stringify({ shown: r.exifShown, hit: r.exifHitSelf, off: r.exifNumOff,
+            sub: r.exifSub, open: r.exifGroupOpen, on: r.exifNum1, err: r.err }));
+    check(!r.err && r.photoDragMoved && Array.isArray(r.photoDrag)
+        && r.photoDrag[1][0] > r.photoDrag[0][0] && r.photoDrag[1][1] > r.photoDrag[0][1],
+        '画布直拖照片：边框页单指拖动改写位移，方向跟手',
+        JSON.stringify({ before: r.photoDrag && r.photoDrag[0], after: r.photoDrag && r.photoDrag[1],
+            moved: r.photoDragMoved, err: r.err }));
+    check(!r.err && r.exifBefore && r.exifAfter
+        && r.exifBefore.brand === 'LEICA' && r.exifAfter.brand === 'LEICA'
+        && r.exifAfter.ap === 'f/1.4' && r.exifBefore.on === 1 && r.exifAfter.on === 1,
+        '相机参数跨风格保留：换预设不清空品牌/光圈与开关',
+        JSON.stringify({ before: r.exifBefore, after: r.exifAfter, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

@@ -643,6 +643,32 @@
     let viewPan = { x: 0, y: 0 };
     let pinch = null;
     let dragControl = null;
+    // 在「版式 › 边框」页单指拖画布 = 直接推照片（imgOffsetX/Y），
+    // 不用先低头找那两根位移滑杆再回来拖。
+    let photoDrag = null;
+    function canDragPhoto() {
+        const t = state.template;
+        if (!t || !state.image) return false;
+        const pf = String(t.photoFrameStyle || '').toUpperCase();
+        if (!pf || pf === 'NONE') return true;   // 图层 / 卡片管线都读 imgOffset
+        return !!(window.StyleCaps && window.StyleCaps.supportsOffset && window.StyleCaps.supportsOffset(pf));
+    }
+    // 模板像素 → 屏幕像素的比例：canvas 内部按 proxyRatio 缩了一档，显示再缩一档
+    function photoDragPer() {
+        const k = (typeof window.qfProxyRatio === 'function' ? window.qfProxyRatio(state.image) : 1) || 1;
+        const s = canvas.getBoundingClientRect().width / Math.max(1, canvas.width);
+        return 1 / Math.max(0.02, s * k);
+    }
+    // 面板里那两根位移滑杆跟着动一下，免得用户以为它们没响应
+    function syncOffsetSliders(m) {
+        panel.querySelectorAll('.ctl-row').forEach((row) => {
+            const label = row.querySelector('label');
+            const input = row.querySelector('input[type="range"]');
+            if (!label || !input) return;
+            if (label.textContent.trim() === '照片位移 X') input.value = String(Math.round(m.imgOffsetX || 0));
+            if (label.textContent.trim() === '照片位移 Y') input.value = String(Math.round(m.imgOffsetY || 0));
+        });
+    }
     const activePointers = new Map();
     // 记住最近一次动过的滑杆，之后可以直接在照片上横向拖动继续调它
     panel.addEventListener('input', (e) => {
@@ -1151,6 +1177,7 @@
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         if (activePointers.size === 2) {
             elDrag = null;
+            photoDrag = null;
             const [p1, p2] = Array.from(activePointers.values());
             pinch = {
                 dist: Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1,
@@ -1234,6 +1261,19 @@
                 return;
             }
             lastEmptyTap = nowEmpty;
+            // 边框页：手指在照片上一推，照片就跟着走（比找滑杆自然）
+            if (state.tab === 'edit' && state.editSub === 'border' && canDragPhoto()
+                && activePointers.size === 1) {
+                clearPressTimer();
+                const bm = state.template.baseMargin || (state.template.baseMargin = {});
+                photoDrag = {
+                    pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
+                    ox: numv(bm.imgOffsetX, 0), oy: numv(bm.imgOffsetY, 0),
+                    per: photoDragPer(), pushed: false
+                };
+                try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+                return;
+            }
             state.selectedElement = '';
             if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
             if (state.tab === 'edit') render('edit');
@@ -1278,6 +1318,23 @@
                 c.input.dispatchEvent(new Event('input', { bubbles: true }));
                 return;
             }
+        }
+        if (photoDrag && e.pointerId === photoDrag.pointerId && activePointers.size === 1) {
+            const dx = e.clientX - photoDrag.startX;
+            const dy = e.clientY - photoDrag.startY;
+            if (!photoDrag.pushed) {
+                if (Math.hypot(dx, dy) < 4) return;
+                photoDrag.pushed = true;
+                pushUndo();
+                hint('拖动照片 · 松手结束');
+            }
+            clearPressTimer();
+            const bm = state.template.baseMargin || (state.template.baseMargin = {});
+            bm.imgOffsetX = Math.round(photoDrag.ox + dx * photoDrag.per);
+            bm.imgOffsetY = Math.round(photoDrag.oy + dy * photoDrag.per);
+            syncOffsetSliders(bm);
+            renderPreviewSoon();
+            return;
         }
         if (pinch && activePointers.size >= 2) {
             const [p1, p2] = Array.from(activePointers.values()).slice(0, 2);
@@ -1325,6 +1382,10 @@
         if (e && e.pointerId != null) activePointers.delete(e.pointerId);
         if (activePointers.size < 2) pinch = null;
         if (!e || dragControl == null || e.pointerId === dragControl.pointerId) dragControl = null;
+        if (photoDrag && (!e || e.pointerId === photoDrag.pointerId)) {
+            if (photoDrag.pushed) hint('位置已调整');
+            photoDrag = null;
+        }
         elDrag = null;
         endPressCompare();
     };
@@ -1621,6 +1682,17 @@
         }
         // 不要给没有 photoFrameStyle 的预设补一个风格名：引擎会把未知名字当成
         // 相框风格去查表，结果 23 个「默认图层」预设全变成灰色占位图。
+        // 相机参数是「用户自己的东西」不是画风：换风格不该把填好的品牌/光圈清空。
+        // 开关同理 —— 预设都显式写了 exifAutoText:0，只有「用户当前是开着的」才算意图，
+        // 否则永远继承不到（都被预设的 0 盖掉）。
+        const prevExif = prevT && prevT.manualExif;
+        if (prevExif && typeof prevExif === 'object' && Object.keys(prevExif).length) {
+            state.template.manualExif = Object.assign({}, prevExif, state.template.manualExif || {});
+        }
+        if (Number((prevT && prevT.decorConfig || {}).exifAutoText) === 1) {
+            const dec = state.template.decorConfig || (state.template.decorConfig = {});
+            dec.exifAutoText = 1;
+        }
         A.template = state.template;
         scalePresetFonts(state.template, state.image);
         const name = p.templateName || p._fileName || '已套用风格';
@@ -3402,14 +3474,15 @@
             stageBar(`切图 · ${state.crop.rows}×${state.crop.cols}`,
                 state.image ? `${state.crop.picked.size}/${state.crop.blocks.length} 块` : '未导入照片');
         } else if (state.tab === 'edit') {
-            const sub = (EDIT_SUBS.find(([k]) => k === state.editSub) || EDIT_SUBS[0])[1];
+            // 子页名由面板里的胶囊高亮表达，顶栏再写一遍只是噪音
             stageBar(state.image ? (state.preset ? presetLabel() : state.image.name) : '编辑',
-                state.image ? `编辑 · ${sub} · ${dimsOf(state.image)}` : '未导入照片');
+                state.image ? `${dimsOf(state.image)} · ${state.images.length} 张` : '未导入照片');
         } else if (state.tab === 'grade') {
             stageBar(state.image ? (state.preset ? presetLabel() : state.image.name) : '调色',
                 state.image ? dimsOf(state.image) : '未导入照片');
         } else {
-            stageBar(state.preset ? presetLabel() : '选一个风格',
+            // 面板标题已经是「选一个风格」，顶栏说清「现在套的是什么」就够了
+            stageBar(state.preset ? presetLabel() : '原图',
                 state.image ? `${dimsOf(state.image)} · ${state.images.length} 张` : '未导入照片');
         }
     }
@@ -4024,9 +4097,47 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && handleBack()) e.preventDefault();
     });
+    // 把手既能点（三档），也能拖（任意高度）：拖是触屏上最省事的调法
+    let gripJustDragged = false;
+    let gripDrag = null;
+    const gripEl = document.getElementById('panelGrip');
+    gripEl.addEventListener('pointerdown', (e) => {
+        gripDrag = { id: e.pointerId, y: e.clientY, h: panel.getBoundingClientRect().height, moved: false };
+        try { gripEl.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    gripEl.addEventListener('pointermove', (e) => {
+        if (!gripDrag || e.pointerId !== gripDrag.id) return;
+        const dy = gripDrag.y - e.clientY;          // 手指往上 = 面板变高
+        if (Math.abs(dy) < 5) return;
+        gripDrag.moved = true;
+        const page = document.getElementById('pageEdit');
+        page.classList.remove('expanded', 'panel-collapsed');
+        // 上限 60%：再高画布就只剩一条缝，拖拽反而不好用了
+        const max = Math.round(window.innerHeight * 0.6);
+        const h = Math.max(118, Math.min(max, gripDrag.h + dy));
+        panel.style.height = h + 'px';
+        gripEl.classList.add('dragging');
+        placeExifBadge();
+    });
+    const endGrip = () => {
+        if (!gripDrag) return;
+        gripJustDragged = gripDrag.moved;
+        gripDrag = null;
+        gripEl.classList.remove('dragging');
+        // click 一般紧跟着 pointerup 触发，用它消费掉拖拽标记；
+        // 万一没有 click（某些 WebView），400ms 后自己清掉，别吞了下一次点击
+        if (gripJustDragged) setTimeout(() => { gripJustDragged = false; }, 400);
+        // 松手后再画一次：拖的过程中只改了盒子高度，画布尺寸变化要重排
+        requestAnimationFrame(() => { renderPreviewSoon(); placeExifBadge(); });
+    };
+    gripEl.addEventListener('pointerup', endGrip);
+    gripEl.addEventListener('pointercancel', endGrip);
     document.getElementById('panelGrip').addEventListener('click', () => {
+        if (gripJustDragged) { gripJustDragged = false; return; }
         const page = document.getElementById('pageEdit');
         const small = window.matchMedia && window.matchMedia('(max-height: 700px)').matches;
+        // 手动拖过高度后，三档切换要先把 inline 高度清掉，否则 class 不生效
+        if (panel.style.height) panel.style.height = '';
         if (page.classList.contains('panel-collapsed')) {
             page.classList.remove('panel-collapsed');
             hint('面板已恢复');

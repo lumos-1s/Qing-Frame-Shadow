@@ -85,11 +85,26 @@
     <div id="filmstrip" class="filmstrip" hidden></div>
 
     <nav id="tabs" aria-label="编辑工具">
-      <button class="tab active" data-tab="style"><span class="ico">✦</span>风格</button>
-      <button class="tab" data-tab="edit"><span class="ico">▤</span>版式</button>
-      <button class="tab" data-tab="grade"><span class="ico">◐</span>调色</button>
-      <button class="tab" data-tab="puzzle"><span class="ico">▦</span>拼图</button>
-      <button class="tab" data-tab="crop"><span class="ico">⌗</span>切图</button>
+      <button class="tab active" data-tab="style">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.15 5.5 5.5 2.15-5.5 2.15L12 18.9l-2.15-5.5-5.5-2.15 5.5-2.15z"/></svg>
+        <span>风格</span>
+      </button>
+      <button class="tab" data-tab="edit">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.6"/><rect x="8" y="9" width="8" height="6" rx="1"/></svg>
+        <span>版式</span>
+      </button>
+      <button class="tab" data-tab="grade">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/><path class="half" d="M12 4.4a7.6 7.6 0 010 15.2z"/></svg>
+        <span>调色</span>
+      </button>
+      <button class="tab" data-tab="puzzle">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.2"/><rect x="13" y="4" width="7" height="7" rx="1.2"/><rect x="4" y="13" width="7" height="7" rx="1.2"/><rect x="13" y="13" width="7" height="7" rx="1.2"/></svg>
+        <span>拼图</span>
+      </button>
+      <button class="tab" data-tab="crop">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.6" stroke-dasharray="3 2.6"/><path d="M12 4v16M4 12h16"/></svg>
+        <span>切图</span>
+      </button>
     </nav>
 
     <button id="panelGrip" type="button" aria-label="展开或收起面板"><span></span></button>
@@ -179,9 +194,18 @@
 
   <!-- 底部胶囊导航 -->
   <nav id="tabbar" aria-label="主导航">
-    <button class="nav-item active" data-page="home" type="button"><span class="nav-ico">⌂</span><span>首页</span></button>
-    <button class="nav-item" data-page="edit" type="button"><span class="nav-ico">◨</span><span>编辑</span></button>
-    <button class="nav-item" data-page="mine" type="button"><span class="nav-ico">☺</span><span>我的</span></button>
+    <button class="nav-item active" data-page="home" type="button">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.6L12 4l8 6.6V20h-5.2v-5.4h-5.6V20H4z"/></svg>
+      <span>首页</span>
+    </button>
+    <button class="nav-item" data-page="edit" type="button">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="5" width="17.2" height="14" rx="2"/><path d="M8.4 10h7.2M8.4 14h4.4"/></svg>
+      <span>编辑</span>
+    </button>
+    <button class="nav-item" data-page="mine" type="button">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.6" r="3.6"/><path d="M4.8 20c.6-3.6 3.6-5.6 7.2-5.6s6.6 2 7.2 5.6"/></svg>
+      <span>我的</span>
+    </button>
   </nav>
 
   <div id="toast" hidden role="status"></div>
