@@ -34,7 +34,10 @@
       <summary>相机参数（自动识别，可修改）</summary>
       <div id="exifFields" class="exif-fields"></div>
       <label class="exif-auto"><input id="chkExifAuto" type="checkbox" checked> 写入参数条</label>
-      <div class="text-acts"><button id="btnExifDetect" type="button">重新识别</button></div>
+      <div class="text-acts">
+        <button id="btnExifDetect" type="button">重新识别</button>
+        <button id="btnReloadDoc" type="button">重新读取文档</button>
+      </div>
     </details>
 
     <details id="outputPanel" open>
@@ -47,8 +50,13 @@
       </select>
       <label class="exif-auto"><input id="chkSmart" type="checkbox" checked> 作为智能对象放入</label>
       <label class="exif-auto"><input id="chkHideSrc" type="checkbox" checked> 套用后隐藏原图层</label>
-      <label class="exif-auto"><input id="chkCanvasFit" type="checkbox" checked> 按预设调整文档画布（无白边、无裁切、图层不缩放）</label>
-      <label class="exif-auto"><input id="chkFitDoc" type="checkbox"> 改为缩放铺满原文档（暂用盘占用大）</label>
+      <label for="selCanvasMode">画布策略</label>
+      <select id="selCanvasMode">
+        <option value="preset" selected>按预设调整画布（无白边、无裁切）</option>
+        <option value="doc">适配原文档（可能留白）</option>
+        <option value="cover">铺满原文档（放大裁切，占暂存盘）</option>
+      </select>
+      <label class="exif-auto"><input id="chkDocProfile" type="checkbox"> 自动跟随文档色彩配置（默认 sRGB）</label>
     </details>
 
     <div class="acts sticky">

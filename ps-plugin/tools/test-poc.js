@@ -71,7 +71,9 @@ app.whenReady().then(async () => {
             0x8827: 100, 0x920A: { num: 35, den: 1 }, 0xA405: 52
         });
         await window.QF_PS_POC.detectExif();
-        const profileAuto = document.getElementById('selColorSpace').value;
+        const profileAuto = document.getElementById('selColorSpace').value; // 默认应坚持 sRGB
+        const initialMode = document.getElementById('selCanvasMode').value;
+        document.getElementById('chkDocProfile').checked = true; // 打开自动跟随后才覆盖
         window.QF_PS_POC.applyDocProfile('sRGB IEC61966-2.1');
         const srgbAuto = document.getElementById('selColorSpace').value;
         window.QF_PS_POC.applyDocProfile('Adobe RGB (1998)');
@@ -224,6 +226,12 @@ app.whenReady().then(async () => {
         const editsAfterReset = JSON.parse(localStorage.getItem('qfs_preset_edits_v1') || '{}');
         const hasSavedEdit = Object.keys(editsAfterReset).some((k) => k.indexOf('Canva错位拼贴') === 0);
 
+        // 重新读取文档：强制清缓存并重导出
+        document.getElementById('btnReloadDoc').click();
+        for (let i = 0; i < 100 && window.QF_PS_POC.isBusy(); i++) await wait(50);
+        await wait(100);
+        const reloadStatus = document.getElementById('status').textContent;
+
         // 取消：处理中点主按钮应当中止写回
         const selfTestResult = window.QF_PS_POC.selfTest ? await window.QF_PS_POC.selfTest() : '';
         document.getElementById('btnBorder').click();
@@ -234,7 +242,7 @@ app.whenReady().then(async () => {
 
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
-            initialColor, selfTestResult, cancelLabel, cancelStatus,
+            initialColor, initialMode, selfTestResult, cancelLabel, cancelStatus, reloadStatus,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -289,8 +297,10 @@ app.whenReady().then(async () => {
     check(r.paramFontSize === 88 && r.paramModel === 'CUSTOMMODEL', '参数字号与相机型号可调', JSON.stringify({ paramFontSize: r.paramFontSize, paramModel: r.paramModel }));
     check(['ILCE-6000', '35mm', 'f/5.6', '1/125s', 'ISO100']
         .every((s) => r.exifText.indexOf(s) >= 0), '自动识别 EXIF 拍摄参数', r.exifText);
-    check(r.profileAuto === 'adobergb' && r.srgbAuto === 'srgb', '按文档色彩配置自动选输出色域',
-        JSON.stringify({ profileAuto: r.profileAuto, srgbAuto: r.srgbAuto }));
+    check(r.profileAuto === 'srgb', '默认不被文档 ICC 覆盖为广色域', r.profileAuto);
+    check(r.srgbAuto === 'srgb', '开启跟随后手动选 sRGB 生效', r.srgbAuto);
+    check(r.initialMode === 'preset', '画布策略默认按预设调整', r.initialMode);
+    check(r.reloadStatus === '已重新读取文档', '可手动强制刷新源图缓存', r.reloadStatus);
     check(r.exifBrand === 'CANON', '相机参数可手动修改并写回模板', String(r.exifBrand));
     check(r.hasLive && r.previewW > 0, '实时预览画布已渲染', JSON.stringify({ hasLive: r.hasLive, previewW: r.previewW }));
     check(/放回文档：OK/.test(r.logText), '边框渲染并写回图层', r.logText.split('\n').slice(-2).join(' / '));

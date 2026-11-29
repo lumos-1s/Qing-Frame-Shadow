@@ -217,6 +217,9 @@
     function applyDocProfile(profile) {
         const sel = document.getElementById('selColorSpace');
         if (!sel || !profile) return;
+        // 默认坚持 sRGB：只有显式开启「自动跟随文档色彩配置」才覆盖
+        const follow = document.getElementById('chkDocProfile');
+        if (follow && !follow.checked) return;
         const lower = String(profile).toLowerCase();
         let cs = 'srgb';
         if (/adobe/.test(lower) && /rgb/.test(lower)) cs = 'adobergb';
@@ -351,6 +354,20 @@
         if (sourceCache.path && sourceCache.path !== src) removeTemp(sourceCache.path);
         sourceCache = { key, loaded, path: src };
         return { got, loaded, cached: false };
+    }
+
+    function invalidateSource() {
+        if (sourceCache.path) removeTemp(sourceCache.path);
+        sourceCache = { key: '', loaded: null, path: '' };
+    }
+
+    // 手动兜底：历史步数达到上限后缓存可能不失效，这里强制重新导出源图
+    async function reloadSource() {
+        if (busy) return;
+        invalidateSource();
+        await detectExif();
+        await prepareSource();
+        setStatus('已重新读取文档', 'ok');
     }
 
     function removeTemp(path) {
@@ -533,9 +550,11 @@
             // 在面板侧先把成品等比缩到文档内，PS 侧就可以 1:1 置入，
             // 避免对 5905×3937 这种大图做自由变换把暂存盘撑满。
             let outCanvas = canvas;
-            const canvasFitEl = document.getElementById('chkCanvasFit');
-            const canvasFit = canvasFitEl && canvasFitEl.checked;
-            if (!canvasFit && docW && docH && canvas.width && canvas.height) {
+            const modeSel = document.getElementById('selCanvasMode');
+            const mode = (modeSel && modeSel.value) || 'preset';
+            const canvasFit = mode === 'preset';
+            // 只有「适配原文档」模式才在面板侧预缩放；铺满模式交给 PS 端 cover
+            if (mode === 'doc' && docW && docH && canvas.width && canvas.height) {
                 const fit = Math.min(1, docW / canvas.width, docH / canvas.height);
                 if (fit < 0.999) {
                     const tw = Math.max(1, Math.round(canvas.width * fit));
@@ -546,7 +565,7 @@
                     outCanvas = scaled;
                     log('适配文档：成品缩到 ' + tw + '×' + th + '（PS 侧不再缩放）');
                 }
-            } else if (canvasFit) {
+            } else if (mode === 'preset') {
                 log('画布按预设调整：成品 ' + canvas.width + '×' + canvas.height);
             }
             let data = outCanvas.toDataURL('image/jpeg', 0.95).split(',')[1] || '';
@@ -578,8 +597,7 @@
                 setStatus('已取消，未写回文档');
                 return;
             }
-            const fitEl = document.getElementById('chkFitDoc');
-            const fitDoc = fitEl && fitEl.checked ? 'true' : 'false';
+            const fitDoc = mode === 'cover' ? 'true' : 'false';
             const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
             const layerName = '清框影边框 · ' + (template.templateName || '预设') + ' ' + stamp;
             const placeArgs = JSON.stringify(out) + ',' + JSON.stringify(layerName) + ','
@@ -750,6 +768,8 @@
         if (presetSearch) presetSearch.addEventListener('input', () => filterWall(presetSearch.value));
         const exifBtn = document.getElementById('btnExifDetect');
         if (exifBtn) exifBtn.addEventListener('click', () => detectExif().catch(() => {}));
+        const reloadBtn = document.getElementById('btnReloadDoc');
+        if (reloadBtn) reloadBtn.addEventListener('click', () => reloadSource().catch(() => {}));
         if (presetSel) presetSel.addEventListener('change', () => {
             // 先把当前预设的编辑存好，再切走（presetAt 会读新索引）
             // 取消尚未落盘的延迟写入，否则它会用新的索引把旧模板写错地方
@@ -808,12 +828,8 @@
         selfTest: () => evalScript('qfSelfTest()'),
         lastTemplate: () => lastTemplate,
         buildPresetWall, paintWall, applyDocProfile,
-        ensureAllThumbs, resetCurrent, filterWall,
+        ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,
         searchPresets: (q) => filterWall(q),
-        isBusy: () => busy,
-        invalidateSource: () => {
-            if (sourceCache.path) removeTemp(sourceCache.path);
-            sourceCache = { key: '', loaded: null, path: '' };
-        }
+        isBusy: () => busy
     };
 })();
