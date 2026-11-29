@@ -58,6 +58,18 @@
         <button id="btnUndo" type="button" aria-label="撤销" title="撤销" disabled>↶</button>
         <button id="btnRedo" type="button" aria-label="重做" title="重做" disabled>↷</button>
       </div>
+      <!-- 构图参考线：贴着照片本身画九宫格，拖元素时吸附到三分线/中线 -->
+      <div id="gridOverlay" hidden aria-hidden="true">
+        <i class="g-v" style="left:33.333%"></i>
+        <i class="g-v" style="left:66.667%"></i>
+        <i class="g-h" style="top:33.333%"></i>
+        <i class="g-h" style="top:66.667%"></i>
+        <i class="g-v center" style="left:50%"></i>
+        <i class="g-h center" style="top:50%"></i>
+      </div>
+      <button id="btnGrid" class="grid-toggle" type="button" aria-label="构图参考线" title="构图参考线" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.6"/><path d="M9.33 4v16M14.67 4v16M4 9.33h16M4 14.67h16"/></svg>
+      </button>
       <!-- EXIF 浮标已经挪进顶栏：画布上放浮动按钮只会压在照片上 -->
       <!-- 自由裁剪：框只覆盖照片本身（进裁剪时画布切成「只画照片」），
            所以这里的百分比就是照片的百分比，导出时按同一组比例重放 -->

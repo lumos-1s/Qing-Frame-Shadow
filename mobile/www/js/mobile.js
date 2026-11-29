@@ -840,7 +840,41 @@
         el.title = n ? `${n} 项相机参数正在显示 · 点开编辑` : '还没加相机参数 · 点开添加';
     }
     // 画布上不再有浮动按钮（会压照片），这里只剩一个空壳给旧调用点兜底
-    function placeExifBadge() {}
+    function placeExifBadge() { placeGrid(); }
+
+    // ── 构图参考线 ────────────────────────────────────────────────
+    // 贴在照片本身而不是整块舞台：黑边不属于成片，按舞台画会误导读图。
+    let gridOn = false;
+    function snapToGuide(v, size, tol) {
+        const pts = [size / 3, size / 2, size * 2 / 3];
+        for (const p of pts) { if (Math.abs(v - p) <= tol) return p; }
+        return v;
+    }
+    window.__qfSnapToGuide = snapToGuide;   // 测试用：吸附是纯计算，单独验比模拟拖动稳
+    function placeGrid() {
+        const ov = document.getElementById('gridOverlay');
+        const btn = document.getElementById('btnGrid');
+        if (!ov) return;
+        const has = !!state.image;
+        if (btn) btn.hidden = !has || state.tab === 'puzzle';
+        if (!gridOn || !has || state.tab === 'puzzle' || !canvas || !canvas.width) {
+            ov.hidden = true;
+            ov.classList.remove('on');
+            return;
+        }
+        const st = document.getElementById('stage');
+        if (!st) return;
+        const sr = st.getBoundingClientRect();
+        const cr = canvas.getBoundingClientRect();
+        if (!cr.width || !cr.height) { ov.hidden = true; return; }
+        ov.hidden = false;
+        ov.style.left = Math.round(cr.left - sr.left) + 'px';
+        ov.style.top = Math.round(cr.top - sr.top) + 'px';
+        ov.style.width = Math.round(cr.width) + 'px';
+        ov.style.height = Math.round(cr.height) + 'px';
+        ov.classList.add('on');
+    }
+
     // EXIF 信息面板：顶栏那颗按钮先给一张「这张照片有什么参数」的清单，
     // 再决定要不要去改水印文字。以前点它直接跳文字页，等于跳过了「看」这一步。
     function openExifInfo() {
@@ -938,6 +972,7 @@
     function updateEmpty() {
         const has = !!state.image;
         stageEmpty.hidden = has;
+        placeGrid();
         if (!has) {
             const b = stageEmpty.querySelector('b');
             const s = stageEmpty.querySelector('span');
@@ -1444,6 +1479,12 @@
         const baseW = A._canvasBaseW || canvas.width;
         const scl = canvas.width / Math.max(1, baseW);
         let nx = elDrag.cx + dx, ny = elDrag.cy + dy;
+        // 开了参考线就吸附：元素中心靠近三分线/中线时自动对齐
+        if (gridOn) {
+            const tol = Math.max(3, canvas.width * 0.012);
+            nx = snapToGuide(nx, canvas.width, tol);
+            ny = snapToGuide(ny, canvas.height, tol);
+        }
         if (elDrag.kind === 'text') {
             o.x = Math.round(nx / scl);
             o.y = Math.round(ny / scl);
@@ -4279,8 +4320,18 @@
         else showPage('edit');
     });
     document.getElementById('exifTopBtn').addEventListener('click', openExifInfo);
+    document.getElementById('btnGrid').addEventListener('click', () => {
+        gridOn = !gridOn;
+        document.getElementById('btnGrid').classList.toggle('on', gridOn);
+        placeGrid();
+        hint(gridOn ? '参考线已开 · 拖动元素会吸附到三分线' : '参考线已关');
+    });
     // 键盘收起 / 横竖屏切换 / 面板高度变化后，浮标要重新贴回照片右上角
     window.addEventListener('resize', () => { placeExifBadge(); });
+    // 画布尺寸会随边距/比例/面板高度实时变，参考线要跟着照片走
+    if (window.ResizeObserver) {
+        new ResizeObserver(() => { if (gridOn) placeGrid(); }).observe(canvas);
+    }
     const filmstripEl = document.getElementById('filmstrip');
     if (filmstripEl) {
         filmstripEl.addEventListener('click', (e) => {

@@ -319,6 +319,32 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #historyDock button:disabled { opacity: .25; }
 #stage.cropping #historyDock { display: none; }
 
+/* 构图参考线：只覆盖照片本身，压一层极淡的白线，不抢画面 */
+#gridOverlay {
+  position: absolute; inset: 0; z-index: 5; pointer-events: none;
+  opacity: 0; transition: opacity .16s ease;
+}
+#gridOverlay[hidden] { display: none; }
+#gridOverlay.on { opacity: 1; }
+#gridOverlay i { position: absolute; background: rgba(255,255,255,.26); }
+#gridOverlay i.center { background: rgba(255,255,255,.14); }
+#gridOverlay .g-v { top: 0; bottom: 0; width: 1px; }
+#gridOverlay .g-h { left: 0; right: 0; height: 1px; }
+/* 参考线按钮：和撤销/重做分居两边，不抢中间的画面 */
+.grid-toggle {
+  position: absolute; left: 10px; bottom: 10px; z-index: 7;
+  width: 40px; height: 40px; padding: 0; border-radius: 12px;
+  border: 1px solid var(--border); background: rgba(19,21,19,.86);
+  color: var(--text-3); display: flex; align-items: center; justify-content: center;
+}
+.grid-toggle svg { width: 21px; height: 21px; }
+.grid-toggle svg :is(rect, path) {
+  fill: none; stroke: currentColor; stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.grid-toggle.on { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+#stage.cropping .grid-toggle { display: none; }
+
 /* 顶栏 EXIF：画布上不放浮动按钮（会压照片），这里用文字小胶囊 + 角标 */
 .exif-top {
   position: relative; width: 50px; padding: 0; gap: 0;

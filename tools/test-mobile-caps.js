@@ -430,6 +430,24 @@ app.whenReady().then(async () => {
             const manLib = window.App.template.manualExif || {};
             out.camLibFilled = [manLib.brand || '', manLib.model || '', manLib.focal || ''];
 
+            // 16) 构图参考线：按钮随照片出现、叠加层贴住照片、吸附到三分线/中心
+            const gridBtn = document.getElementById('btnGrid');
+            out.gridBtnShown = !!gridBtn && !gridBtn.hidden;
+            if (gridBtn && !gridBtn.classList.contains('on')) { gridBtn.click(); await wait(360); }
+            const ovEl = document.getElementById('gridOverlay');
+            const cvEl2 = document.getElementById('previewCanvas');
+            const or2 = ovEl.getBoundingClientRect();
+            const cr3 = cvEl2.getBoundingClientRect();
+            out.grid = {
+                on: ovEl.classList.contains('on'),
+                fits: Math.abs(or2.width - cr3.width) < 2 && Math.abs(or2.height - cr3.height) < 2,
+                left: Math.round(or2.left - cr3.left),
+                snapNear: window.__qfSnapToGuide(505, 1000, 12),
+                snapFar: window.__qfSnapToGuide(540, 1000, 12),
+                snapThird: window.__qfSnapToGuide(1001 / 3, 1000, 12)
+            };
+            if (gridBtn && gridBtn.classList.contains('on')) { gridBtn.click(); await wait(260); }
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -576,6 +594,10 @@ app.whenReady().then(async () => {
         && r.camLibFilled && r.camLibFilled[0] === 'Nikon' && r.camLibFilled[2] === '50mm',
         '相机参数组：存一组后能一键填回（手动镜头场景）',
         JSON.stringify({ lib: r.camLib, filled: r.camLibFilled, err: r.err }));
+    check(!r.err && r.gridBtnShown && r.grid && r.grid.on && r.grid.fits && r.grid.left === 0
+        && r.grid.snapNear === 500 && r.grid.snapFar === 540 && Math.abs(r.grid.snapThird - 333.33) < 0.6,
+        '构图参考线：贴合照片、只在规定区间吸附',
+        JSON.stringify({ btn: r.gridBtnShown, grid: r.grid, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
