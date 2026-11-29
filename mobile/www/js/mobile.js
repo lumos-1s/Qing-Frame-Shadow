@@ -936,9 +936,21 @@
             });
             closeStyleModal();
             hint('已从第 ' + (Number(b.dataset.exifFrom) + 1) + ' 张照片导入参数');
+            // 参数写进了 template，但「文字」页的输入框是上一次渲染出来的旧值 ——
+            // 不重排面板的话，用户回去看到的还是空框，以为没导入成功
+            if (state.tab === 'edit') {
+                render('edit');
+                setTimeout(() => {
+                    const g = Array.from(panel.querySelectorAll('details')).find((d) => {
+                        const sum = d.querySelector('summary');
+                        return sum && /EXIF/.test(sum.textContent);
+                    });
+                    if (g) { g.open = true; g.scrollIntoView({ block: 'center' }); }
+                }, 120);
+            }
             renderPreviewSoon();
             updateExifBadge();
-            setTimeout(openExifInfo, 220);
+            setTimeout(openExifInfo, 320);
         }));
     }
     // 同一组照片往往只有第一张带 EXIF：允许把别的照片的参数抄过来

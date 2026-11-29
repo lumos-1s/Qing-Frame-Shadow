@@ -318,9 +318,16 @@ app.whenReady().then(async () => {
             const impBtn = document.querySelector('#styleModal [data-exif-from]');
             if (impBtn) {
                 impBtn.click();
-                await wait(700);
+                await wait(900);
                 out.exifImported = (window.App.template.manualExif || {}).brand;
                 out.exifImportedState = (document.querySelector('#styleModal .exif-state') || {}).textContent || '';
+                // 数据写进 template 还不够：文字页的输入框必须同步刷新，否则用户回去看到的还是空框
+                const bRow = Array.from(document.querySelectorAll('#panel .ctl-row')).find((x) => {
+                    const l = x.querySelector('label');
+                    return l && l.textContent.trim() === '品牌';
+                });
+                const bInp = bRow && bRow.querySelector('input[type="text"]');
+                out.exifImportedInput = bInp ? bInp.value : '(no input)';
             }
             const closeBtn = document.querySelector('#styleModal [data-modal-close]');
             if (closeBtn) closeBtn.click();
@@ -571,9 +578,11 @@ app.whenReady().then(async () => {
         && r.exifModal.importChip && /不包含|没有自动/.test(r.exifModal.state),
         '顶栏 EXIF：打开信息面板并给出无 EXIF 提示',
         JSON.stringify({ modal: r.exifModal, err: r.err }));
-    check(!r.err && r.exifImported === 'SONY' && /你填的/.test(r.exifImportedState || ''),
-        'EXIF 面板：可从另一张照片导入参数',
-        JSON.stringify({ brand: r.exifImported, state: r.exifImportedState, err: r.err }));
+    check(!r.err && r.exifImported === 'SONY' && r.exifImportedInput === 'SONY'
+        && /你填的/.test(r.exifImportedState || ''),
+        'EXIF 面板：导入参数后输入框同步刷新',
+        JSON.stringify({ brand: r.exifImported, input: r.exifImportedInput,
+            state: r.exifImportedState, err: r.err }));
     check(!r.err && r.textFx && r.textFx.row && r.textFx.on === 1
         && r.textFx.width === 14 && /ff0000/i.test(r.textFx.color) && r.textFx.changed,
         '文字描边：写进 textLines 且画布确实重绘',
