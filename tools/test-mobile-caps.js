@@ -406,6 +406,30 @@ app.whenReady().then(async () => {
                 await wait(500);
             }
 
+            // 15) 相机参数组：手动镜头没 EXIF 时存一组，换照片一点就填
+            await openEdit('text');
+            try { localStorage.removeItem('qfm_cam_lib'); } catch (_) {}
+            await openEdit('border');
+            await openEdit('text');
+            await setField('品牌', 'Nikon');
+            await setField('型号', 'FM2');
+            await setField('焦距', '50mm');
+            await wait(220);
+            const saveLib = document.querySelector('#panel [data-camlib-save]');
+            if (saveLib) { saveLib.click(); await wait(520); }
+            out.camLib = {
+                hasSave: !!saveLib,
+                chips: Array.from(document.querySelectorAll('#panel [data-camlib]')).map((b) => b.textContent.trim())
+            };
+            await setField('品牌', '');
+            await setField('型号', '');
+            await setField('焦距', '');
+            await wait(200);
+            const chip0 = document.querySelector('#panel [data-camlib="0"]');
+            if (chip0) { chip0.click(); await wait(560); }
+            const manLib = window.App.template.manualExif || {};
+            out.camLibFilled = [manLib.brand || '', manLib.model || '', manLib.focal || ''];
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -548,6 +572,10 @@ app.whenReady().then(async () => {
     check(!r.err && r.fillBlur && r.fillBlur.type === 'blur' && r.fillBlur.hasBlurRow,
         '背景填充：切到图片模糊后出现模糊半径',
         JSON.stringify({ blur: r.fillBlur, err: r.err }));
+    check(!r.err && r.camLib && r.camLib.hasSave && (r.camLib.chips || []).some((x) => /Nikon FM2/.test(x))
+        && r.camLibFilled && r.camLibFilled[0] === 'Nikon' && r.camLibFilled[2] === '50mm',
+        '相机参数组：存一组后能一键填回（手动镜头场景）',
+        JSON.stringify({ lib: r.camLib, filled: r.camLibFilled, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

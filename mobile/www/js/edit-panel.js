@@ -15,6 +15,12 @@
     // 分边边距正在编辑哪一条：all | top | bottom | left | right
     let edgeTarget = 'all';
 
+    // mobile.js 的 hint 在它自己的闭包里，本文件直接调会 ReferenceError（
+    // 之前「保存模板」提示/列表刷新、删除提示全因此静默失败）。统一走这个转接。
+    const hint = (text, ms) => {
+        if (typeof window.qfHint === 'function') window.qfHint(text, ms);
+    };
+
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
             '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -118,6 +124,96 @@
                 }
             }, 520);
         }));
+    }
+
+    // 相机参数组：手动镜头 / 胶片机拍出来的照片没有 EXIF，
+    // 每次换照片重填六项太烦。存成一组，点一下就填回去。
+    const CAMLIB_KEY = 'qfm_cam_lib';
+    function getCamLib() {
+        try {
+            const v = JSON.parse(localStorage.getItem(CAMLIB_KEY) || '[]');
+            return Array.isArray(v) ? v : [];
+        } catch (_) { return []; }
+    }
+    function setCamLib(arr) {
+        try { localStorage.setItem(CAMLIB_KEY, JSON.stringify(arr)); } catch (_) {}
+    }
+    function camLibRowHtml(t) {
+        const lib = getCamLib();
+        const chips = lib.map((e, i) =>
+            `<button type="button" class="chip camlib-chip" data-camlib="${i}" title="长按删除">${esc(e.name)}</button>`
+        ).join('');
+        return `<div class="ctl-row ctl-row-first"><label>参数组</label></div>`
+            + `<div class="chips camlib-chips">${chips}`
+            + `<button type="button" class="chip camlib-save" data-camlib-save="1">＋ 存当前</button></div>`
+            + (lib.length
+                ? '<p class="ctl-hint">点一下填入这组参数 · 长按可删除</p>'
+                : '<p class="ctl-hint">手动镜头没有 EXIF？存好常用参数，下次一点就填</p>');
+    }
+    function bindCamLib(panel, onChange, onRebuild) {
+        // 存/删/填入都会重排面板，重排后 EXIF 组是收起的 —— 用户看不到刚存的胶囊。
+        // 这里重排完把 EXIF 组重新展开并滚到眼前。
+        const rebuildKeepExif = () => {
+            onRebuild();
+            setTimeout(() => {
+                const g = Array.from(panel.querySelectorAll('details')).find((d) => {
+                    const sum = d.querySelector('summary');
+                    return sum && /EXIF/.test(sum.textContent);
+                });
+                if (g) { g.open = true; g.scrollIntoView({ block: 'center' }); }
+            }, 120);
+        };
+        const saveBtn = panel.querySelector('[data-camlib-save]');
+        if (saveBtn) saveBtn.addEventListener('click', () => {
+            const man = (tmpl.manualExif && typeof tmpl.manualExif === 'object') ? tmpl.manualExif : {};
+            const auto = (() => {
+                const im = (window.App && window.App.image) || null;
+                return (im && im.exif && typeof im.exif === 'object') ? im.exif : {};
+            })();
+            const pick = (mk, ak) => String(man[mk] || auto[ak] || '').trim();
+            const entry = {
+                brand: pick('brand', 'make'), model: pick('model', 'model'),
+                focal: pick('focal', 'focal'), aperture: pick('aperture', 'aperture'),
+                iso: pick('iso', 'iso'), shutter: pick('shutter', 'shutter')
+            };
+            if (!entry.brand && !entry.model && !entry.focal && !entry.aperture) {
+                hint('还没有可存的参数，先填几项');
+                return;
+            }
+            entry.name = [entry.brand, entry.model, entry.focal].filter(Boolean).join(' ') || '未命名参数组';
+            const lib = getCamLib().filter((x) => x.name !== entry.name);
+            lib.unshift(entry);
+            setCamLib(lib.slice(0, 12));
+            hint('已存「' + entry.name + '」');
+            rebuildKeepExif();
+        });
+        panel.querySelectorAll('[data-camlib]').forEach((b) => {
+            let hold = 0, fired = false;
+            b.addEventListener('pointerdown', () => {
+                fired = false;
+                hold = setTimeout(() => {
+                    fired = true;
+                    const lib = getCamLib();
+                    lib.splice(Number(b.dataset.camlib), 1);
+                    setCamLib(lib);
+                    hint('已删除这组参数');
+                    rebuildKeepExif();
+                }, 550);
+            });
+            ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+                b.addEventListener(ev, () => clearTimeout(hold)));
+            b.addEventListener('click', () => {
+                if (fired) { fired = false; return; }
+                const e = getCamLib()[Number(b.dataset.camlib)];
+                if (!e) return;
+                const dst = tmpl.manualExif || (tmpl.manualExif = {});
+                ['brand', 'model', 'focal', 'aperture', 'iso', 'shutter'].forEach((k) => {
+                    if (e[k]) dst[k] = e[k];
+                });
+                hint('已填入「' + e.name + '」');
+                rebuildKeepExif();
+            });
+        });
     }
 
     function edgeRowHtml(t) {        const v = edgeVals(t);
@@ -408,6 +504,7 @@
             (v) => { decor.exifAutoText = v ? 1 : 0; }, { only: 'rowExifText' });
         S('exif', '等效焦距', 'check', (t.focalEq || 0) === 1, (v) => { t.focalEq = v ? 1 : 0; },
             { only: 'rowFocalEq' });
+        S('exif', '参数组', 'camlib', '', () => {});
         [['brand', '品牌'], ['model', '型号'], ['focal', '焦距'], ['aperture', '光圈'],
             ['iso', 'ISO'], ['shutter', '快门']].forEach(([k, label]) => {
             S('exif', label, 'text', man[k] || '', (v) => { man[k] = v; });
@@ -747,6 +844,7 @@
         let input = '';
         if (c.type === 'edge') return edgeRowHtml(c.tpl);
         if (c.type === 'ratio') return ratioRowHtml(c.tpl);
+        if (c.type === 'camlib') return camLibRowHtml(c.tpl);
         if (c.type === 'range') {
             const shown = (c.label === '参数字号' && Number(c.value) === 0) ? '自动' : c.value + (c.unit || '');
             input = `<input type="range" data-ctl="${id}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}">`
@@ -883,6 +981,7 @@
         });
         bindEdge(panel, onChange);
         bindRatio(panel, onChange);
+        bindCamLib(panel, onChange, onRebuild);
         const add = panel.querySelector('#btnAddText');
         if (add) add.addEventListener('click', () => { addText(tmpl); onRebuild(); });
         const del = panel.querySelector('#btnDeleteText');

@@ -538,6 +538,17 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   min-height: 34px; padding: 0 11px; border-radius: var(--r-pill);
   font-size: 12px; font-variant-numeric: tabular-nums;
 }
+/* 相机参数组：已存的用描边胶囊，新建的用虚线圈区分 */
+.camlib-chips { margin: 2px 0 4px; gap: 6px; }
+.camlib-chip {
+  min-height: 34px; padding: 0 12px; border-radius: var(--r-pill);
+  font-size: 12px; max-width: 190px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.camlib-save {
+  min-height: 34px; padding: 0 12px; border-radius: var(--r-pill);
+  border-style: dashed; color: var(--text-3); font-size: 12px;
+}
 
 /* ── EXIF 信息面板 ─────────────────────────────────────────── */
 .exif-state {

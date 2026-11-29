@@ -693,6 +693,8 @@
         hint('预览已复位');
     }
     let toastTimer = 0;
+    // 面板模块（edit-panel.js）在自己的闭包里，够不到这里的 hint；
+    // 挂一个入口出去，否则它那边的保存/删除提示全是静默失败。
     function hint(text, ms) {
         if (!text) return;
         if (!toast) {
@@ -932,6 +934,7 @@
             }
         }, 80);
     }
+
     function updateEmpty() {
         const has = !!state.image;
         stageEmpty.hidden = has;
