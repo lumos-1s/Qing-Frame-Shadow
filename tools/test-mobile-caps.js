@@ -326,6 +326,43 @@ app.whenReady().then(async () => {
             if (closeBtn) closeBtn.click();
             await wait(200);
 
+            // 12) 文字描边：面板暴露的参数要真写进 textLines 并重绘画布
+            await openEdit('text');
+            const addTxt = document.getElementById('btnAddText');
+            if (addTxt) { addTxt.click(); await wait(420); }
+            await wait(200);
+            const th0 = hash();
+            const hasStrokeRow = Array.from(document.querySelectorAll('#panel .ctl-row')).some((x) => {
+                const l = x.querySelector('label');
+                return l && l.textContent.trim() === '文字描边';
+            });
+            await setField('文字描边', true);
+            await setField('描边宽度', 14);
+            await setField('描边颜色', '#ff0000');
+            await wait(520);
+            const line0 = ((window.App.template.decorConfig || {}).textLines || [])[0] || {};
+            out.textFx = {
+                row: hasStrokeRow,
+                on: Number(line0.strokeEnable) || 0,
+                width: Number(line0.strokeWidth) || 0,
+                color: line0.strokeColorHex || '',
+                changed: hash() !== th0
+            };
+
+            // 13) 恢复预设默认：改乱的参数一键回到预设原样（不继承上一份模板）
+            await apply('签名纪念');
+            await wait(300);
+            window.App.template.userSignature = '改乱了';
+            window.App.template.canvasRatio = '1:1';
+            await openEdit('style');
+            const resetBtn = document.getElementById('btnTplReset');
+            if (resetBtn) { resetBtn.click(); await wait(760); }
+            out.reset = {
+                hasBtn: !!resetBtn,
+                sig: window.App.template.userSignature,
+                ratio: window.App.template.canvasRatio
+            };
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -452,6 +489,15 @@ app.whenReady().then(async () => {
     check(!r.err && r.exifImported === 'SONY' && /你填的/.test(r.exifImportedState || ''),
         'EXIF 面板：可从另一张照片导入参数',
         JSON.stringify({ brand: r.exifImported, state: r.exifImportedState, err: r.err }));
+    check(!r.err && r.textFx && r.textFx.row && r.textFx.on === 1
+        && r.textFx.width === 14 && /ff0000/i.test(r.textFx.color) && r.textFx.changed,
+        '文字描边：写进 textLines 且画布确实重绘',
+        JSON.stringify({ fx: r.textFx, err: r.err }));
+    // 用户级的署名偏好会保留（那是「我的」里设的），但上一份模板的临时改动不能带过来
+    check(!r.err && r.reset && r.reset.hasBtn && r.reset.sig && r.reset.sig !== '改乱了'
+        && r.reset.ratio !== '1:1',
+        '恢复预设默认：模板里的临时改动被清掉，比例回到预设原样',
+        JSON.stringify({ reset: r.reset, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

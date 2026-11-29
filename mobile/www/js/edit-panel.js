@@ -304,6 +304,7 @@
 
     const TEXT_GROUPS = [
         ['free', '自由文字'],
+        ['style2', '字体与描边'],
         ['more', '文字位置与效果'],
         ['sign', '签名 / 头像'],
         ['exif', 'EXIF 参数'],
@@ -354,6 +355,33 @@
                 { min: -180, max: 180, step: 5, unit: '°' });
             S('more', '透明度', 'range', num(line.opacity, 100), (v) => { line.opacity = v; },
                 { min: 0, max: 100, step: 1, unit: '%' });
+            // 引擎的 drawTextLine 早就支持字体/字重/描边/阴影/自动对比，
+            // 面板一直只给了字号和颜色 —— 白字压在亮画面上根本读不清。
+            S('style2', '字体', 'select', line.fontFamily || 'Microsoft YaHei', (v) => { line.fontFamily = v; },
+                { options: [['Microsoft YaHei', '微软雅黑'], ['PingFang SC', '苹方'], ['SimSun', '宋体'],
+                    ['SimHei', '黑体'], ['Courier New', 'Courier'], ['Arial', 'Arial'], ['Georgia', 'Georgia']] });
+            S('style2', '字重', 'select', String(Number(line.fontWeight) || 400),
+                (v) => { line.fontWeight = Number(v) || 400; },
+                { options: [['300', '细'], ['400', '常规'], ['500', '中黑'], ['700', '粗']] });
+            S('style2', '自动对比色', 'check', Number(line.autoContrast) === 1,
+                (v) => { line.autoContrast = v ? 1 : 0; },
+                { hint: '压在亮处自动转深色字，看不清时先开这个' });
+            S('style2', '文字描边', 'check', Number(line.strokeEnable) === 1,
+                (v) => { line.strokeEnable = v ? 1 : 0; });
+            S('style2', '描边宽度', 'range', Number(line.strokeWidth) || 6,
+                (v) => { line.strokeWidth = v; }, { min: 1, max: 24, step: 1, unit: '' });
+            S('style2', '描边颜色', 'color', color(line.strokeColorHex, '#000000'),
+                (v) => { line.strokeColorHex = v; });
+            S('style2', '文字阴影', 'check', Number(line.enableShadow) === 1,
+                (v) => { line.enableShadow = v ? 1 : 0; });
+            S('style2', '阴影模糊', 'range', num(line.shadowBlur, 8),
+                (v) => { line.shadowBlur = v; }, { min: 0, max: 40, step: 1, unit: '' });
+            S('style2', '阴影 X', 'range', num(line.shadowOffsetX, 0),
+                (v) => { line.shadowOffsetX = v; }, { min: -30, max: 30, step: 1, unit: '' });
+            S('style2', '阴影 Y', 'range', num(line.shadowOffsetY, 3),
+                (v) => { line.shadowOffsetY = v; }, { min: -30, max: 30, step: 1, unit: '' });
+            S('style2', '阴影颜色', 'color', color(line.shadowColorHex, '#000000'),
+                (v) => { line.shadowColorHex = v; });
         }
         S('sign', '署名内容', 'text', t.userSignature || '', (v) => { t.userSignature = v; },
             { only: 'rowSignText' });
@@ -630,8 +658,10 @@
     function templateHtml(t) {
         return `<div class="ctl-row"><label>名称</label><input type="text" data-tpl-name value="${esc(t.templateName || '')}"></div>`
             + `<div class="text-acts">`
+            + `<button id="btnTplReset" type="button">恢复预设默认</button>`
             + `<button id="btnTplSave" type="button">保存模板</button>`
-            + `<button id="btnTplDelete" type="button">删除模板</button>`
+            + `<button id="btnTplDelete" type="button">删除模板</button></div>`
+            + `<div class="text-acts">`
             + `<button id="btnTplExport" type="button">导出配置</button>`
             + `<button id="btnTplImport" type="button">导入配置</button></div>`
             + `<div class="text-acts">`
@@ -1025,6 +1055,13 @@
             });
         };
         refreshSaved();
+
+        const btnResetTpl = panel.querySelector('#btnTplReset');
+        if (btnResetTpl) btnResetTpl.addEventListener('click', () => {
+            // 把当前模板还原成「刚套用这个预设」的样子；照片和已导入的素材不动
+            if (typeof window.qfmResetPreset === 'function') window.qfmResetPreset();
+            else hint('当前没有可恢复的预设');
+        });
 
         const btnSave = panel.querySelector('#btnTplSave');
         if (btnSave) btnSave.addEventListener('click', async () => {

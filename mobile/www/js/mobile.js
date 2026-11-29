@@ -1756,7 +1756,15 @@
             && window.StyleCaps.sigRowDefaultOff(t.photoFrameStyle));
     }
 
-    function applyPreset(p) {
+    // 「样式 › 恢复预设默认」：回到刚套用这个预设时的参数，照片和素材不动。
+    // 走 applyPreset 是为了顺手压一步撤销 —— 手滑点错了还能退回来。
+    window.qfmResetPreset = function () {
+        if (!state.preset) { hint('当前没有套用预设'); return; }
+        applyPreset(state.preset, { reset: true });
+        if (state.page === 'edit') render('edit');
+        hint('已恢复「' + (state.preset.templateName || '预设') + '」的默认参数');
+    };
+    function applyPreset(p, opts) {
         if (!p) return;
         pushUndo();
         rememberRecent(p);
@@ -1767,12 +1775,16 @@
         state.preset = p;
         state.template = clone(p);
         state.template.templateName = p.templateName || p._fileName || '';
-        ['userSignature', 'signFont', 'signColor', 'avatarScale', 'signSize',
-            'signIncludeModel', 'avatarShow', 'creditMode'].forEach((k) => {
-            if (prevT[k] !== undefined && (state.template[k] === undefined || state.template[k] === null)) {
-                state.template[k] = prevT[k];
-            }
-        });
+        // 恢复默认时不继承上一份模板的任何值，完全按预设原样来
+        const carry = !(opts && opts.reset);
+        if (carry) {
+            ['userSignature', 'signFont', 'signColor', 'avatarScale', 'signSize',
+                'signIncludeModel', 'avatarShow', 'creditMode'].forEach((k) => {
+                if (prevT[k] !== undefined && (state.template[k] === undefined || state.template[k] === null)) {
+                    state.template[k] = prevT[k];
+                }
+            });
+        }
         // 与桌面 mergePreset 同口径：预设里显式写的空签名不能一律当作「不带署名」。
         // 票券/电影票类的空签名是设计的一部分，保持空白；其余风格只是「预设没自带签名」，
         // 用户在「我的 → 昵称与签名」里填的署名要带过去。
@@ -1781,7 +1793,7 @@
         if (!sigRowOffOf(state.template)) {
             const mine = getUserSignature();
             if (mine) state.template.userSignature = mine;
-            else if (!state.template.userSignature && prevT && prevT.userSignature) {
+            else if (carry && !state.template.userSignature && prevT && prevT.userSignature) {
                 state.template.userSignature = prevT.userSignature;
             }
             if (!state.template.userSignature) state.template.userSignature = '清框影';
@@ -1791,11 +1803,11 @@
         // 相机参数是「用户自己的东西」不是画风：换风格不该把填好的品牌/光圈清空。
         // 开关同理 —— 预设都显式写了 exifAutoText:0，只有「用户当前是开着的」才算意图，
         // 否则永远继承不到（都被预设的 0 盖掉）。
-        const prevExif = prevT && prevT.manualExif;
+        const prevExif = carry && prevT && prevT.manualExif;
         if (prevExif && typeof prevExif === 'object' && Object.keys(prevExif).length) {
             state.template.manualExif = Object.assign({}, prevExif, state.template.manualExif || {});
         }
-        if (Number((prevT && prevT.decorConfig || {}).exifAutoText) === 1) {
+        if (carry && Number((prevT && prevT.decorConfig || {}).exifAutoText) === 1) {
             const dec = state.template.decorConfig || (state.template.decorConfig = {});
             dec.exifAutoText = 1;
         }
