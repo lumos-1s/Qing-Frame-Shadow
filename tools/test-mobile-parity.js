@@ -27,6 +27,16 @@ app.whenReady().then(async () => {
 
     const r = await exec(`(async () => {
         const wait = ms => new Promise(res => setTimeout(res, ms));
+        // 导出收尾含异步 Blob→dataURL 与状态复位，固定 sleep 会撞上 exporting 锁，
+        // 轮询「桩收到数据 + 状态复位」两个条件，返回实际耗时供诊断。
+        const waitExport = async (saved, n) => {
+            const t0 = Date.now();
+            while (Date.now() - t0 < 20000) {
+                if (saved.length >= n && !window.__qfExporting()) return Date.now() - t0;
+                await wait(50);
+            }
+            return -1;
+        };
         const out = { err: '' };
         try {
             out.modules = {
@@ -109,12 +119,18 @@ app.whenReady().then(async () => {
             out.spaces = Array.from(document.querySelectorAll('#optColorSpace .chip')).map(b => b.dataset.colorspace);
             const saved = [];
             const orig = window.qfsNative.saveImage;
-            window.qfsNative.saveImage = async (d, n) => { saved.push({ d, n }); return { ok: true, mode: 'test' }; };
+            window.qfsNative.saveImage = async (d, n) => {
+                const data = (typeof Blob !== 'undefined' && d instanceof Blob)
+                    ? await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = () => res(''); fr.readAsDataURL(d); })
+                    : String(d);
+                saved.push({ d: data, n });
+                return { ok: true, mode: 'test' };
+            };
             document.querySelector('[data-format="webp"]').click();
             await wait(120);
             out.csHiddenForWebp = document.getElementById('rowColorSpace').hidden;
             document.getElementById('btnExportGo').click();
-            await wait(900);
+            out.webpWait = await waitExport(saved, 1);
             out.webpData = saved.length ? saved[0].d.slice(0, 30) : '';
             out.webpName = saved.length ? saved[0].n : '';
 
@@ -125,7 +141,7 @@ app.whenReady().then(async () => {
             document.querySelector('[data-colorspace="p3"]').click();
             await wait(120);
             document.getElementById('btnExportGo').click();
-            await wait(900);
+            out.p3Wait = await waitExport(saved, 1);
             out.p3Name = saved.length ? saved[0].n : '';
             if (saved.length) {
                 const bin = atob(saved[0].d.split(',')[1] || '');
@@ -164,6 +180,9 @@ app.whenReady().then(async () => {
     check((r.formats || []).includes('webp') && (r.spaces || []).length === 3 && r.csHiddenForWebp,
         '导出面板补齐 WebP 与色域选项（WebP 下隐藏色域）',
         JSON.stringify({ formats: r.formats, spaces: r.spaces }));
+    check(r.webpWait >= 0 && r.p3Wait >= 0,
+        '两次导出均轮询到状态复位后才继续',
+        JSON.stringify({ webpWait: r.webpWait, p3Wait: r.p3Wait }));
     check(/^data:image\/webp/.test(r.webpData || '') && /\.webp$/.test(r.webpName || ''),
         'WebP 导出得到真实 webp 数据与后缀',
         JSON.stringify({ data: r.webpData, name: r.webpName }));

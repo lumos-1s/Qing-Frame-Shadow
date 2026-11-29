@@ -38,6 +38,16 @@ app.whenReady().then(async () => {
 
     const r = await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        // 导出含异步编码与状态复位，固定 sleep 在整机负载高时会撞上 exporting 锁，
+        // 轮询「桩收到数据 + 状态复位」两个条件；返回耗时，超时返回 -1 便于诊断。
+        const waitExport = async (done, n) => {
+            const t0 = Date.now();
+            while (Date.now() - t0 < 20000) {
+                if (done() >= n && !window.__qfExporting()) return Date.now() - t0;
+                await wait(50);
+            }
+            return -1;
+        };
         const mk = () => {
             const c = document.createElement('canvas'); c.width = 400; c.height = 300;
             const g = c.getContext('2d');
@@ -150,7 +160,7 @@ app.whenReady().then(async () => {
         } catch (e) { heicFullErr = String(e && e.message || e); }
 
         // 9) 导出必须按原图尺寸，不能把 3000×2000 的图停在 1600px 预览
-        let fullExport = {}, fullExportErr = '';
+        let fullExport = {}, fullExportErr = '', fullExportWait = -1;
         try {
             // 先把导出档位复位到「原图 / JPEG」，避免上一次运行遗留的 1080/PNG 污染本段
             document.getElementById('btnOpenExport').click();
@@ -189,7 +199,7 @@ app.whenReady().then(async () => {
                 return { ok: true, mode: 'test' };
             };
             document.getElementById('btnExport').click();
-            await wait(4500);
+            fullExportWait = await waitExport(() => (dims ? 1 : 0), 1);
             window.qfsNative.saveImage = save0;
             fullExport = {
                 dims, name,
@@ -199,7 +209,7 @@ app.whenReady().then(async () => {
         } catch (e) { fullExportErr = String(e && e.message || e); }
 
         // 10) 拼图导出走 4000px 版式，不能停在 1600px 预览
-        let puzzleExport = {}, puzzleExportErr = '';
+        let puzzleExport = {}, puzzleExportErr = '', puzzleExportWait = -1;
         try {
             document.querySelector('[data-tab="puzzle"]').click();
             await wait(450);
@@ -215,7 +225,7 @@ app.whenReady().then(async () => {
                 return { ok: true, mode: 'test' };
             };
             document.getElementById('btnExport').click();
-            await wait(2500);
+            puzzleExportWait = await waitExport(() => (pdims ? 1 : 0), 1);
             window.qfsNative.saveImage = save1;
             puzzleExport = {
                 dims: pdims,
@@ -225,7 +235,7 @@ app.whenReady().then(async () => {
         } catch (e) { puzzleExportErr = String(e && e.message || e); }
 
         // 11) 切图从全尺寸成品上切，而不是 1600px 预览块
-        let cropFull = {}, cropFullErr = '';
+        let cropFull = {}, cropFullErr = '', cropExportWait = -1;
         try {
             document.querySelector('[data-tab="crop"]').click();
             await wait(550);
@@ -241,8 +251,8 @@ app.whenReady().then(async () => {
                 return { ok: true };
             };
             document.getElementById('btnExport').click();
-            // 异步 toBlob 逐块编码，等到 9 块全部落盘再做断言
-            for (let i = 0; i < 150 && dims.length < 9; i++) await wait(100);
+            // 异步 toBlob 逐块编码，轮询到 9 块落盘且导出状态复位
+            cropExportWait = await waitExport(() => dims.length, 9);
             window.qfsNative.saveImage = save2;
             cropFull = { dims: dims.slice(0, 2), count: dims.length };
         } catch (e) { cropFullErr = String(e && e.message || e); }
@@ -1356,8 +1366,8 @@ app.whenReady().then(async () => {
             gradeExp,
             rawErr, rawPx,
             rawBridge: typeof window.qfRawDecode === 'function',
-            heic, heicErr, heicFull, heicFullErr, fullExport, fullExportErr,
-            puzzleExport, puzzleExportErr, cropFull, cropFullErr,
+            heic, heicErr, heicFull, heicFullErr, fullExport, fullExportErr, fullExportWait,
+            puzzleExport, puzzleExportErr, puzzleExportWait, cropFull, cropFullErr, cropExportWait,
             edit, editErr, text, textErr, el, elErr, tpl, tplErr, drag, dragErr, handle, handleErr, dbl, dblErr,
             pinch, pinchErr, exif, exifErr, multi, multiErr, autofs, autofsErr, layout, layoutErr,
             extras, extrasErr, exportOpt, exportOptErr, bt, btErr, gp, gpErr, lib, libErr, ms, msErr, uz, uzErr, rot, rotErr, cp, cpErr, fc, fcErr, sync1, sync1Err, rawFull, rawFullErr
@@ -1387,6 +1397,9 @@ app.whenReady().then(async () => {
     check(!r.heicFullErr && r.heicFull.w === 451 && r.heicFull.h === 461 && r.heicFull.changed,
         '全尺寸导出从 HEIC 原文件重解而不是放大 1600px 预览', JSON.stringify({ heicFull: r.heicFull, err: r.heicFullErr }));
 
+    check(r.fullExportWait >= 0 && r.puzzleExportWait >= 0 && r.cropExportWait >= 0,
+        '三处导出均轮询到状态复位后才继续',
+        JSON.stringify({ full: r.fullExportWait, puzzle: r.puzzleExportWait, crop: r.cropExportWait }));
     check(!r.fullExportErr && Number(String(r.fullExport.dims).split('x')[0]) >= 2400,
         '导出按原图尺寸而不是 1600px 预览', JSON.stringify({ export: r.fullExport, err: r.fullExportErr }));
     check(Number(r.fullExport.after) < 1800 && !r.fullExport.exportScale,

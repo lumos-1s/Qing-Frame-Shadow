@@ -1116,6 +1116,9 @@
     // 测试用：选中框与命中共用同一份几何，导出它比在测试里复算更可信
     window.__qfElGeom = elGeom;
     window.__qfTextScl = textSclNow;
+    // 测试用只读钩子：导出是异步的，固定 sleep 猜不到写盘何时收尾，
+    // 让用例轮询到 state.exporting 真正复位再点下一次导出。
+    window.__qfExporting = () => state.exporting;
 
     function elementAt(key) {
         const t = state.template || {};
