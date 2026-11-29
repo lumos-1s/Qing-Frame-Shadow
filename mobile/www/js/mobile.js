@@ -1257,7 +1257,15 @@
             const nowEmpty = Date.now();
             if (nowEmpty - lastEmptyTap < 400 && (viewZoom !== 1 || viewPan.x || viewPan.y)) {
                 lastEmptyTap = 0;
+                photoDrag = null;
                 resetView();
+                return;
+            }
+            // 没缩放时双击 = 改画面上的字；缩放中双击 = 复位，两者都是「回到看得清的状态」
+            if (nowEmpty - lastEmptyTap < 400 && state.tab !== 'puzzle' && state.tab !== 'crop') {
+                lastEmptyTap = 0;
+                photoDrag = null;
+                openTextQuick();
                 return;
             }
             lastEmptyTap = nowEmpty;
@@ -1378,6 +1386,38 @@
         }
         renderPreviewSoon();
     });
+    // 双击画布空白：直达文字编辑。预设自己画的署名/日期/EXIF 没法单独命中，
+    // 但用户双击的意图很清楚 —— 就是要改画面上的字，先把他送到能改的地方并聚焦。
+    function openTextQuick() {
+        if (!state.image) { hint('先导入照片'); return; }
+        state.tab = 'edit';
+        state.editSub = 'text';
+        render('edit');
+        setTimeout(() => {
+            const rows = Array.from(panel.querySelectorAll('.ctl-row'));
+            const byLabel = (name) => rows.find((r) => {
+                const l = r.querySelector('label');
+                return l && l.textContent.trim() === name;
+            });
+            const target = byLabel('署名内容')
+                || ['品牌', '型号', '焦距', '光圈', 'ISO', '快门'].map(byLabel).find(Boolean);
+            window.__qfTextQuick = { rows: rows.length, found: !!target,
+                label: target ? (target.querySelector('label') || {}).textContent : '' };
+            if (!target) { hint('这个风格没有可编辑的文字'); return; }
+            const inp = target.querySelector('input[type="text"]');
+            window.__qfTextQuick.input = !!inp;
+            if (!inp) return;
+            hint('已定位到「' + (target.querySelector('label') || {}).textContent + '」');
+            target.scrollIntoView({ block: 'center' });
+            const grab = () => { inp.focus(); inp.select(); };
+            setTimeout(() => {
+                grab();
+                // 键盘弹起会重新布局，个别 WebView 第一下会被吞，补一次
+                if (document.activeElement !== inp) setTimeout(grab, 140);
+                window.__qfTextQuick.focused = document.activeElement === inp;
+            }, 140);
+        }, 120);
+    }
     const endElDrag = (e) => {
         if (e && e.pointerId != null) activePointers.delete(e.pointerId);
         if (activePointers.size < 2) pinch = null;

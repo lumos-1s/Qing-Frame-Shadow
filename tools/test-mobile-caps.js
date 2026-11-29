@@ -246,6 +246,34 @@ app.whenReady().then(async () => {
                 ap: (window.App.template.manualExif || {}).aperture,
                 on: Number((window.App.template.decorConfig || {}).exifAutoText) || 0 };
 
+            // 10) 双击画布 = 直达文字编辑（签名纪念有署名行）
+            await apply('签名纪念');
+            await wait(400);
+            // 先切到边框页，确保后面看到的「文字」选中态是双击换来的
+            const subBorder = document.querySelector('[data-edit-sub="border"]');
+            if (subBorder) subBorder.click();
+            await wait(300);
+            window.__qfTextQuick = null;
+            const cv2 = document.getElementById('previewCanvas');
+            const r2 = cv2.getBoundingClientRect();
+            const tx = r2.left + r2.width / 2, ty = r2.top + r2.height * 0.42;
+            const tapAt = (type) => new PointerEvent(type, {
+                bubbles: true, pointerId: 77, pointerType: 'touch', isPrimary: true,
+                clientX: tx, clientY: ty, button: 0
+            });
+            cv2.dispatchEvent(tapAt('pointerdown'));
+            cv2.dispatchEvent(tapAt('pointerup'));
+            await wait(130);
+            cv2.dispatchEvent(tapAt('pointerdown'));
+            cv2.dispatchEvent(tapAt('pointerup'));
+            await wait(620);
+            const subText = document.querySelector('[data-edit-sub="text"]');
+            out.dblSub = !!subText && subText.classList.contains('active');
+            const ae = document.activeElement;
+            const aeRow = ae && ae.closest ? ae.closest('.ctl-row') : null;
+            out.dblFocus = ae ? ae.tagName + '|' + (aeRow ? (aeRow.querySelector('label') || {}).textContent : '') : '';
+            out.dblDebug = window.__qfTextQuick || null;
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -352,6 +380,9 @@ app.whenReady().then(async () => {
         && r.exifAfter.ap === 'f/1.4' && r.exifBefore.on === 1 && r.exifAfter.on === 1,
         '相机参数跨风格保留：换预设不清空品牌/光圈与开关',
         JSON.stringify({ before: r.exifBefore, after: r.exifAfter, err: r.err }));
+    check(!r.err && r.dblSub && r.dblDebug && r.dblDebug.found && r.dblDebug.input,
+        '双击画布：直达文字页并定位到署名输入框',
+        JSON.stringify({ sub: r.dblSub, debug: r.dblDebug, focus: r.dblFocus, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
