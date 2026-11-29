@@ -36,6 +36,17 @@
         el.className = 'status' + (kind ? ' ' + kind : '');
     }
 
+    async function runSelfTest() {
+        const r = String(await evalScript('qfSelfTest()'));
+        const ok = r.indexOf('OK:') === 0;
+        const light = document.getElementById('selfTestLight');
+        const text = document.getElementById('selfTestText');
+        if (light) light.className = 'dot ' + (ok ? 'ok' : 'err');
+        if (text) text.textContent = ok ? '自检通过' : String(r).slice(0, 30);
+        log('PS 自检：' + r);
+        return r;
+    }
+
     function evalScript(src) {
         return new Promise((resolve) => {
             try {
@@ -392,8 +403,8 @@
         return A;
     }
 
-    // 每个预设各自记住用户调过的参数（整份模板快照，任何字段都涵盖）。
-    const EDIT_KEY = 'qfs_preset_edits_v1';
+    // 每个预设各自记住用户调过的参数：只存与预设默认值的差异，避免 localStorage 膨胀。
+    const EDIT_KEY = 'qfs_preset_edits_v2';
     let currentPresetIndex = 0;
     let editSaveTimer = 0;
 
@@ -410,11 +421,21 @@
         return (p.templateName || p._fileName || ('风格 ' + i))
             + '|' + String(p.photoFrameStyle || '');
     }
+    function templateDiff(base, tpl) {
+        const out = {};
+        for (const k of Object.keys(tpl || {})) {
+            if (JSON.stringify(tpl[k]) !== JSON.stringify(base && base[k])) {
+                out[k] = JSON.parse(JSON.stringify(tpl[k]));
+            }
+        }
+        return out;
+    }
     function saveEditsNow(i, tpl) {
         if (!tpl) return;
         try {
             const all = readPresetEdits();
-            all[presetKeyOf(i)] = JSON.parse(JSON.stringify(tpl));
+            // 保存时 presetSel 可能已经切到下一个索引，必须显式按 i 取原始预设
+            all[presetKeyOf(i)] = templateDiff(freshPreset(i), tpl);
             writePresetEdits(all);
         } catch (_) { /* 忽略 */ }
     }
@@ -436,9 +457,9 @@
         el.parentElement.hidden = !any;
     }
 
-    function freshPreset() {
+    function freshPreset(index) {
         const list = window.QF_PRESETS || [];
-        const i = Number(presetSel && presetSel.value) || 0;
+        const i = index == null ? (Number(presetSel && presetSel.value) || 0) : index;
         const p = list[i] || list[0] || {};
         const t = JSON.parse(JSON.stringify(p));
         t.templateName = p.templateName || p._fileName || '';
@@ -460,7 +481,7 @@
 
     // 切回某个预设时把它的编辑快照盖回去；resetCurrent() 用 freshPreset() 绕过这一步
     function presetAt() {
-        const fresh = freshPreset();
+        const fresh = freshPreset(currentPresetIndex);
         const t = fresh;
         try {
             const saved = readPresetEdits()[presetKeyOf(currentPresetIndex)];
@@ -723,7 +744,7 @@
         if (busy) return;
         clearTimeout(editSaveTimer);
         const prev = liveTemplate || {};
-        const t = freshPreset();
+        const t = freshPreset(currentPresetIndex);
         // 重置要连这个预设记住的参数一起清掉，否则下次切回来又变回旧值
         try {
             const all = readPresetEdits();
@@ -810,11 +831,19 @@
                 im.src = av;
             }
         } catch (_) { /* 本地存储不可用时忽略 */ }
+        try { localStorage.removeItem('qfs_preset_edits_v1'); } catch (_) { /* 忽略 */ }
         cleanupSourceFiles();
         log('就绪；共 ' + list.length + ' 款预设。' + (cs ? '已连接 Photoshop。' : '本机测试模式。'));
-        if (cs && !window.qfMockHost) {
-            evalScript('qfSelfTest()').then((r) => log('PS 自检：' + r)).catch(() => {});
-        }
+        const selfBtn = document.getElementById('btnSelfTest');
+        if (selfBtn) selfBtn.addEventListener('click', () => runSelfTest().catch(() => {}));
+        const restoreBtn2 = document.getElementById('btnRestoreSrc');
+        if (restoreBtn2) restoreBtn2.addEventListener('click', async () => {
+            const r = String(await evalScript('qfRestoreSource()'));
+            const ok = r.indexOf('OK:') === 0;
+            log('恢复原图层：' + r);
+            setStatus(r, ok ? 'ok' : 'err');
+        });
+        if (cs && !window.qfMockHost) runSelfTest().catch(() => {});
         buildPresetWall();
         detectExif().catch(() => {});
         prepareSource().catch(() => {});
@@ -825,7 +854,7 @@
 
     window.QF_PS_POC = {
         apply, detectExif, renderPreviewLive, evalScript, readBase64, writeBase64, tempPath, loadLayer,
-        selfTest: () => evalScript('qfSelfTest()'),
+        selfTest: runSelfTest,
         lastTemplate: () => lastTemplate,
         buildPresetWall, paintWall, applyDocProfile,
         ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,

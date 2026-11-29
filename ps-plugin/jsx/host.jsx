@@ -111,6 +111,31 @@ function qfGetDocPath() {
 var qfLastPlaceResult = '';
 var qfPlaceArgs = null;
 var qfPlaceDidRun = false;
+var qfHiddenLayerId = 0;
+
+// 恢复上一次被隐藏的原图层（只在本会话有效，JSX 全局变量重启 PS 后清空）
+function qfRestoreSource() {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        for (var i = doc.layers.length - 1; i >= 0; i--) {
+            var old = doc.layers[i];
+            if (old && old.name && String(old.name).indexOf('清框影边框') === 0) old.remove();
+        }
+        var found = null;
+        for (var j = 0; j < doc.layers.length; j++) {
+            try {
+                if (qfHiddenLayerId && doc.layers[j].id === qfHiddenLayerId) { found = doc.layers[j]; break; }
+            } catch (e) { /* 旧版没有 id */ }
+        }
+        if (!found) return 'ERR:本次会话没有记录原图层，请重新套用后再恢复';
+        found.visible = true;
+        doc.activeLayer = found;
+        return 'OK:已恢复原图层';
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
 
 // 真正的写回实现
 function qfPlacePngImpl(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit) {
@@ -182,6 +207,7 @@ function qfPlacePngImpl(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvas
 
         if (String(hideSrc) === 'true' && srcLayer && srcLayer !== layer) {
             srcLayer.visible = false;
+            try { qfHiddenLayerId = srcLayer.id; } catch (e) { qfHiddenLayerId = 0; }
         }
         doc.activeLayer = layer;
         b = layer.bounds;

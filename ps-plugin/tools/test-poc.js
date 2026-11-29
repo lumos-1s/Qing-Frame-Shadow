@@ -43,6 +43,7 @@ app.whenReady().then(async () => {
             eval: (src, cb) => {
                 const key = 'OK:800x1000|' + prefix + 'exif-source.jpg|1|Layer 1';
                 if (/qfSelfTest/.test(src)) { cb('OK:doc,canvas,place,undo-group,jpeg,unit,dialog|800x1000'); return; }
+                if (/qfRestoreSource/.test(src)) { cb('OK:已恢复原图层'); return; }
                 if (/qfGetDocKey/.test(src)) { cb(key); return; }
                 const m = /qfGetLayerPng\\("([^"]+)"\\)/.exec(src);
                 if (m) {
@@ -223,7 +224,7 @@ app.whenReady().then(async () => {
         await wait(120);
         window.QF_PS_POC.resetCurrent();
         const strokeAfterReset = document.querySelector('[data-bp="stroke-宽度"]').value;
-        const editsAfterReset = JSON.parse(localStorage.getItem('qfs_preset_edits_v1') || '{}');
+        const editsAfterReset = JSON.parse(localStorage.getItem('qfs_preset_edits_v2') || '{}');
         const hasSavedEdit = Object.keys(editsAfterReset).some((k) => k.indexOf('Canva错位拼贴') === 0);
 
         // 重新读取文档：强制清缓存并重导出
@@ -234,6 +235,10 @@ app.whenReady().then(async () => {
 
         // 取消：处理中点主按钮应当中止写回
         const selfTestResult = window.QF_PS_POC.selfTest ? await window.QF_PS_POC.selfTest() : '';
+        const selfTestLight = document.getElementById('selfTestLight').className;
+        document.getElementById('btnRestoreSrc').click();
+        await wait(60);
+        const restoreStatus = document.getElementById('status').textContent;
         document.getElementById('btnBorder').click();
         const cancelLabel = document.getElementById('btnBorder').textContent;
         document.getElementById('btnBorder').click();
@@ -242,7 +247,8 @@ app.whenReady().then(async () => {
 
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
-            initialColor, initialMode, selfTestResult, cancelLabel, cancelStatus, reloadStatus,
+            initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
+            cancelLabel, cancelStatus, reloadStatus,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -276,7 +282,9 @@ app.whenReady().then(async () => {
 
     console.log(JSON.stringify(r, null, 2));
     check(r.initialColor === 'srgb', '默认输出色域为 sRGB', r.initialColor);
-    check(/^OK:/.test(r.selfTestResult), 'PS 自检可用', r.selfTestResult);
+    check(/^OK:/.test(r.selfTestResult) && /ok/.test(r.selfTestLight), 'PS 自检可用且指示灯变绿',
+        JSON.stringify({ result: r.selfTestResult, light: r.selfTestLight }));
+    check(r.restoreStatus === 'OK:已恢复原图层', '可恢复被隐藏的原图层', r.restoreStatus);
     check(r.presets === 91 && r.hasRender, '引擎与预设已加载', JSON.stringify({ presets: r.presets, hasRender: r.hasRender }));
     check(r.wallCount === 91 && r.thumbImgs === 0, '风格列表为纯文字按钮', JSON.stringify({ buttons: r.wallCount, images: r.thumbImgs }));
     check(r.filteredWall >= 2, '风格搜索可过滤', String(r.filteredWall));

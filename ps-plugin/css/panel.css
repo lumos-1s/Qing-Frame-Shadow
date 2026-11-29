@@ -103,6 +103,12 @@ button.primary:not(:disabled):hover { border-color:#6ff0cc; }
   pointer-events:none; opacity:.55;
 }
 
+.self-test { display:flex; align-items:center; gap:6px; padding-top:6px; color:var(--muted); font-size:10px; }
+.self-test .dot { width:8px; height:8px; border-radius:50%; background:#666; flex:0 0 auto; }
+.self-test .dot.ok { background:var(--primary); }
+.self-test .dot.err { background:var(--danger); }
+.self-test button { flex:0 0 auto; min-height:24px; padding:0 8px; font-size:10px; }
+
 .status { min-height:16px; color:var(--muted); font-size:11px; }
 .status.ok { color:var(--primary); }
 .status.err { color:var(--danger); }
