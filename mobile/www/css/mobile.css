@@ -99,6 +99,14 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #app[data-page="home"] #btnRedo,
 #app[data-page="home"] #btnExport { display: none; }
 #app[data-page="edit"] #btnSettings { display: none; }
+/* 照片条出现时它末尾已经有「＋ 添加照片」，顶栏这个重复了；
+   但单张/零张时照片条不出现，顶栏的＋必须留着当唯一入口 */
+#app[data-page="edit"].has-strip #btnPick { display: none; }
+/* 单张时顶栏会同时有＋和缩略图，挤得标题只剩四五个字。
+   缩略图在编辑页只是「复位缩放」，留＋更重要，先让它让位。 */
+#app[data-page="edit"]:not(.has-strip) #hdrThumb { display: none; }
+#app:not([data-page="edit"]) #exifTopBtn,
+#app:not([data-page="edit"]) #btnSplitCompare { display: none; }
 #app[data-page="mine"] #hdrThumb,
 #app[data-page="mine"] #btnUndo,
 #app[data-page="mine"] #btnRedo,
@@ -276,14 +284,15 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .empty-hint b { color: var(--text-2); font-size: 15px; font-weight: 500; }
 .empty-hint span { font-size: 12px; }
 .empty-ico { font-size: 40px; color: var(--text-4); line-height: 1; }
-#btnSplitCompare {
-  position: absolute; right: 10px; top: 10px; z-index: 8;
-  width: 36px; height: 36px; padding: 0; border-radius: var(--r-pill);
-  border: 1px solid var(--border-strong); background: rgba(19,21,19,.9);
-  color: var(--text-2); font-size: 19px; line-height: 1;
-  display: flex; align-items: center; justify-content: center;
+/* 对比按钮已经搬进顶栏，这里只留「开着对比」的高亮；
+   绝对定位那套是它还在画布上时的样式，留着会压住顶栏的导出按钮。 */
+/* 分屏对比：顶栏用分屏图标，和工具轨那组线性图标同一套描边 */
+#btnSplitCompare .ico { width: 21px; height: 21px; display: block; }
+#btnSplitCompare .ico :is(path, rect) {
+  fill: none; stroke: currentColor; stroke-width: 1.6;
+  stroke-linecap: round; stroke-linejoin: round;
 }
-#btnSplitCompare.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+#btnSplitCompare.active { background: var(--primary-soft); color: var(--primary); }
 #compareWrap { position: absolute; inset: 10px; z-index: 6; pointer-events: none; overflow: hidden; }
 #compareOrig { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #compareHandle {
@@ -310,28 +319,25 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #historyDock button:disabled { opacity: .25; }
 #stage.cropping #historyDock { display: none; }
 
-/* EXIF 浮标：贴画布右上角，让开「对比原图」那枚圆形按钮。
-   角标是「当前生效的参数项数」。 */
-.exif-badge {
-  position: absolute; right: 54px; top: 10px; z-index: 7;
-  min-width: 48px; height: 34px; padding: 0 11px;
-  display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid rgba(255,255,255,.16); border-radius: var(--r-pill);
-  background: rgba(8,9,8,.74); color: #EDEAE3;
-  font-size: 11px; font-weight: 500; letter-spacing: .5px;
-  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+/* 顶栏 EXIF：画布上不放浮动按钮（会压照片），这里用文字小胶囊 + 角标 */
+.exif-top {
+  position: relative; width: 50px; padding: 0; gap: 0;
+  border: 1px solid var(--border); border-radius: 10px;
+  font-size: 10px; letter-spacing: .5px; font-weight: 500;
+  color: var(--text-2);
 }
-.exif-badge:active { background: rgba(35,39,35,.9); }
-.exif-badge i {
-  position: absolute; right: -5px; top: -5px;
-  min-width: 16px; height: 16px; padding: 0 4px;
+.exif-top:active { background: var(--surface-alt); }
+.exif-top i {
+  position: absolute; right: 3px; top: 5px;
+  min-width: 15px; height: 15px; padding: 0 4px;
   display: flex; align-items: center; justify-content: center;
   border-radius: var(--r-pill); background: var(--danger); color: #fff;
-  font-size: 9.5px; font-style: normal; font-weight: 600;
+  font-size: 9px; font-style: normal; font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.exif-badge.off i { display: none; }
-#stage.cropping .exif-badge { display: none; }
+.exif-top.off i { display: none; }
+/* 分屏对比开着时，顶栏那颗按钮要能看出「现在在对比」 */
+#btnSplitCompare.active { color: var(--primary); background: var(--primary-soft); }
 
 /* ── 编辑：照片条 ─────────────────────────────────────────────── */
 .filmstrip {

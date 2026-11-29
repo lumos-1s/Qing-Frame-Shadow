@@ -780,9 +780,12 @@
         if (state.tab === 'puzzle' || state.images.length < 2) {
             host.hidden = true;
             host.innerHTML = '';
+            document.getElementById('app').classList.remove('has-strip');
             return '';
         }
         host.hidden = false;
+        // 照片条出来了，顶栏那个＋才算重复，这时才收起
+        document.getElementById('app').classList.add('has-strip');
         host.innerHTML = state.images.map((im, i) => {
             const active = im === state.image ? ' active' : '';
             return `<button class="photo-thumb${active}" data-current="${i}" title="${esc(im.name)}">`
@@ -823,32 +826,19 @@
         return n;
     }
     function updateExifBadge() {
-        const el = document.getElementById('exifBadge');
+        // 按钮已经在顶栏：只更新角标与可用状态，不再需要算画布位置
+        const el = document.getElementById('exifTopBtn');
         if (!el) return;
         const n = exifActiveCount();
-        el.hidden = !state.image;
+        // 拼图/切图页点它没有可编辑的文字，直接收起
+        el.hidden = !state.image || state.tab === 'puzzle' || state.tab === 'crop';
         el.classList.toggle('off', n === 0);
-        const num = document.getElementById('exifBadgeNum');
+        const num = document.getElementById('exifTopNum');
         if (num) num.textContent = String(n);
-        el.title = n ? `${n} 项相机参数正在显示` : '还没加相机参数';
-        placeExifBadge();
+        el.title = n ? `${n} 项相机参数正在显示 · 点开编辑` : '还没加相机参数 · 点开添加';
     }
-    // 画布是等比缩放居中的，浮标要贴住照片右上角，而不是贴在整块舞台角落。
-    // 「对比原图」那枚圆钮也一起摆正，否则两颗按钮一高一低。
-    function placeExifBadge() {
-        const el = document.getElementById('exifBadge');
-        const cmp = document.getElementById('btnSplitCompare');
-        const st = document.getElementById('stage');
-        if (!el || !st || el.hidden || !canvas || !canvas.width) return;
-        const sr = st.getBoundingClientRect();
-        const cr = canvas.getBoundingClientRect();
-        if (!cr.width || !cr.height) return;
-        const top = Math.max(8, Math.round(cr.top - sr.top + 8));
-        const right = Math.max(8, Math.round(sr.right - cr.right + 8));
-        el.style.top = top + 'px';
-        el.style.right = (cmp ? right + 46 : right) + 'px';
-        if (cmp) { cmp.style.top = top + 'px'; cmp.style.right = right + 'px'; }
-    }
+    // 画布上不再有浮动按钮（会压照片），这里只剩一个空壳给旧调用点兜底
+    function placeExifBadge() {}
     function openExifPanel() {
         if (!state.image) { hint('先导入照片'); return; }
         state.editSub = 'text';
@@ -874,7 +864,7 @@
             const b = stageEmpty.querySelector('b');
             const s = stageEmpty.querySelector('span');
             if (b) b.textContent = '先导入一张照片';
-            if (s) s.textContent = '点右上角的 ＋ 选图';
+            if (s) s.textContent = '点下方照片条的 ＋ 选图';
         }
     }
 
@@ -4198,7 +4188,7 @@
         if (state.page === 'edit') resetView();
         else showPage('edit');
     });
-    document.getElementById('exifBadge').addEventListener('click', openExifPanel);
+    document.getElementById('exifTopBtn').addEventListener('click', openExifPanel);
     // 键盘收起 / 横竖屏切换 / 面板高度变化后，浮标要重新贴回照片右上角
     window.addEventListener('resize', () => { placeExifBadge(); });
     const filmstripEl = document.getElementById('filmstrip');
@@ -4354,13 +4344,8 @@
     cmpWrap.hidden = true;
     cmpWrap.innerHTML = '<canvas id="compareOrig"></canvas><div id="compareHandle" aria-label="拖动对比"><span></span></div>';
     stageEl.appendChild(cmpWrap);
-    const cmpBtn = document.createElement('button');
-    cmpBtn.id = 'btnSplitCompare';
-    cmpBtn.type = 'button';
-    cmpBtn.textContent = '◑';
-    cmpBtn.title = '分屏对比（拖动中线）';
-    cmpBtn.setAttribute('aria-label', '分屏对比');
-    stageEl.appendChild(cmpBtn);
+    // 按钮在顶栏（画布上放浮动按钮会压住照片），这里只取引用
+    const cmpBtn = document.getElementById('btnSplitCompare');
     const compareOrig = document.getElementById('compareOrig');
     const compareHandle = document.getElementById('compareHandle');
     function applySplit() {

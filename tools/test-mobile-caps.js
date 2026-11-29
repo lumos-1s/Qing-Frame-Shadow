@@ -277,9 +277,9 @@ app.whenReady().then(async () => {
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
-            const eb = document.getElementById('exifBadge');
+            const eb = document.getElementById('exifTopBtn');
             out.exifShown = !!eb && !eb.hidden && getComputedStyle(eb).display !== 'none';
-            out.exifNum0 = (document.getElementById('exifBadgeNum') || {}).textContent;
+            out.exifNum0 = (document.getElementById('exifTopNum') || {}).textContent;
             const r0 = eb ? eb.getBoundingClientRect() : null;
             out.exifHitSelf = r0 ? (document.elementFromPoint(r0.x + r0.width / 2, r0.y + r0.height / 2) === eb) : false;
             eb.click();
@@ -300,11 +300,11 @@ app.whenReady().then(async () => {
                 cb.checked = false;
                 cb.dispatchEvent(new Event('change', { bubbles: true }));
                 await wait(280);
-                out.exifNumOff = (document.getElementById('exifBadgeNum') || {}).textContent;
+                out.exifNumOff = (document.getElementById('exifTopNum') || {}).textContent;
                 cb.checked = true;
                 cb.dispatchEvent(new Event('change', { bubbles: true }));
                 await wait(320);
-                out.exifNum1 = (document.getElementById('exifBadgeNum') || {}).textContent;
+                out.exifNum1 = (document.getElementById('exifTopNum') || {}).textContent;
             }
         } catch (e) { out.err = String(e && e.stack || e); }
         return out;
@@ -367,7 +367,7 @@ app.whenReady().then(async () => {
         JSON.stringify({ all: r.edgeAll, global: r.edgeGlobal, err: r.err }));
     check(!r.err && r.exifShown && r.exifHitSelf && Number(r.exifNum1) === Number(r.exifNumOff) + 1 && r.exifSub
         && r.exifGroupOpen,
-        'EXIF 浮标：可点、直达文字页并展开 EXIF 分组，角标随开关更新',
+        '顶栏 EXIF：可点、直达文字页并展开分组，角标随开关更新',
         JSON.stringify({ shown: r.exifShown, hit: r.exifHitSelf, off: r.exifNumOff,
             sub: r.exifSub, open: r.exifGroupOpen, on: r.exifNum1, err: r.err }));
     check(!r.err && r.photoDragMoved && Array.isArray(r.photoDrag)

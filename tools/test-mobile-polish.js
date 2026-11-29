@@ -210,12 +210,14 @@ app.whenReady().then(async () => {
             const f2 = Number(window.App.template && window.App.template.focalEq) || 0;
             out.focal = [f0, f1, f2];
 
-            // 9) 顶栏缩略图在编辑页 = 复位预览，而不是无反应
+            // 9) 顶栏：单张时缩略图让位给＋（照片条还没出现，＋ 是唯一导入入口）
             document.querySelector('#tabbar [data-page="edit"]').click();
-            await wait(120);
-            document.getElementById('hdrThumb').click();
-            await wait(80);
-            out.thumbToast = document.getElementById('toast').textContent;
+            await wait(140);
+            const th = document.getElementById('hdrThumb');
+            const pk = document.getElementById('btnPick');
+            out.thumbHidden = getComputedStyle(th).display === 'none';
+            out.pickShown = getComputedStyle(pk).display !== 'none';
+            out.hdrThumbTop = Math.round(th.getBoundingClientRect().top);
 
             // 10) 返回键：先关弹层，再退页，首页交回系统
             document.getElementById('btnOpenExport').click();
@@ -286,9 +288,9 @@ app.whenReady().then(async () => {
     check(!r.err && r.focal && r.focal[0] === 0 && r.focal[1] === 1 && r.focal[2] === 0,
         '焦距切换：可撤销',
         JSON.stringify({ focal: r.focal, err: r.err }));
-    check(!r.err && /预览已复位/.test(r.thumbToast || ''),
-        '顶栏缩略图：编辑页点击有实际作用',
-        JSON.stringify({ toast: r.thumbToast, err: r.err }));
+    check(!r.err && r.thumbHidden && r.pickShown,
+        '顶栏：单张时缩略图让位，＋ 仍在（导入入口不丢）',
+        JSON.stringify({ thumbHidden: r.thumbHidden, pickShown: r.pickShown, err: r.err }));
     check(!r.err && r.back1 && r.sheetHidden && r.back2 && r.pageAfter === 'home'
         && r.escClosed && r.back3 && r.pageAfter2 === 'home' && r.back4 === false,
         '返回键：弹层 → 页 → 首页逐层退出',

@@ -21,6 +21,10 @@
       <small id="hdrMeta">为摄影爱好者提供最好的边框</small>
     </div>
     <div class="header-acts">
+      <button id="exifTopBtn" class="icon-btn exif-top" type="button" aria-label="相机参数" title="相机参数" hidden>EXIF<i id="exifTopNum">0</i></button>
+      <button id="btnSplitCompare" class="icon-btn" type="button" aria-label="分屏对比" title="分屏对比（拖动中线）">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="5" width="16.8" height="14" rx="2"/><path d="M12 5v14"/></svg>
+      </button>
       <button id="btnPick" class="icon-btn" aria-label="导入照片" title="导入照片">＋</button>
       <button id="btnSettings" class="icon-btn" aria-label="我的" title="我的">◍</button>
       <button id="btnExport" class="export-btn" type="button" title="短按：直接存相册 · 长按：导出设置">导出</button>
@@ -54,10 +58,7 @@
         <button id="btnUndo" type="button" aria-label="撤销" title="撤销" disabled>↶</button>
         <button id="btnRedo" type="button" aria-label="重做" title="重做" disabled>↷</button>
       </div>
-      <!-- EXIF 浮标：相机参数是这 App 的招牌，不该埋在「版式 › 文字」三层之下 -->
-      <button id="exifBadge" class="exif-badge" type="button" aria-label="打开 EXIF 参数" hidden>
-        EXIF<i id="exifBadgeNum">0</i>
-      </button>
+      <!-- EXIF 浮标已经挪进顶栏：画布上放浮动按钮只会压在照片上 -->
       <!-- 自由裁剪：框只覆盖照片本身（进裁剪时画布切成「只画照片」），
            所以这里的百分比就是照片的百分比，导出时按同一组比例重放 -->
       <div id="cropLayer" hidden>
