@@ -854,9 +854,15 @@
     function placeGrid() {
         const ov = document.getElementById('gridOverlay');
         const btn = document.getElementById('btnGrid');
-        if (!ov) return;
-        const has = !!state.image;
-        if (btn) btn.hidden = !has || state.tab === 'puzzle';
+    if (!ov) return;
+    const has = !!state.image;
+    // 蒙版轮廓复用同一套 canvas rect：非调色页/无蒙版时收起，有则实时贴合
+    const mo = document.getElementById('maskOverlay');
+    const masksOn = has && state.tab === 'grade' && !!(state.image.grade
+        && Array.isArray(state.image.grade.masks) && state.image.grade.masks.length);
+    if (mo && !masksOn) mo.hidden = true;
+    else if (mo && window.QF_GradeMask) window.QF_GradeMask.place();
+    if (btn) btn.hidden = !has || state.tab === 'puzzle';
         if (!gridOn || !has || state.tab === 'puzzle' || !canvas || !canvas.width) {
             ov.hidden = true;
             ov.classList.remove('on');
@@ -1310,6 +1316,26 @@
     }
     canvas.addEventListener('pointerdown', (e) => {
         if (state.exporting || !state.image) return;
+        // 蒙版正在画布上拖形状/涂抹时，交给蒙版模块（捕获阶段已处理，这里是双保险）
+        if (window.QF_GradeMask && window.QF_GradeMask.isDrawing()) return;
+        // 混色器「点颜色」取样优先消费：不进入元素选中/拖动，也不污染双指状态
+        if (window.QF_GradeMix && window.QF_GradeMix.pendingPick()) {
+            const rect = canvas.getBoundingClientRect();
+            const px = Math.max(0, Math.min(canvas.width - 1,
+                Math.round((e.clientX - rect.left) / Math.max(1, rect.width) * canvas.width)));
+            const py = Math.max(0, Math.min(canvas.height - 1,
+                Math.round((e.clientY - rect.top) / Math.max(1, rect.height) * canvas.height)));
+            try {
+                const d = canvas.getContext('2d').getImageData(px, py, 1, 1).data;
+                window.QF_GradeMix.pickRgb(d[0], d[1], d[2]);
+                hint('已取样 · 可单独调这个颜色');
+            } catch (_) {
+                window.QF_GradeMix.pickRgb(0, 0, 0);
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+        }
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         startPressTimer(e);
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -3202,6 +3228,8 @@
                 <div class="puzzle-acts"><button id="btnDetReset" type="button">重置细节</button></div>
             </details>
             ${(window.QF_GradeExtra && window.QF_GradeExtra.html(g)) || ''}
+            ${(window.QF_GradeMix && window.QF_GradeMix.html(g)) || ''}
+            ${(window.QF_GradeMask && window.QF_GradeMask.html(g)) || ''}
             ${(window.QF_EditPanel && window.QF_EditPanel.fxHtml(state.template)) || ''}
             <div class="puzzle-acts"><button id="btnGradeReset">重置调色</button></div>
             <p class="panel-note">滑块来自桌面调色引擎；直方图实时读取调色后像素。点预调套用，长按删除。</p>`;
@@ -3603,6 +3631,26 @@
                 }
                 renderPreviewSoon();
             }, () => (state.image && state.image.grade) || {});
+        }
+        if (state.tab === 'grade' && window.QF_GradeMix) {
+            window.QF_GradeMix.bind(panel, (patch) => {
+                if (typeof A.setGrade === 'function') A.setGrade(patch, { global: true });
+                else if (state.image) {
+                    state.image.grade = Object.assign({}, state.image.grade, patch);
+                }
+                renderPreviewSoon();
+            }, () => (state.image && state.image.grade) || {});
+        }
+        if (state.tab === 'grade' && window.QF_GradeMask) {
+            window.QF_GradeMask.bind(panel, (patch) => {
+                if (typeof A.setGrade === 'function') A.setGrade(patch, { global: true });
+                else if (state.image) {
+                    state.image.grade = Object.assign({}, state.image.grade, patch);
+                }
+                renderPreviewSoon();
+            }, () => (state.image && state.image.grade) || {}, {
+                canvas, overlay: document.getElementById('maskOverlay'), hint
+            });
         }
         if (state.tab === 'grade' && window.QF_EditPanel) {
             window.QF_EditPanel.bindFx(panel, () => renderPreviewSoon(), () => render('grade'), state.template);

@@ -1,0 +1,386 @@
+'use strict';
+/* 手机版桌面对齐控件：局部蒙版调色。
+ *
+ * 字段（grade.masks）与烘焙引擎 app-grade.js + app-mask.js 已完成，
+ * 手机版此前只是没有入口。本模块只生成控件、管理画布叠层、把 patch 交给调用方。
+ * 纯算法（newMask/sanitizeMasks/render）来自桌面同源脚本 app-mask.js。
+ */
+(function () {
+    const TYPES = [
+        { k: 'linear', label: '渐变' }, { k: 'radial', label: '椭圆' },
+        { k: 'brush', label: '画笔' }, { k: 'lum', label: '亮度' },
+        { k: 'color', label: '颜色' }
+    ];
+    const MODES = [
+        { k: 'new', label: '新建' }, { k: 'add', label: '添加' },
+        { k: 'subtract', label: '减去' }, { k: 'intersect', label: '相交' }
+    ];
+    const PARAMS = [
+        { k: 'exp', label: '曝光', min: -5, max: 5, step: 0.01 },
+        { k: 'con', label: '对比度', min: -100, max: 100, step: 1 },
+        { k: 'sat', label: '饱和度', min: -100, max: 100, step: 1 },
+        { k: 'vib', label: '自然饱和度', min: -100, max: 100, step: 1 },
+        { k: 'temp', label: '色温', min: -100, max: 100, step: 1 },
+        { k: 'tint', label: '色调', min: -100, max: 100, step: 1 },
+        { k: 'hi', label: '高光', min: -100, max: 100, step: 1 },
+        { k: 'sh', label: '阴影', min: -100, max: 100, step: 1 },
+        { k: 'white', label: '白色', min: -100, max: 100, step: 1 },
+        { k: 'black', label: '黑色', min: -100, max: 100, step: 1 },
+        { k: 'gam', label: '中间调', min: -100, max: 100, step: 1 }
+    ];
+
+    let onPatch = () => {};
+    let getGrade = () => ({});
+    let notify = () => {};
+    let panelRef = null, canvas = null, overlay = null;
+    let sel = -1;
+    let drawing = null;
+    let copied = null;
+
+    const clone = (o) => (o == null ? null : JSON.parse(JSON.stringify(o)));
+    const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+    const QM = () => window.QfsMask;
+
+    // 必须返回原数组引用：patchMask / 画布拖动先改对象再 commit，
+    // 若这里返回 sanitize 的深拷贝，改的是另一份对象，写回会静默丢失。
+    // 引擎 setGrade() 自己会 sanitize，UI 侧拿到的数据已经是干净的。
+    function masks() {
+        const g = getGrade();
+        return Array.isArray(g && g.masks) ? g.masks : [];
+    }
+    function current() {
+        const list = masks();
+        return sel >= 0 && sel < list.length ? list[sel] : null;
+    }
+    function commit(list, active) {
+        sel = active == null ? sel : active;
+        onPatch({ masks: list });
+        draw();
+    }
+    function row(label, key, min, max, step, value, badge) {
+        return `<div class="grade-row"><label>${label}</label>`
+            + `<input type="range" data-mask-p="${key}" min="${min}" max="${max}" step="${step}" value="${value}">`
+            + `<output data-mask-out="${key}">${value}</output></div>`;
+    }
+
+    function html(g) {
+        const list = masks();
+        const rows = list.map((m, i) => {
+            const t = TYPES.find((x) => x.k === m.type) || { label: m.type };
+            const mode = MODES.find((x) => x.k === m.mode) || { label: m.mode };
+            return `<div class="mask-item${i === sel ? ' active' : ''}" data-mask-i="${i}">`
+                + `<button type="button" class="mask-eye" data-mask-toggle="${i}" aria-label="${m.on ? '停用' : '启用'}">${m.on ? '◉' : '○'}</button>`
+                + `<span class="mask-item-name">${i + 1}. ${t.label}${mode.k !== 'new' ? ' · ' + mode.label : ''}</span>`
+                + `<button type="button" class="mask-del" data-mask-del="${i}" aria-label="删除">×</button></div>`;
+        }).join('');
+        const m = current() || {};
+        const sh = m.shape || {};
+        const p = m.p || {};
+        const typeRows = m.type === 'radial'
+            ? row('方向', '_rot', 0, 360, 1, num(sh.rot, 0))
+            : m.type === 'brush'
+                ? row('笔刷大小', '_size', 2, 80, 1, num(sh.size, 18))
+                : m.type === 'lum'
+                    ? row('暗部阈值', '_lo', 0, 95, 1, num(sh.lo, 0))
+                        + row('亮部阈值', '_hi', 5, 100, 1, num(sh.hi, 45))
+                    : m.type === 'color'
+                        ? row('色相', '_hue', 0, 360, 1, num(sh.h, 210))
+                            + row('容差', '_tol', 3, 90, 1, num(sh.tol, 28))
+                            + row('最低饱和', '_minS', 0, 90, 1, num(sh.minS, 12))
+                        : '';
+        // 容器必须始终存在：html() 先于 bind() 执行，此时还没有选中蒙版。
+        // 若这里不渲染 #maskOpts，后面 syncOpts() 找不到节点，加蒙版后参数滑块永远出不来。
+        const opts = `<div class="mask-opts" id="maskOpts">${m.id ? `
+                <div class="grade-row"><label>羽化</label><input type="range" data-mask-opt="feather" min="0" max="100" step="1" value="${num(m.feather, 50)}"><output data-mask-out="feather">${num(m.feather, 50)}</output></div>
+                <div class="grade-row"><label>浓度</label><input type="range" data-mask-opt="density" min="0" max="100" step="1" value="${num(m.density, 100)}"><output data-mask-out="density">${num(m.density, 100)}</output></div>
+                <div class="chips">${MODES.map((x) => `<button type="button" class="chip${m.mode === x.k ? ' active' : ''}" data-mask-mode="${x.k}">${x.label}</button>`).join('')}</div>
+                <div class="chips"><button type="button" class="chip${m.inv ? ' active' : ''}" data-mask-inv="1">反相</button></div>
+                ${typeRows}
+                <div class="mask-params">${PARAMS.map((f) => row(f.label, f.k, f.min, f.max, f.step, num(p[f.k], 0))).join('')}</div>
+            ` : '<p class="ctl-sub">选一种选区，再在照片上拖出范围；默认零参数，拖下面滑块才生效。</p>'}</div>`;
+        return `<details class="ctl-group" open><summary>蒙版 · 局部调色</summary>
+            <div class="chips">${TYPES.map((x) => `<button type="button" class="chip" data-mask-type="${x.k}">＋${x.label}</button>`).join('')}</div>
+            <div class="mask-list">${rows || '<span class="ctl-sub">还没有蒙版</span>'}</div>
+            <div class="puzzle-acts"><button type="button" id="btnMaskCopyM">复制</button><button type="button" id="btnMaskPasteM">粘贴</button><button type="button" id="btnMaskDelM">删除当前</button></div>
+            ${opts}
+        </details>`;
+    }
+
+    function refreshList() {
+        if (!panelRef) return;
+        const box = panelRef.querySelector('.mask-list');
+        if (!box) return;
+        const list = masks();
+        box.innerHTML = list.map((m, i) => {
+            const t = TYPES.find((x) => x.k === m.type) || { label: m.type };
+            const mode = MODES.find((x) => x.k === m.mode) || { label: m.mode };
+            return `<div class="mask-item${i === sel ? ' active' : ''}" data-mask-i="${i}">`
+                + `<button type="button" class="mask-eye" data-mask-toggle="${i}">${m.on ? '◉' : '○'}</button>`
+                + `<span class="mask-item-name">${i + 1}. ${t.label}${mode.k !== 'new' ? ' · ' + mode.label : ''}</span>`
+                + `<button type="button" class="mask-del" data-mask-del="${i}">×</button></div>`;
+        }).join('') || '<span class="ctl-sub">还没有蒙版</span>';
+        bindList();
+    }
+    function bindList() {
+        if (!panelRef) return;
+        panelRef.querySelectorAll('[data-mask-toggle]').forEach((b) => {
+            b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const i = Number(b.dataset.maskToggle), list = masks();
+                if (!list[i]) return;
+                list[i].on = list[i].on ? 0 : 1;
+                commit(list, i);
+                refreshList(); syncOpts();
+            });
+        });
+        panelRef.querySelectorAll('[data-mask-del]').forEach((b) => {
+            b.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const i = Number(b.dataset.maskDel), list = masks();
+                list.splice(i, 1);
+                commit(list, Math.max(0, Math.min(i, list.length - 1)));
+                refreshList(); syncOpts();
+            });
+        });
+        panelRef.querySelectorAll('[data-mask-i]').forEach((x) => {
+            x.addEventListener('click', () => {
+                sel = Number(x.dataset.maskI);
+                refreshList(); syncOpts(); draw();
+            });
+        });
+    }
+    function syncOpts() {
+        if (!panelRef) return;
+        const box = panelRef.querySelector('#maskOpts');
+        if (!box) return;
+        const m = current();
+        if (!m) { box.innerHTML = '<p class="ctl-sub">选一种选区，再在照片上拖出范围；默认零参数，拖下面滑块才生效。</p>'; return; }
+        const sh = m.shape || {}, p = m.p || {};
+        const typeRows = m.type === 'radial'
+            ? row('方向', '_rot', 0, 360, 1, num(sh.rot, 0))
+            : m.type === 'brush'
+                ? row('笔刷大小', '_size', 2, 80, 1, num(sh.size, 18))
+                : m.type === 'lum'
+                    ? row('暗部阈值', '_lo', 0, 95, 1, num(sh.lo, 0)) + row('亮部阈值', '_hi', 5, 100, 1, num(sh.hi, 45))
+                    : m.type === 'color'
+                        ? row('色相', '_hue', 0, 360, 1, num(sh.h, 210)) + row('容差', '_tol', 3, 90, 1, num(sh.tol, 28)) + row('最低饱和', '_minS', 0, 90, 1, num(sh.minS, 12))
+                        : '';
+        box.innerHTML = `<div class="grade-row"><label>羽化</label><input type="range" data-mask-opt="feather" min="0" max="100" step="1" value="${num(m.feather, 50)}"><output data-mask-out="feather">${num(m.feather, 50)}</output></div>
+            <div class="grade-row"><label>浓度</label><input type="range" data-mask-opt="density" min="0" max="100" step="1" value="${num(m.density, 100)}"><output data-mask-out="density">${num(m.density, 100)}</output></div>
+            <div class="chips">${MODES.map((x) => `<button type="button" class="chip${m.mode === x.k ? ' active' : ''}" data-mask-mode="${x.k}">${x.label}</button>`).join('')}</div>
+            <div class="chips"><button type="button" class="chip${m.inv ? ' active' : ''}" data-mask-inv="1">反相</button></div>
+            ${typeRows}
+            <div class="mask-params">${PARAMS.map((f) => row(f.label, f.k, f.min, f.max, f.step, num(p[f.k], 0))).join('')}</div>`;
+        bindOpts();
+    }
+    function patchMask(k, v) {
+        const list = masks(), m = sel >= 0 ? list[sel] : null;
+        if (!m) return;
+        if (k === 'feather' || k === 'density' || k === 'inv' || k === 'mode') m[k] = v;
+        else if (k.indexOf('_') === 0) {
+            const key = k.slice(1);
+            const map = { rot: 'rot', size: 'size', lo: 'lo', hi: 'hi', hue: 'h', tol: 'tol', minS: 'minS' };
+            if (map[key]) m.shape[map[key]] = v;
+        } else m.p[k] = v;
+        const out = panelRef && panelRef.querySelector(`[data-mask-out="${k}"]`);
+        if (out) out.textContent = String(v);
+        commit(list, sel);
+    }
+    function bindOpts() {
+        if (!panelRef) return;
+        panelRef.querySelectorAll('[data-mask-opt]').forEach((el) => {
+            el.addEventListener('input', () => patchMask(el.dataset.maskOpt, num(el.value, 0)));
+        });
+        panelRef.querySelectorAll('[data-mask-p]').forEach((el) => {
+            el.addEventListener('input', () => patchMask(el.dataset.maskP, num(el.value, 0)));
+        });
+        panelRef.querySelectorAll('[data-mask-mode]').forEach((b) =>
+            b.addEventListener('click', () => {
+                patchMask('mode', b.dataset.maskMode);
+                syncOpts(); refreshList();
+            }));
+        const inv = panelRef.querySelector('[data-mask-inv]');
+        if (inv) inv.addEventListener('click', () => {
+            patchMask('inv', current() && current().inv ? 0 : 1);
+            syncOpts();
+        });
+    }
+
+    function bind(panel, patch, get, opts) {
+        panelRef = panel;
+        onPatch = patch; getGrade = get;
+        canvas = (opts && opts.canvas) || document.getElementById('previewCanvas');
+        overlay = (opts && opts.overlay) || document.getElementById('maskOverlay');
+        notify = (opts && opts.notify) || (() => {});
+        sel = masks().length ? Math.min(sel, masks().length - 1) : -1;
+        bindList(); bindOpts();
+        panel.querySelectorAll('[data-mask-type]').forEach((b) => {
+            b.addEventListener('click', () => {
+                const t = b.dataset.maskType;
+                if (!QM() || !QM().newMask) { notify('蒙版模块未就绪'); return; }
+                const m = QM().newMask(t);
+                const list = masks(); list.push(m);
+                commit(list, list.length - 1);
+                refreshList(); syncOpts(); draw();
+                notify(t === 'lum' || t === 'color'
+                    ? '已加蒙版 · 调下面阈值/色相选区，再拖参数'
+                    : '已加蒙版 · 在照片上拖出范围');
+                if (t === 'lum' || t === 'color') drawing = null;
+                else drawing = { mode: 'new', type: t };
+            });
+        });
+        const cp = panel.querySelector('#btnMaskCopyM');
+        if (cp) cp.addEventListener('click', () => {
+            const m = current();
+            copied = m ? clone(m) : null;
+            notify(copied ? '已复制蒙版' : '先选中一个蒙版');
+        });
+        const ps = panel.querySelector('#btnMaskPasteM');
+        if (ps) ps.addEventListener('click', () => {
+            if (!copied) { notify('先复制一个蒙版'); return; }
+            const m = QM() && QM().newMask ? QM().newMask(copied.type) : clone(copied);
+            Object.assign(m, clone(copied));
+            if (QM() && QM().sanitizeMask) m = QM().sanitizeMask(m);
+            m.id = 'mk' + Date.now().toString(36);
+            const list = masks(); list.push(m);
+            commit(list, list.length - 1);
+            refreshList(); syncOpts(); draw();
+            notify('已粘贴蒙版');
+        });
+        const dl = panel.querySelector('#btnMaskDelM');
+        if (dl) dl.addEventListener('click', () => {
+            const list = masks();
+            if (!list.length) return;
+            list.splice(Math.max(0, sel), 1);
+            commit(list, Math.max(0, Math.min(sel, list.length - 1)));
+            refreshList(); syncOpts(); draw();
+        });
+        bindCanvas();
+        draw();
+    }
+
+    // 画布交互：捕获阶段接管，只在「刚建好形状蒙版」时吃掉事件。
+    // 亮度/颜色靠滑块选区，不需要在画布上拖。
+    function rel(e) {
+        const r = canvas.getBoundingClientRect();
+        return { x: (e.clientX - r.left) / Math.max(1, r.width),
+            y: (e.clientY - r.top) / Math.max(1, r.height) };
+    }
+    function bindCanvas() {
+        if (!canvas || canvas.dataset.maskBound) return;
+        canvas.dataset.maskBound = '1';
+        canvas.addEventListener('pointerdown', (e) => {
+            if (!drawing || !current()) return;
+            const p = rel(e);
+            const m = current();
+            if (m.type === 'brush') {
+                m.shape.strokes = m.shape.strokes || [];
+                m.shape.strokes.push([p.x, p.y]);
+                drawing = { mode: 'paint', type: 'brush', pointer: e.pointerId };
+            } else {
+                drawing = { mode: 'shape', type: m.type, start: p, pointer: e.pointerId };
+            }
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+            e.stopPropagation(); e.preventDefault();
+        }, true);
+        canvas.addEventListener('pointermove', (e) => {
+            if (!drawing || drawing.pointer !== e.pointerId) return;
+            const p = rel(e), m = current();
+            if (!m) return;
+            if (drawing.mode === 'paint') {
+                m.shape.strokes.push([p.x, p.y]);
+            } else if (drawing.mode === 'shape') {
+                const a = drawing.start;
+                if (m.type === 'linear') {
+                    m.shape.x1 = a.x; m.shape.y1 = a.y; m.shape.x2 = p.x; m.shape.y2 = p.y;
+                } else if (m.type === 'radial') {
+                    const cx = (a.x + p.x) / 2, cy = (a.y + p.y) / 2;
+                    m.shape.cx = cx; m.shape.cy = cy;
+                    m.shape.rx = Math.max(0.04, Math.abs(p.x - a.x) / 2);
+                    m.shape.ry = Math.max(0.04, Math.abs(p.y - a.y) / 2);
+                }
+            }
+            draw();
+            e.stopPropagation(); e.preventDefault();
+        }, true);
+        const done = (e) => {
+            if (!drawing || drawing.pointer !== e.pointerId) return;
+            drawing = null;
+            const list = masks();
+            commit(list, sel);
+            draw();
+            e.stopPropagation();
+        };
+        canvas.addEventListener('pointerup', done, true);
+        canvas.addEventListener('pointercancel', done, true);
+    }
+    function isDrawing() { return !!drawing; }
+
+    function place() {
+        if (!overlay || !canvas) return;
+        const st = document.getElementById('stage');
+        if (!st) return;
+        const sr = st.getBoundingClientRect(), cr = canvas.getBoundingClientRect();
+        if (!cr.width || !cr.height) { overlay.hidden = true; return; }
+        overlay.hidden = false;
+        overlay.style.left = Math.round(cr.left - sr.left) + 'px';
+        overlay.style.top = Math.round(cr.top - sr.top) + 'px';
+        overlay.style.width = Math.round(cr.width) + 'px';
+        overlay.style.height = Math.round(cr.height) + 'px';
+        if (overlay.width !== Math.round(cr.width) || overlay.height !== Math.round(cr.height)) {
+            overlay.width = Math.round(cr.width);
+            overlay.height = Math.round(cr.height);
+        }
+    }
+    function draw() {
+        if (!overlay || !canvas) return;
+        place();
+        const g = overlay.getContext('2d');
+        g.clearRect(0, 0, overlay.width, overlay.height);
+        const W = overlay.width, H = overlay.height;
+        const list = masks();
+        g.strokeStyle = 'rgba(61,217,176,.9)';
+        g.fillStyle = 'rgba(61,217,176,.9)';
+        g.lineWidth = 2;
+        g.setLineDash([6, 4]);
+        list.forEach((m, i) => {
+            if (!m.on) return;
+            const s = m.shape || {};
+            if (m.type === 'linear') {
+                g.beginPath();
+                g.moveTo(num(s.x1, 0.5) * W, num(s.y1, 0.08) * H);
+                g.lineTo(num(s.x2, 0.5) * W, num(s.y2, 0.62) * H);
+                g.stroke();
+            } else if (m.type === 'radial') {
+                g.beginPath();
+                g.ellipse(num(s.cx, 0.5) * W, num(s.cy, 0.42) * H,
+                    Math.max(2, num(s.rx, 0.34) * W), Math.max(2, num(s.ry, 0.28) * H),
+                    num(s.rot, 0) * Math.PI / 180, 0, Math.PI * 2);
+                g.stroke();
+            } else if (m.type === 'brush' && Array.isArray(s.strokes) && s.strokes.length) {
+                g.beginPath();
+                s.strokes.forEach((pt, j) => {
+                    if (!Array.isArray(pt)) return;
+                    const x = num(pt[0], 0) * W, y = num(pt[1], 0) * H;
+                    if (!j) g.moveTo(x, y); else g.lineTo(x, y);
+                });
+                g.lineWidth = Math.max(2, num(s.size, 18) * W / 400);
+                g.stroke();
+                g.lineWidth = 2;
+            }
+            if (i === sel) {
+                g.setLineDash([]);
+                g.beginPath();
+                g.arc(10, 10 + i * 18, 4, 0, Math.PI * 2);
+                g.fill();
+                g.setLineDash([6, 4]);
+            }
+        });
+        g.setLineDash([]);
+    }
+
+    window.QF_GradeMask = {
+        html, bind, isDrawing, place, draw, masks,
+        TYPES, MODES, PARAMS
+    };
+})();

@@ -410,6 +410,8 @@
         ['style2', '字体与描边'],
         ['more', '文字位置与效果'],
         ['sign', '签名 / 头像'],
+        ['apple', '苹果信息卡'],
+        ['xm', '联名水印'],
         ['exif', 'EXIF 参数'],
         ['param', '参数带']
     ];
@@ -502,6 +504,85 @@
             { only: 'rowAvatarShow' });
         S('sign', '头像大小', 'range', Math.round((t.avatarScale == null ? 0.85 : t.avatarScale) * 100),
             (v) => { t.avatarScale = v / 100; }, { min: 50, max: 160, step: 5, unit: '%', only: 'rowAvatarScale' });
+
+        // 苹果信息卡 / 联名水印：字段与烘焙引擎一致（appleCard / xmLeica），
+        // 此前手机版只能套用预设默认值，改不了日期、联名品牌与配色。
+        // 分组靠 StyleCaps 的 DECLARED 行显隐，选别的风格时不会摆一堆无效控件。
+        const ac = t.appleCard || (t.appleCard = {});
+        const xc = t.xmLeica || (t.xmLeica = {});
+        const ASET = (k) => (v) => { ac[k] = v; };
+        const XSET = (k) => (v) => { xc[k] = v; };
+        const PCT = (k, def) => [Math.round((ac[k] == null ? def : ac[k]) * 100), (v) => { ac[k] = v / 100; }];
+        const XPCT = (k, def) => [Math.round((xc[k] == null ? def : xc[k]) * 100), (v) => { xc[k] = v / 100; }];
+        const [aModel, setAModel] = PCT('modelScale', 1);
+        const [aParam, setAParam] = PCT('paramScale', 1);
+        const [aDate, setADate] = PCT('dateScale', 1);
+        const [aLogo, setALogo] = PCT('logoScale', 1);
+        const [aLine, setALine] = PCT('lineScale', 1);
+        const [aOpacity, setAOpacity] = PCT('logoOpacity', 1);
+        const [xBrand, setXBrand] = XPCT('brandScale', 1);
+        const [xLine, setXLine] = XPCT('lineScale', 1);
+        const [xLogo, setXLogo] = XPCT('logoScale', 1);
+        const [xOpacity, setXOpacity] = XPCT('logoOpacity', 1);
+        const [xPad, setXPad] = XPCT('padScale', 1);
+        const [xScrim, setXScrim] = XPCT('scrim', 1);
+        const [xTrack, setXTrack] = XPCT('brandTracking', 1);
+        const FONT = [['Arial', 'Arial'], ['Microsoft YaHei', '微软雅黑'],
+            ['PingFang SC', '苹方'], ['Courier New', 'Courier New']];
+
+        S('apple', '日期文字', 'text', ac.dateText || '', ASET('dateText'), { only: 'rowAppleDate' });
+        S('apple', '字体', 'select', ac.fontFamily || 'Arial', ASET('fontFamily'),
+            { options: FONT, only: 'rowAppleFont' });
+        [['showBrand', '品牌'], ['showModel', '型号'], ['showParams', '参数'],
+            ['showDate', '日期'], ['showLogo', 'Logo'], ['showLine', '竖线']].forEach(([k, label]) => {
+            S('apple', '显示' + label, 'check', ac[k] !== 0, (v) => { ac[k] = v ? 1 : 0; },
+                { only: 'rowAppleShow' });
+        });
+        [['modelScale', '型号字号', aModel, setAModel, 'rowAppleModelSize'],
+            ['paramScale', '参数字号', aParam, setAParam, 'rowAppleParamSize'],
+            ['dateScale', '日期字号', aDate, setADate, 'rowAppleDateSize'],
+            ['logoScale', 'Logo 大小', aLogo, setALogo, 'rowAppleLogoSize'],
+            ['logoOpacity', 'Logo 不透明度', aOpacity, setAOpacity, 'rowAppleLogoOpacity'],
+            ['lineScale', '竖线长度', aLine, setALine, 'rowAppleLineWidth']].forEach(([, label, v, set, only]) => {
+            S('apple', label, 'range', v, set, { min: 0, max: 200, step: 5, unit: '%', only });
+        });
+        [['textColor', '主文字', '#ffffff'], ['subColor', '副文字', '#cccccc'],
+            ['lineColor', '竖线', '#ffffff'], ['barBg', '背景条', '#000000']].forEach(([k, label, def]) => {
+            S('apple', label, 'color', color(ac[k], def), ASET(k), { only: 'rowAppleColors' });
+        });
+
+        S('xm', '品牌字标', 'text', xc.brandText || '', XSET('brandText'), { only: 'rowXmText1' });
+        S('xm', '主文案', 'text', xc.line1 || '', XSET('line1'), { only: 'rowXmText1' });
+        S('xm', '副文案', 'text', xc.line2 || '', XSET('line2'), { only: 'rowXmText2' });
+        S('xm', '联名 Logo 品牌', 'text', xc.partnerBrand || '', XSET('partnerBrand'),
+            { only: 'rowXmPartner', hint: '如 Leica；留空 = 跟随相机品牌' });
+        S('xm', '显示竖线', 'check', xc.showDiv !== 0, (v) => { xc.showDiv = v ? 1 : 0; },
+            { only: 'rowXmShow' });
+        S('xm', '底部渐变', 'check', xc.showScrim !== 0, (v) => { xc.showScrim = v ? 1 : 0; },
+            { only: 'rowXmShow' });
+        S('xm', '对齐', 'select', String(xc.align == null ? 0 : xc.align),
+            (v) => { xc.align = Number(v) || 0; },
+            { options: [['0', '左下'], ['1', '底部居中'], ['2', '右下']], only: 'rowXmAlign' });
+        S('xm', '字体', 'select', xc.fontFamily || 'Arial', XSET('fontFamily'),
+            { options: FONT, only: 'rowXmFont' });
+        [['brandScale', '字标字号', xBrand, setXBrand, 'rowXmBrandSize'],
+            ['lineScale', '文案字号', xLine, setXLine, 'rowXmLineSize'],
+            ['logoScale', 'Logo 大小', xLogo, setXLogo, 'rowXmLogoSize'],
+            ['logoOpacity', 'Logo 不透明度', xOpacity, setXOpacity, 'rowXmLogoOpacity'],
+            ['padScale', '离边缘距离', xPad, setXPad, 'rowXmPad'],
+            ['scrim', '渐变强度', xScrim, setXScrim, 'rowXmScrim'],
+            ['brandTracking', '字标字距', xTrack, setXTrack, 'rowXmBrandTrack']].forEach(([, label, v, set, only]) => {
+            S('xm', label, 'range', v, set, { min: 0, max: 200, step: 5, unit: '%', only });
+        });
+        S('xm', '文案字重', 'select', String(xc.lineWeight || 600),
+            (v) => { xc.lineWeight = Number(v) || 600; },
+            { options: [['400', '常规'], ['500', '中黑'], ['600', '半粗'], ['700', '粗']], only: 'rowXmLineWeight' });
+        S('xm', 'Logo 原色', 'check', (xc.logoRaw || 0) === 1, (v) => { xc.logoRaw = v ? 1 : 0; },
+            { only: 'rowXmLogoColor' });
+        [['textColor', '主文字', '#ffffff'], ['subColor', '副文字', '#cccccc'],
+            ['divColor', '竖线', '#ffffff'], ['logoColor', 'Logo 上色', '#ffffff']].forEach(([k, label, def]) => {
+            S('xm', label, 'color', color(xc[k], def), XSET(k), { only: 'rowXmColors' });
+        });
 
         S('exif', 'EXIF 参数条', 'check', (decor.exifAutoText || 0) === 1,
             (v) => { decor.exifAutoText = v ? 1 : 0; }, { only: 'rowExifText' });

@@ -67,6 +67,8 @@
         <i class="g-v center" style="left:50%"></i>
         <i class="g-h center" style="top:50%"></i>
       </div>
+      <!-- 蒙版选区轮廓：只描形状，不遮画面；交互仍走 previewCanvas -->
+      <canvas id="maskOverlay" hidden aria-hidden="true"></canvas>
       <button id="btnGrid" class="grid-toggle" type="button" aria-label="构图参考线" title="构图参考线" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.6"/><path d="M9.33 4v16M14.67 4v16M4 9.33h16M4 14.67h16"/></svg>
       </button>
@@ -321,6 +323,8 @@
 <script src="js/app-sharpen.js"></script>
 <script src="js/app-curve.js"></script>
 <script src="js/app-grade.js"></script>
+<script src="js/app-mix.js"></script>
+<script src="js/app-mask.js"></script>
 <script src="js/app-histogram.js"></script>
 <script src="js/app-export.js"></script>
 <script src="js/color-space.js"></script>
@@ -337,6 +341,8 @@
 <script src="js/fullres.js"></script>
 <script src="js/edit-panel.js"></script>
 <script src="js/grade-extra.js"></script>
+<script src="js/grade-mix.js"></script>
+<script src="js/grade-mask.js"></script>
 <script src="js/avatar.js"></script>
 <script src="js/changelog.js"></script>
 <!-- 先等原生偏好镜像补回 localStorage（iOS 可能被系统清掉），再启动手机 UI -->

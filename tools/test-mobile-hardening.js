@@ -367,6 +367,98 @@ app.whenReady().then(async () => {
     check(errors.length === errBase, '文字几何回归无脚本异常',
         errors.slice(errBase, errBase + 3).join(' / '));
 
+    // ── 调色/水印接线回归：混色器 + 蒙版 + 苹果卡/联名水印 ──────
+    // 三项都是「引擎字段齐全、手机 UI 此前没接」，同一窗口 reload 后按顺序验。
+    const uiErrBase = errors.length;
+    await win.loadURL('http://127.0.0.1:4173/?ui=1');
+    for (let i = 0; i < 100; i++) {
+        if (await win.webContents.executeJavaScript('!!window.QF_MOBILE_READY')) break;
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    const ui = await win.webContents.executeJavaScript(`(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const out = { err: '' };
+        try {
+            const ph = document.createElement('canvas'); ph.width = 400; ph.height = 300;
+            const g = ph.getContext('2d'); g.fillStyle = '#405060'; g.fillRect(0, 0, 400, 300);
+            ph.naturalWidth = 400; ph.naturalHeight = 300; ph.complete = true;
+            window.qfsNative.pickImages = async () => [{ el: ph, name: 'p.jpg', w: 400, h: 300, grade: null }];
+            document.getElementById('btnPick').click();
+            await wait(900);
+            document.querySelector('[data-tab="grade"]').click();
+            await wait(400);
+            out.mix = typeof window.QF_GradeMix;
+            out.mask = typeof window.QF_GradeMask;
+            out.bands = document.querySelectorAll('[data-mix-band]').length;
+            out.maskTypes = document.querySelectorAll('[data-mask-type]').length;
+            // 混色器：色相口径第一条色带写回
+            const sl = document.querySelector('[data-mix-band="r"]');
+            if (sl) { sl.value = '37'; sl.dispatchEvent(new Event('input', { bubbles: true })); await wait(180); }
+            out.mixR = (((window.App.image.grade || {}).mix || {}).r || {}).h;
+            // 取样：iOS/WebGL 差异不影响这里，纯 RGB→HSL
+            const rgb = window.QF_GradeMix.rgbToHsl(192, 64, 48);
+            out.hue = rgb.hue;
+            // 蒙版：建渐变 + 改曝光 + 改亮度阈值
+            const add = document.querySelector('[data-mask-type="linear"]');
+            if (add) add.click();
+            await wait(220);
+            out.paramRows = document.querySelectorAll('[data-mask-p]').length;
+            const ex = document.querySelector('[data-mask-p="exp"]');
+            if (ex) { ex.value = '1.5'; ex.dispatchEvent(new Event('input', { bubbles: true })); await wait(180); }
+            out.maskExp = (((window.App.image.grade || {}).masks || [])[0] || {}).p;
+            out.maskExp = out.maskExp && out.maskExp.exp;
+            out.overlay = !document.getElementById('maskOverlay').hidden;
+            // 苹果卡 / 联名水印：按预设显隐 + 写入
+            const apply = async (idx) => {
+                document.querySelector('[data-tab="style"]').click();
+                await wait(180);
+                const card = document.querySelector('[data-preset="' + idx + '"]')
+                    || Array.from(document.querySelectorAll('[data-style]')).find(x => Number(x.dataset.style) === idx);
+                if (card) card.click(); else window.App.applyPreset(window.QF_PRESETS[idx]);
+                await wait(420);
+                document.querySelector('[data-tab="edit"]').click();
+                await wait(160);
+                document.querySelector('[data-edit-sub="text"]').click();
+                await wait(300);
+            };
+            const groups = () => Array.from(document.querySelectorAll('.ctl-group summary'))
+                .map(x => x.textContent.trim());
+            const setFirstText = async (v) => {
+                const el = document.querySelector('#panel input[type="text"]');
+                if (!el) return;
+                el.value = v; el.dispatchEvent(new Event('input', { bubbles: true }));
+                await wait(180);
+            };
+            await apply(83);
+            out.appleShown = groups().indexOf('苹果信息卡') >= 0;
+            await setFirstText('2026 自定义日期');
+            out.appleDate = window.App.template.appleCard && window.App.template.appleCard.dateText;
+            await apply(76);
+            out.xmShown = groups().indexOf('联名水印') >= 0;
+            await setFirstText('QF TEST BRAND');
+            out.xmBrand = window.App.template.xmLeica && window.App.template.xmLeica.brandText;
+            await apply(46);
+            out.hiddenAfter = groups().indexOf('苹果信息卡') < 0 && groups().indexOf('联名水印') < 0;
+        } catch (e) { out.err = String(e && e.stack || e); }
+        return out;
+    })()`);
+    check(!ui.err && ui.mix === 'object' && ui.mask === 'object' && ui.bands === 8 && ui.maskTypes === 5,
+        '混色器/蒙版模块已加载且控件齐全', JSON.stringify({ err: ui.err, mix: ui.mix, mask: ui.mask,
+            bands: ui.bands, maskTypes: ui.maskTypes }));
+    check(ui.mixR === 37 && (ui.hue <= 20 || ui.hue >= 350) && ui.paramRows === 11 && ui.maskExp === 1.5 && ui.overlay,
+        '混色器/点颜色/蒙版参数均能写回并重绘',
+        JSON.stringify({ mixR: ui.mixR, hue: ui.hue, rows: ui.paramRows,
+            exp: ui.maskExp, overlay: ui.overlay }));
+    check(ui.appleShown && ui.appleDate === '2026 自定义日期' && ui.xmShown
+        && ui.xmBrand === 'QF TEST BRAND' && ui.hiddenAfter,
+        '苹果信息卡/联名水印可编辑且按风格显隐',
+        JSON.stringify({ apple: ui.appleShown, date: ui.appleDate, xm: ui.xmShown,
+            brand: ui.xmBrand, hidden: ui.hiddenAfter }));
+    // swiftshader 下的 WebGL 性能提示（ReadPixels stall）不是脚本错误，
+    // 混色器首次初始化 WebGL 时必然出现，单独过滤掉。
+    const uiErrors = errors.slice(uiErrBase).filter((x) => !/GL Driver Message|GPU stall|WebGL/i.test(x));
+    check(uiErrors.length === 0, '调色/水印接线无脚本异常', uiErrors.slice(0, 3).join(' / '));
+
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
     win.destroy();
     app.exit(fails.length ? 1 : 0);

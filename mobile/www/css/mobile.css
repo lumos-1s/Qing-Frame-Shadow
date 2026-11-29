@@ -330,6 +330,20 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #gridOverlay i.center { background: rgba(255,255,255,.14); }
 #gridOverlay .g-v { top: 0; bottom: 0; width: 1px; }
 #gridOverlay .g-h { left: 0; right: 0; height: 1px; }
+
+/* 蒙版选区轮廓：只在调色页出现，贴着照片画形状，不吃指针事件 */
+#maskOverlay { position: absolute; z-index: 6; pointer-events: none; }
+#maskOverlay[hidden] { display: none; }
+.mask-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.mask-item { display: flex; align-items: center; gap: 8px; min-height: 34px;
+  padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-2); }
+.mask-item.active { background: var(--primary-soft); }
+.mask-item-name { flex: 1 1 auto; font-size: 12px; color: var(--text-2); }
+.mask-eye, .mask-del { flex: 0 0 auto; min-width: 32px; min-height: 32px;
+  border: 0; background: transparent; color: var(--text-2); font-size: 14px; }
+.mask-del { color: #E06C60; }
+.mask-opts { margin-top: 6px; }
+.mask-params { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; }
 /* 参考线按钮：和撤销/重做分居两边，不抢中间的画面 */
 .grid-toggle {
   position: absolute; left: 10px; bottom: 10px; z-index: 7;
@@ -1070,3 +1084,21 @@ input[type="color"] { cursor: pointer; }
 
 /* 首页「继续编辑」：小标题 + 当前预设名，右侧相纸堆最上面换成刚做的成品 */
 .home-brand.resume .brand-stack img:first-child { box-shadow: 0 8px 20px rgba(233,168,87,.28), 0 1px 2px rgba(0,0,0,.5); }
+
+/* 混色器 › 点颜色：取样入口 + 最多 6 个样本圆点 */
+.pc-pick-bar { display: flex; align-items: center; gap: 10px; padding: 6px 0 10px; }
+.pc-pick-bar > button {
+  flex: 0 0 auto; min-height: 36px; padding: 0 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); background: var(--surface-2);
+  color: var(--text-1); font-size: 12px;
+}
+.pc-pick-bar > button.active { border-color: var(--primary); color: var(--primary); }
+.pc-strip { display: flex; gap: 8px; flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.pc-dot {
+  flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%;
+  border: 2px solid var(--border-strong); background: var(--pc-dot, var(--surface-3));
+  color: #fff; font-size: 11px; font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0,0,0,.7);
+  display: flex; align-items: center; justify-content: center;
+}
+.pc-dot.active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }

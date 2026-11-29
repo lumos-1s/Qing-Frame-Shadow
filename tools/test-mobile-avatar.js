@@ -23,6 +23,10 @@ app.whenReady().then(async () => {
         if (level === 2 || /Uncaught|is not defined|Cannot read/i.test(message)) errors.push(message);
     });
     await win.loadFile(INDEX);
+    // 测试隔离：昵称存在 file:// origin 的 localStorage，会跨用例残留。
+    // 上一轮若在 polish（负责清空）之前中断，这里就会读到「阿影」而不是默认引导文案。
+    await win.webContents.executeJavaScript("localStorage.setItem('qfm_user_name','');");
+    await win.reload();
     const exec = (x) => win.webContents.executeJavaScript(x, true);
     for (let i = 0; i < 100; i++) { if (await exec('!!window.QF_MOBILE_READY')) break; await new Promise((r) => setTimeout(r, 100)); }
 
