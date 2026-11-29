@@ -48,6 +48,24 @@ app.whenReady().then(async () => {
             document.getElementById('btnPick').click();
             await wait(320);
 
+            // 0) 风格卡例图：横构图封面（560×398）在竖卡里必须 contain 完整显示，
+            //    以前用 cover，左右被裁掉一半，预设的边框根本看不全。
+            document.querySelector('[data-tab="style"]').click();
+            await wait(300);
+            const shots = Array.from(document.querySelectorAll('.style-big .style-shot'));
+            out.shotCount = shots.length;
+            // 第一张是「原图·无边框」，封面是 dataURL 不铺虚化底；取一张有底的预设卡
+            const shot = shots.find((s) => /url\\(/.test(s.style.backgroundImage)) || shots[0];
+            const simg = shot ? shot.querySelector('img') : null;
+            if (simg) {
+                const cs = getComputedStyle(simg);
+                out.shotFit = cs.objectFit;
+                out.shotBox = Math.round(shot.getBoundingClientRect().height);
+                out.shotBg = getComputedStyle(shot).backgroundImage.slice(0, 32);
+                out.shotNatural = simg.naturalWidth + 'x' + simg.naturalHeight;
+                out.shotImgFill = Math.round(simg.getBoundingClientRect().height);
+            }
+
             // 1) 更新日志：滚动条走暗房配色，卡片/按钮都在屏内
             document.querySelector('#tabbar [data-page="mine"]').click();
             await wait(120);
@@ -240,6 +258,11 @@ app.whenReady().then(async () => {
         '返回键：弹层 → 页 → 首页逐层退出',
         JSON.stringify({ b1: r.back1, hidden: r.sheetHidden, b2: r.back2, page: r.pageAfter,
             esc: r.escClosed, b3: r.back3, page2: r.pageAfter2, b4: r.back4, err: r.err }));
+    check(!r.err && r.shotCount >= 5 && r.shotFit === 'contain'
+        && r.shotBox > 100 && /url\(/.test(r.shotBg || ''),
+        '风格例图：横封面在竖卡里完整显示（contain + 虚化底）',
+        JSON.stringify({ n: r.shotCount, fit: r.shotFit, box: r.shotBox,
+            bg: r.shotBg, natural: r.shotNatural, err: r.err }));
     check(errors.length === 0, '细节流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

@@ -2669,10 +2669,14 @@
         const chips = tags.map((t) => `<button class="chip${state.filter === t ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
         const favChip = `<button class="fav-chip${state.favOnly ? ' on' : ''}" data-fav-toggle="1" aria-pressed="${state.favOnly}">★ ${favSet.size}</button>`;
         // 套了风格之后也要能回到「无边框」：放在长廊最前面，用当前照片当封面
+        const plainCover = state.image ? thumbOf(state.image, 0.5) : '';
+        // dataURL 已经有几十上百 KB，再塞进 background-image 等于把字符串翻倍；
+        // 这类卡只用纯色底，文件封面才铺虚化层。
+        const shotBg = (u) => (u && u.indexOf('data:') !== 0) ? ` style="background-image:url('${esc(u)}')"` : '';
         const plainCard = (!q && !state.favOnly && state.filter === '全部')
             ? `<div class="style-cell" data-plain="1">
                    <button class="style-big${!state.preset ? ' active' : ''}" id="btnPlainStyle" type="button" aria-label="原图，无边框">
-                       ${state.image ? `<img src="${thumbOf(state.image, 0.5)}" alt="">` : ''}<span>原图 · 无边框</span>
+                       ${plainCover ? `<span class="style-shot"${shotBg(plainCover)}><img src="${esc(plainCover)}" alt=""></span>` : ''}<span>原图 · 无边框</span>
                    </button>
                </div>`
             : '';
@@ -2683,7 +2687,7 @@
             const on = favSet.has(key);
             return `<div class="style-cell" data-q="${esc((name + ' ' + tag).toLowerCase())}">`
                 + `<button class="style-big${active ? ' active' : ''}" data-preset="${i}" aria-label="${esc(name)}">`
-                + `${cover ? `<img src="${esc(cover)}" loading="lazy" alt="">` : ''}<span>${esc(name)}</span></button>`
+                + `${cover ? `<span class="style-shot"${shotBg(cover)}><img src="${esc(cover)}" loading="lazy" alt=""></span>` : ''}<span>${esc(name)}</span></button>`
                 + (cover ? `<button class="style-zoom" data-zoom-preset="${i}" type="button" aria-label="看完整例图 ${esc(name)}" title="看完整例图">⤢</button>` : '')
                 + `<button class="fav-btn${on ? ' on' : ''}" data-fav="${esc(key)}" aria-label="${on ? '取消收藏' : '收藏'} ${esc(name)}" title="收藏">★</button>`
                 + `</div>`;
@@ -2694,7 +2698,7 @@
         const mineCards = showMine ? myStyles.map((s2, i) =>
             `<div class="style-cell" data-q="${esc((s2.name + ' 我的').toLowerCase())}" data-mine="1">
                 <button class="style-big" data-my-style="${i}" aria-label="我的风格 ${esc(s2.name)}">
-                    ${s2.cover ? `<img src="${esc(s2.cover)}" alt="">` : ''}<span>${esc(s2.name)}</span>
+                    ${s2.cover ? `<span class="style-shot"${shotBg(s2.cover)}><img src="${esc(s2.cover)}" alt=""></span>` : ''}<span>${esc(s2.name)}</span>
                     <small class="own-badge">我的</small>
                 </button>
                 ${s2.cover ? `<button class="style-zoom" data-zoom-my="${i}" type="button" aria-label="看完整例图 ${esc(s2.name)}" title="看完整例图">⤢</button>` : ''}

@@ -402,7 +402,7 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 /* 展开时把横滑长廊铺成三列墙：空间用来「逛」，而不是留白 */
 #pageEdit.expanded .style-rail { flex-wrap: wrap; overflow: visible; }
 #pageEdit.expanded .style-cell { flex: 0 0 calc((100% - 20px) / 3); }
-#pageEdit.expanded .style-big img { height: 94px; }
+#pageEdit.expanded .style-big .style-shot { height: 112px; }
 
 /* ── 编辑：面板 ───────────────────────────────────────────────── */
 #panel {
@@ -502,14 +502,28 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   scroll-snap-type: x proximity; scrollbar-width: none;
 }
 .style-rail::-webkit-scrollbar { display: none; }
-.style-cell { position: relative; flex: 0 0 120px; scroll-snap-align: start; }
+.style-cell { position: relative; flex: 0 0 148px; scroll-snap-align: start; }
 .style-big {
   position: relative; width: 100%; padding: 0; overflow: hidden;
   border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-alt);
   text-align: left; color: var(--text-2);
 }
-.style-big img { display: block; width: 100%; height: 148px; object-fit: cover; background: #1A1D1A; }
-.style-big span {
+/* 例图是横构图（560×398），卡片却是竖的。以前直接 cover，左右被裁掉一半，
+   边框根本看不全。现在 contain 完整显示，留白用同一张图的虚化版补满。 */
+.style-big .style-shot {
+  position: relative; display: block; width: 100%; height: 140px;
+  overflow: hidden; background: #141614 center/cover no-repeat;
+}
+.style-big .style-shot::before {
+  content: ''; position: absolute; inset: -16px;
+  background-image: inherit; background-size: cover; background-position: center;
+  filter: blur(14px) brightness(.48) saturate(.9);
+}
+.style-big .style-shot img {
+  position: relative; z-index: 1; display: block;
+  width: 100%; height: 100%; object-fit: contain;
+}
+.style-big > span:not(.style-shot) {
   display: block; padding: 7px 8px 8px; font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -872,7 +886,7 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   #tabs .tab { min-height: 44px; font-size: 10px; }
   #tabs .tab .ico { font-size: 15px; }
   .chip { min-height: 44px; font-size: 12px; }
-  .style-big img { height: 118px; }
+  .style-big .style-shot { height: 118px; }
   .home-card { flex-basis: 168px; }
   .home-card img { height: 112px; }
   .home-brand-txt h1 { font-size: 22px; }

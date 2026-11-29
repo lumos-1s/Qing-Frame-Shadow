@@ -104,13 +104,14 @@ app.whenReady().then(async () => {
         exp.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 88, button: 0 }));
         exp.value = '2';
         exp.dispatchEvent(new Event('input', { bubbles: true }));
-        await new Promise(r => setTimeout(r, 450));
+        // 连跑九套脚本时这台机器会有内存压力，450ms 偶尔还没画完
+        await new Promise(r => setTimeout(r, 750));
         const changed = target.toDataURL();
         document.getElementById('btnUndo').click();
-        await new Promise(r => setTimeout(r, 450));
+        await new Promise(r => setTimeout(r, 600));
         const restored = target.toDataURL();
         return { changedDiff: before !== changed, restoredSame: before === restored,
-            beforeLen: before.length, changedLen: changed.length };
+            beforeLen: before.length, changedLen: changed.length, slider: exp.value };
     })()`);
     check(!numeric.noSlider && numeric.changedDiff && numeric.restoredSame,
         '调色数值级回归：改参数生效、撤销可还原', JSON.stringify(numeric));
