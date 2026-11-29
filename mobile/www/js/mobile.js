@@ -1055,16 +1055,36 @@
     }
 
     // 画布上直接点选 / 拖动元素：坐标口径跟引擎一致
-    // Logo/贴纸的 x/y 是显示画布像素；自由文字的 x/y 是基准逻辑像素（引擎按 scl 放大）。
+    // Logo/贴纸的 x/y 是画布像素；自由文字的 x/y 是「逻辑显示像素」（_logW/_logH 口径）。
+    // 自由文字的 scl 必须用 engine.js 里那条 textScl = cw / _logW，不能用 cw / _canvasBaseW：
+    // 大图会先缩到 1600 预览（uiScale<1），两者差一个 uiScale，用错就是
+    // 「框在画面中间、字跑到右边」甚至整段字被画到画布外（3000px 图差 700px，4000px 直接出界）。
+    function textSclNow() {
+        const cw = canvas.width;
+        const lw = canvas._logW;
+        return (lw > 1) ? cw / lw : 1;
+    }
+    // 自由文字的坐标空间尺寸（面板新建文字、滑杆上限都按它）。
+    // _logW 由引擎渲染时写入；面板可能先于本次渲染构造，这时按 displayMax 自己折算一档，
+    // 免得新文字落在「上一张图的逻辑尺寸」上。
+    function textSpace() {
+        const lw = canvas._logW, lh = canvas._logH;
+        if (lw > 1 && lh > 1) return { w: lw, h: lh };
+        const bw = A._canvasBaseW || canvas.width || 1000;
+        const bh = A._canvasBaseH || canvas.height || 1000;
+        const sc = Math.min(1, (renderStubs.displayMax || 1600) / Math.max(1, bw, bh));
+        return { w: Math.max(1, Math.round(bw * sc)), h: Math.max(1, Math.round(bh * sc)) };
+    }
     function elGeom(kind, o) {
         const cw = canvas.width, ch = canvas.height;
         const baseW = A._canvasBaseW || cw, baseH = A._canvasBaseH || ch;
         const scl = cw / Math.max(1, baseW);
         const n = (v, d) => { const x = Number(v); return isFinite(x) ? x : d; };
         if (kind === 'text') {
-            const m = window.textLineMetrics && window.textLineMetrics(o, cw, ch, false, 0, 0, scl);
+            const ts = textSclNow();
+            const m = window.textLineMetrics && window.textLineMetrics(o, cw, ch, false, 0, 0, ts);
             if (!m) return null;
-            return { x: m.x, y: m.y, w: m.w, h: m.h, cx: m.x + m.w / 2, cy: m.y + m.h / 2, scl };
+            return { x: m.x, y: m.y, w: m.w, h: m.h, cx: m.x + m.w / 2, cy: m.y + m.h / 2, scl: ts };
         }
         if (kind === 'sticker') {
             const img = window.getElementBitmap && window.getElementBitmap(o.src);
@@ -1087,6 +1107,9 @@
         }
         return { x: cx - w / 2, y: cy - h / 2, w, h, cx, cy, scl: 1 };
     }
+    // 测试用：选中框与命中共用同一份几何，导出它比在测试里复算更可信
+    window.__qfElGeom = elGeom;
+    window.__qfTextScl = textSclNow;
 
     function elementAt(key) {
         const t = state.template || {};
@@ -1193,8 +1216,8 @@
         const stage = canvas.parentElement.getBoundingClientRect();
         const sx = rect.width / Math.max(1, canvas.width);
         const sy = rect.height / Math.max(1, canvas.height);
-        const baseW = A._canvasBaseW || canvas.width;
-        const scl = canvas.width / Math.max(1, baseW);
+        // 字号也要走文字那条 scl，否则大图上输入框的字比画布上的字小一圈
+        const scl = textSclNow();
         textEditor.value = textOrig;
         textEditor.style.left = (rect.left - stage.left + g.x * sx) + 'px';
         // 软键盘弹起后 visualViewport 会变矮（Android）或整体上移（iOS），
@@ -1488,8 +1511,6 @@
             return;
         }
         const dx = pt.x - elDrag.startX, dy = pt.y - elDrag.startY;
-        const baseW = A._canvasBaseW || canvas.width;
-        const scl = canvas.width / Math.max(1, baseW);
         let nx = elDrag.cx + dx, ny = elDrag.cy + dy;
         // 开了参考线就吸附：元素中心靠近三分线/中线时自动对齐
         if (gridOn) {
@@ -1498,8 +1519,9 @@
             ny = snapToGuide(ny, canvas.height, tol);
         }
         if (elDrag.kind === 'text') {
-            o.x = Math.round(nx / scl);
-            o.y = Math.round(ny / scl);
+            // 自由文字的 x/y 是逻辑显示像素，和引擎同口径；除以 textScl 才能「跟手」
+            o.x = Math.round(nx / textSclNow());
+            o.y = Math.round(ny / textSclNow());
         } else {
             if (elDrag.kind === 'logo') o.rel = 0;
             o.x = Math.round(nx);
@@ -1800,6 +1822,9 @@
         const lines = (tpl.decorConfig && tpl.decorConfig.textLines) || [];
         lines.forEach((line) => {
             if (!line || line.align === 'exif') return; // exif 行引擎自己有 2000px 基准缩放
+            // 自由文字是用户在字面画布上放的，x/y/字号都已是「逻辑显示像素」口径，
+            // 换方向/裁切时画布显示尺寸没变，再乘一次 k 会让它突然变大。
+            if (line.align === 'free') return;
             if (line._qfAutoFs == null) line._qfAutoFs = Number(line.fontSize) || 12;
             line.fontSize = Math.max(6, Math.round(line._qfAutoFs * k * pk));
         });
@@ -3295,12 +3320,23 @@
         if (!state.image) {
             return `<div class="chips edit-subs">${chips}</div><p class="panel-note">先导入一张照片，再选一个风格</p>`;
         }
+        // 元素坐标有两套口径，面板要各用各的：
+        //   自由文字 → 逻辑显示空间（_logW/_logH，引擎按 textScl 放大后落到画布上）
+        //   Logo/贴纸 → 画布像素（引擎原样绘制，拖动也是拿指针像素直接写）
+        // 早先统一用 _canvasBaseW，大图上新建的文字/贴纸会落到画布外或者离框很远。
+        const ts = textSpace();
+        const info = {
+            baseW: A._canvasBaseW || (state.image && state.image.el && state.image.el.naturalWidth) || 1000,
+            baseH: A._canvasBaseH || (state.image && state.image.el && state.image.el.naturalHeight) || 1000,
+            logW: ts.w,
+            logH: ts.h,
+            pxW: canvas.width || ts.w,
+            pxH: canvas.height || ts.h
+        };
         const body = state.editSub === 'photo'
             ? photoOrientHtml()
-            : ((window.QF_EditPanel && window.QF_EditPanel.html(state.editSub, state.template, state.template.photoFrameStyle, {
-                baseW: A._canvasBaseW || (state.image && state.image.el && state.image.el.naturalWidth) || 1000,
-                baseH: A._canvasBaseH || (state.image && state.image.el && state.image.el.naturalHeight) || 1000
-            })) || '<p class="panel-note">编辑面板尚未就绪</p>');
+            : ((window.QF_EditPanel && window.QF_EditPanel.html(state.editSub, state.template, state.template.photoFrameStyle, info))
+                || '<p class="panel-note">编辑面板尚未就绪</p>');
         return `${currentStrip()}
             <div class="chips edit-subs">${chips}</div>
             ${body}`;

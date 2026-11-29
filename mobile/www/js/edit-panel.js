@@ -417,8 +417,10 @@
     function addText(t) {
         const decor = t.decorConfig || (t.decorConfig = {});
         const lines = decor.textLines || (decor.textLines = []);
-        const bw = Math.max(100, Number(info.baseW) || 1000);
-        const bh = Math.max(100, Number(info.baseH) || 1000);
+        // 自由文字的 x/y 和字号都是「逻辑显示像素」口径（与 engine 的 textScl、桌面端一致），
+        // 不是原图基准像素 —— 用 baseW 的话，大图上新建的文字会被画到画布外。
+        const bw = Math.max(100, Number(info.logW) || Number(info.baseW) || 1000);
+        const bh = Math.max(100, Number(info.logH) || Number(info.baseH) || 1000);
         const fs = Math.max(12, Math.round(Math.min(bw, bh) * 0.06));
         lines.push({
             text: '文字', align: 'free',
@@ -437,8 +439,9 @@
         const lines = decor.textLines || (decor.textLines = []);
         const line = lines[selectedText] || null;
         const man = t.manualExif || (t.manualExif = {});
-        const bw = Math.max(100, Number(info.baseW) || 1000);
-        const bh = Math.max(100, Number(info.baseH) || 1000);
+        // 与 addText 同口径：位置滑杆的上限必须是文字所在的那套空间
+        const bw = Math.max(100, Number(info.logW) || Number(info.baseW) || 1000);
+        const bh = Math.max(100, Number(info.logH) || Number(info.baseH) || 1000);
         const out = [];
         const S = (g, label, type, value, setter, extra) =>
             out.push(Object.assign({ g, label, type, value, set: setter }, extra || {}));
@@ -593,12 +596,22 @@
         return cur ? [cur] : [];
     }
 
+    // Logo / 贴纸的 x/y 是「画布像素」口径（引擎原样绘制，拖动也直接写指针像素），
+    // 和自由文字的逻辑显示像素不是一套；用 baseW 会让它们在大图上落到画布外。
+    function pxSpace() {
+        return {
+            w: Math.max(100, Number(info.pxW) || Number(info.baseW) || 1000),
+            h: Math.max(100, Number(info.pxH) || Number(info.baseH) || 1000)
+        };
+    }
+
     function elPos(e) {
         const o = e.obj;
         if (e.kind === 'logo' && !(typeof o.x === 'number' && typeof o.y === 'number')) {
+            const ps = pxSpace();
             return {
-                x: Math.round((o.rx == null ? 0.5 : o.rx) * (Number(info.baseW) || 1000)),
-                y: Math.round((o.ry == null ? 0.5 : o.ry) * (Number(info.baseH) || 1000))
+                x: Math.round((o.rx == null ? 0.5 : o.rx) * ps.w),
+                y: Math.round((o.ry == null ? 0.5 : o.ry) * ps.h)
             };
         }
         return { x: num(o.x, 0), y: num(o.y, 0) };
@@ -620,7 +633,8 @@
     }
 
     function addBadge(t, text, symbol) {
-        const bw = Number(info.baseW) || 1000, bh = Number(info.baseH) || 1000;
+        const ps = pxSpace();
+        const bw = ps.w, bh = ps.h;
         const list = t.logoElements || (t.logoElements = []);
         list.push({
             dataUrl: badge(text, symbol),
@@ -635,9 +649,10 @@
     function addSticker(t, symbol) {
         const decor = t.decorConfig || (t.decorConfig = {});
         const list = decor.stickers || (decor.stickers = []);
+        const ps = pxSpace();
         list.push({
-            src: badge('', symbol), x: Math.round((Number(info.baseW) || 1000) / 2),
-            y: Math.round((Number(info.baseH) || 1000) / 2),
+            src: badge('', symbol), x: Math.round(ps.w / 2),
+            y: Math.round(ps.h / 2),
             scale: 1, opacity: 100, rotation: 0, z: list.length + 1
         });
         selectedEl = `sticker:${list.length - 1}`;
@@ -646,8 +661,8 @@
     function elDefs(t, cur) {
         const o = cur.obj;
         const pos = elPos(cur);
-        const bw = Math.max(100, Number(info.baseW) || 1000);
-        const bh = Math.max(100, Number(info.baseH) || 1000);
+        const ps = pxSpace();
+        const bw = ps.w, bh = ps.h;
         const bwRange = bw * 2, bhRange = bh * 2;
         const out = [];
         const S = (label, type, value, setter, extra) =>

@@ -489,12 +489,17 @@ app.whenReady().then(async () => {
             await wait(250);
             const lines = ((window.App.template.decorConfig || {}).textLines || []).filter((l) => l.align === 'free');
             const line = lines[lines.length - 1];
-            line.text = '双击前'; line.fontSize = 80; line.x = 600; line.y = 800;
+            // 自由文字的 x/y 是「逻辑显示像素」口径，硬编码 600/800 在小画布上会出界
+            const cv0 = document.getElementById('previewCanvas');
+            const logW = cv0._logW || cv0.width, logH = cv0._logH || cv0.height;
+            line.text = '双击前'; line.fontSize = 80;
+            line.x = Math.round(logW * 0.4); line.y = Math.round(logH * 0.65);
             document.querySelector('[data-tab="style"]').click();
             await wait(300);
             const cv = document.getElementById('previewCanvas');
-            const baseW = window.App._canvasBaseW || cv.width;
-            const scl = cv.width / Math.max(1, baseW);
+            // 与引擎/命中判定同口径：textScl = cw/_logW。
+            // 旧口径 cw/_canvasBaseW 在大图上会偏几百像素，双击就落在文字外面。
+            const scl = window.__qfTextScl ? window.__qfTextScl() : 1;
             const m = window.textLineMetrics(line, cv.width, cv.height, false, 0, 0, scl);
             const rect = cv.getBoundingClientRect();
             const at = (x, y) => ({

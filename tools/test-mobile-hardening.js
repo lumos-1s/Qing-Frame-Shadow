@@ -296,6 +296,77 @@ app.whenReady().then(async () => {
         '手动检查更新入口可用且不自动联网', JSON.stringify(updater));
 
     check(errors.length === 0, '加固流程无脚本异常', errors.slice(0, 3).join(' / '));
+
+    // ── 自由文字坐标口径回归 ──────────────────────────────────────
+    // 大图先缩到 1600 预览：引擎按 textScl = cw/_logW 画自由文字，早先
+    // 选中框 / 拖动 / 新建文字却按 cw/_canvasBaseW，3000px 图上相差 ~370px，
+    // 4000px 时文字直接被画到画布外。复用同一窗口逐尺寸 reload
+    // （本机连续新建 BrowserWindow 会 ERR_FAILED(-2)）。
+    const errBase = errors.length;
+    const geomCases = [];
+    const sizes = [[1200, 900], [1800, 1200], [3000, 2000], [4000, 3000]];
+    for (let k = 0; k < sizes.length; k++) {
+        const gw = sizes[k][0], gh = sizes[k][1];
+        await win.loadURL('http://127.0.0.1:4173/?geom=' + k);
+        for (let i = 0; i < 100; i++) {
+            if (await win.webContents.executeJavaScript('!!window.QF_MOBILE_READY')) break;
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        geomCases.push(await win.webContents.executeJavaScript(`(async () => {
+            const wait = ms => new Promise(r => setTimeout(r, ms));
+            const ph = document.createElement('canvas'); ph.width = ${gw}; ph.height = ${gh};
+            const g = ph.getContext('2d'); g.fillStyle = '#22303c'; g.fillRect(0, 0, ph.width, ph.height);
+            ph.naturalWidth = ${gw}; ph.naturalHeight = ${gh}; ph.complete = true;
+            window.qfsNative.pickImages = async () => [{ el: ph, name: 'p.jpg', w: ${gw}, h: ${gh}, grade: null }];
+            document.getElementById('btnPick').click();
+            await wait(1400);
+            document.querySelector('[data-tab="edit"]').click();
+            await wait(180);
+            document.querySelector('[data-edit-sub="text"]').click();
+            await wait(300);
+            document.getElementById('btnAddText').click();
+            await wait(800);
+            const cv = document.getElementById('previewCanvas');
+            const line = (window.App.template.decorConfig.textLines || []).slice(-1)[0];
+            const box = window.__qfElGeom('text', line);
+            // 旧口径（基准像素）算出来的框中心，用来证明这条口径不能被回退
+            const old = window.textLineMetrics(line, cv.width, cv.height, false, 0, 0,
+                cv.width / Math.max(1, window.App._canvasBaseW));
+            // 白字墨迹：照片底色是 #22303c，默认无白边时只会命中文字本身
+            const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+            let minX = 1e9, maxX = -1, minY = 1e9, maxY = -1;
+            for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+                const i = (y * cv.width + x) * 4;
+                if (d[i] > 235 && d[i+1] > 235 && d[i+2] > 235) {
+                    if (x < minX) minX = x; if (x > maxX) maxX = x;
+                    if (y < minY) minY = y; if (y > maxY) maxY = y;
+                }
+            }
+            return { size: [${gw}, ${gh}], canvas: [cv.width, cv.height], logW: cv._logW,
+                line: { x: line.x, y: line.y },
+                boxW: Math.round(box.w), boxCx: Math.round(box.cx), boxCy: Math.round(box.cy),
+                inkW: minX < 1e8 ? maxX - minX : -1,
+                inkCx: minX < 1e8 ? Math.round((minX + maxX) / 2) : -1,
+                inkCy: minY < 1e8 ? Math.round((minY + maxY) / 2) : -1,
+                oldCx: Math.round(old.x + old.w / 2),
+                inCanvas: minX < 1e8 && minX >= 0 && maxX < cv.width && maxY < cv.height };
+        })()`));
+    }
+    const geomOK = (c) => c.inkCx > 0 && Math.abs(c.inkCx - c.boxCx) <= 3
+        && Math.abs(c.inkW - c.boxW) <= 24 && Math.abs(c.inkCy - c.boxCy) <= 24;
+    check(geomCases.every(geomOK), '自由文字选中框与实际字形对齐（4 种原图尺寸）',
+        JSON.stringify(geomCases.map(c => ({ size: c.size, boxCx: c.boxCx, inkCx: c.inkCx,
+            boxW: c.boxW, inkW: c.inkW, dy: c.inkCy - c.boxCy }))));
+    check(geomCases.every(c => c.inCanvas && c.line.x <= c.logW && c.line.y <= c.canvas[1]),
+        '新建文字落在逻辑显示空间内且字形不出画布',
+        JSON.stringify(geomCases.map(c => ({ size: c.size, line: c.line, logW: c.logW,
+            canvas: c.canvas, inCanvas: c.inCanvas }))));
+    check(geomCases.some(c => Math.abs(c.oldCx - c.inkCx) > 100),
+        '旧基准像素口径在大图上确实会错位（防止回退）',
+        JSON.stringify(geomCases.map(c => ({ size: c.size, oldCx: c.oldCx, inkCx: c.inkCx }))));
+    check(errors.length === errBase, '文字几何回归无脚本异常',
+        errors.slice(errBase, errBase + 3).join(' / '));
+
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
     win.destroy();
     app.exit(fails.length ? 1 : 0);
