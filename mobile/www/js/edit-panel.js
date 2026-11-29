@@ -87,8 +87,40 @@
         // 已按绝对值摆好，再乘一次比例会翻倍
         m.globalMargin = 1;
     }
-    function edgeRowHtml(t) {
-        const v = edgeVals(t);
+    // 画布比例：引擎早就认 canvasRatio（只扩大补边、不裁照片），
+    // 手机面板一直没入口，等于这个能力白放着。
+    const RATIOS = [['original', '原图'], ['1:1', '1:1'], ['4:3', '4:3'], ['3:4', '3:4'],
+        ['16:9', '16:9'], ['2:3', '2:3'], ['3:2', '3:2']];
+    function ratioRowHtml(t) {
+        const cur = t.canvasRatio || 'original';
+        const chips = RATIOS.map(([v, l]) =>
+            `<button type="button" class="chip ratio-chip${cur === v ? ' active' : ''}" data-ratio="${v}">${l}</button>`
+        ).join('');
+        return `<div class="ctl-row ctl-row-first"><label>画布比例</label></div>`
+            + `<div class="chips ratio-chips">${chips}</div>`;
+    }
+    function bindRatio(panel, onChange) {
+        const chips = panel.querySelectorAll('[data-ratio]');
+        if (!chips.length) return;
+        chips.forEach((b) => b.addEventListener('click', () => {
+            const cv = document.getElementById('previewCanvas');
+            const before = cv ? cv.width + 'x' + cv.height : '';
+            tmpl.canvasRatio = b.dataset.ratio;
+            chips.forEach((x) => x.classList.toggle('active', x === b));
+            onChange();
+            // 有些相框预设把版式钉死了，比例改不动。与其让人以为没反应，
+            // 不如点完确认一次：尺寸没变就说清楚。
+            if (b.dataset.ratio === 'original' || !before) return;
+            setTimeout(() => {
+                const cv2 = document.getElementById('previewCanvas');
+                if (cv2 && cv2.width + 'x' + cv2.height === before) {
+                    hint('这个预设的版式是固定的，改比例不会变');
+                }
+            }, 520);
+        }));
+    }
+
+    function edgeRowHtml(t) {        const v = edgeVals(t);
         const chips = [['all', '全部'], ['top', '上'], ['bottom', '下'], ['left', '左'], ['right', '右']]
             .map(([k, label]) => `<button type="button" class="edge-chip${k === edgeTarget ? ' active' : ''}"`
                 + ` data-edge="${k}">${label}${k === 'all' ? '' : `<b>${v[k]}</b>`}</button>`).join('');
@@ -147,6 +179,7 @@
         const sg = l.shadowGlowConfig || (l.shadowGlowConfig = {});
         const set = (fn) => (v) => fn(v, t);
         return [
+            { g: 'basic', type: 'ratio', label: '画布比例', tpl: t },
             // 相框风格只认 globalMargin 比例，摆不了分边；图层/卡片才是四边独立
             { g: 'basic', label: '边距大小', type: isFrameTpl(t) ? 'range' : 'edge',
               min: 20, max: 200, step: 5, unit: '%', tpl: t,
@@ -676,6 +709,7 @@
         const id = c.id;
         let input = '';
         if (c.type === 'edge') return edgeRowHtml(c.tpl);
+        if (c.type === 'ratio') return ratioRowHtml(c.tpl);
         if (c.type === 'range') {
             const shown = (c.label === '参数字号' && Number(c.value) === 0) ? '自动' : c.value + (c.unit || '');
             input = `<input type="range" data-ctl="${id}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}">`
@@ -806,6 +840,7 @@
             onRebuild();
         });
         bindEdge(panel, onChange);
+        bindRatio(panel, onChange);
         const add = panel.querySelector('#btnAddText');
         if (add) add.addEventListener('click', () => { addText(tmpl); onRebuild(); });
         const del = panel.querySelector('#btnDeleteText');

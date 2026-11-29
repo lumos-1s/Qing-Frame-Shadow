@@ -532,6 +532,38 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .edge-chip.active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
 .edge-chip.active b { color: var(--primary); }
 .ctl-row-first { min-height: 34px; }
+/* 画布比例：七个比例用胶囊排一行，横滑兜住小屏 */
+.ratio-chips { margin: 2px 0 8px; gap: 6px; }
+.ratio-chip {
+  min-height: 34px; padding: 0 11px; border-radius: var(--r-pill);
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+
+/* ── EXIF 信息面板 ─────────────────────────────────────────── */
+.exif-state {
+  margin: 0 0 10px; padding: 8px 10px; border-radius: var(--r-sm);
+  background: var(--surface-alt); color: var(--text-2); line-height: 1.5;
+}
+.exif-state.warn { background: rgba(218,106,85,.12); color: #E7998B; }
+.exif-table { border-top: 1px solid var(--border); }
+.exif-line {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 9px 2px; border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.exif-line > span { flex: 0 0 84px; color: var(--text-3); font-size: 12px; }
+.exif-line > b {
+  flex: 1 1 auto; min-width: 0; font-weight: 400; color: var(--text);
+  text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.exif-src {
+  flex: 0 0 auto; padding: 0 6px; border-radius: var(--r-pill);
+  background: var(--surface-3); color: var(--text-4);
+  font-size: 10px; font-style: normal; line-height: 16px;
+}
+.exif-status { border-bottom: none; margin-top: 2px; }
+.exif-from { margin-top: 2px; }
+.exif-from .chip { min-height: 36px; font-size: 12px; }
 .edge-slider-row { min-height: 38px; }
 .ctl-sub { font-size: 11px; color: var(--text-3); }
 .text-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }

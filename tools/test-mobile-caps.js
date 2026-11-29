@@ -35,8 +35,21 @@ app.whenReady().then(async () => {
             const ph = document.createElement('canvas'); ph.width = 400; ph.height = 300;
             const pg = ph.getContext('2d'); pg.fillStyle = '#889'; pg.fillRect(0, 0, 400, 300);
             ph.naturalWidth = 400; ph.naturalHeight = 300; ph.complete = true;
-            window.qfsNative.pickImages = async () => [{ el: ph, name: 'caps.jpg', w: 400, h: 300, grade: null }];
+            // 第二张带 EXIF：用来验「从其他照片导入参数」
+            const ph2 = document.createElement('canvas'); ph2.width = 400; ph2.height = 300;
+            ph2.getContext('2d').fillStyle = '#986'; ph2.getContext('2d').fillRect(0, 0, 400, 300);
+            ph2.naturalWidth = 400; ph2.naturalHeight = 300; ph2.complete = true;
+            window.qfsNative.pickImages = async () => [
+                { el: ph, name: 'caps.jpg', w: 400, h: 300, grade: null },
+                { el: ph2, name: 'caps2.jpg', w: 400, h: 300, grade: null,
+                  exif: { make: 'SONY', model: 'A7M4', shutter: '1/250s', aperture: 'f/2.8',
+                      iso: 'ISO400', focal: '50mm', focal35: 75 } }
+            ];
             document.getElementById('btnPick').click();
+            await wait(420);
+            // 回到第一张（没有 EXIF 的那张）
+            const t0 = document.querySelector('[data-current="0"]');
+            if (t0) t0.click();
             await wait(320);
 
             const presetBy = (name) => (window.QF_PRESETS || []).findIndex(p => p.templateName === name);
@@ -197,6 +210,25 @@ app.whenReady().then(async () => {
             }
             out.edgeBase = [Number(m0.marginTop), Number(m0.marginBottom)];
 
+            // 7b) 画布比例：点 1:1 画布真的变方（引擎只补边不裁照片）
+            await apply('NOMO复古相机');
+            await openEdit('border');
+            const cvs = document.getElementById('previewCanvas');
+            const beforeRatio = cvs.width / cvs.height;
+            const ratioChip = document.querySelector('#panel [data-ratio="1:1"]');
+            if (ratioChip) ratioChip.click();
+            await wait(700);
+            out.ratioAfter = {
+                ratio: +(cvs.width / cvs.height).toFixed(2),
+                before: +beforeRatio.toFixed(2),
+                chip: (document.querySelector('#panel [data-ratio="1:1"]') || {}).className,
+                tpl: window.App.template.canvasRatio
+            };
+            // 切回原图，别影响后面的用例
+            const origChip = document.querySelector('#panel [data-ratio="original"]');
+            if (origChip) origChip.click();
+            await wait(600);
+
             // 8) 画布直拖照片：边框页单指拖 = 改 imgOffset，不用找滑杆
             await apply('NOMO复古相机');
             await openEdit('border');
@@ -274,6 +306,26 @@ app.whenReady().then(async () => {
             out.dblFocus = ae ? ae.tagName + '|' + (aeRow ? (aeRow.querySelector('label') || {}).textContent : '') : '';
             out.dblDebug = window.__qfTextQuick || null;
 
+            // 11) 顶栏 EXIF 打开「EXIF 信息」面板，并能从另一张照片导入参数
+            document.getElementById('exifTopBtn').click();
+            await wait(380);
+            out.exifModal = {
+                title: (document.querySelector('#styleModal h2') || {}).textContent,
+                state: (document.querySelector('#styleModal .exif-state') || {}).textContent || '',
+                rows: document.querySelectorAll('#styleModal .exif-line').length,
+                importChip: !!document.querySelector('#styleModal [data-exif-from]')
+            };
+            const impBtn = document.querySelector('#styleModal [data-exif-from]');
+            if (impBtn) {
+                impBtn.click();
+                await wait(700);
+                out.exifImported = (window.App.template.manualExif || {}).brand;
+                out.exifImportedState = (document.querySelector('#styleModal .exif-state') || {}).textContent || '';
+            }
+            const closeBtn = document.querySelector('#styleModal [data-modal-close]');
+            if (closeBtn) closeBtn.click();
+            await wait(200);
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -283,7 +335,13 @@ app.whenReady().then(async () => {
             const r0 = eb ? eb.getBoundingClientRect() : null;
             out.exifHitSelf = r0 ? (document.elementFromPoint(r0.x + r0.width / 2, r0.y + r0.height / 2) === eb) : false;
             eb.click();
-            await wait(500);
+            await wait(420);
+            // 顶栏 EXIF 先开信息面板，再从面板进「编辑水印文字」
+            const editWater = Array.from(document.querySelectorAll('#styleModal [data-modal-act]'))
+                .find((x) => /编辑水印文字/.test(x.textContent));
+            out.exifModalOpened = !!document.querySelector('#styleModal');
+            if (editWater) editWater.click();
+            await wait(620);
             const subBtn = document.querySelector('[data-edit-sub="text"]');
             out.exifSub = !!subBtn && subBtn.classList.contains('active');
             out.exifGroupOpen = Array.from(document.querySelectorAll('#panel details')).some((g) => {
@@ -365,9 +423,9 @@ app.whenReady().then(async () => {
     check(!r.err && Array.isArray(r.edgeAll) && r.edgeAll.join(',') === '90,90,90,90' && r.edgeGlobal === 1,
         '分边边距：「全部」四边同值，比例复位为 1 不翻倍',
         JSON.stringify({ all: r.edgeAll, global: r.edgeGlobal, err: r.err }));
-    check(!r.err && r.exifShown && r.exifHitSelf && Number(r.exifNum1) === Number(r.exifNumOff) + 1 && r.exifSub
+    check(!r.err && r.exifShown && r.exifHitSelf && r.exifModalOpened && Number(r.exifNum1) === Number(r.exifNumOff) + 1 && r.exifSub
         && r.exifGroupOpen,
-        '顶栏 EXIF：可点、直达文字页并展开分组，角标随开关更新',
+        '顶栏 EXIF：开面板 → 编辑水印 → 文字页展开分组，角标随开关更新',
         JSON.stringify({ shown: r.exifShown, hit: r.exifHitSelf, off: r.exifNumOff,
             sub: r.exifSub, open: r.exifGroupOpen, on: r.exifNum1, err: r.err }));
     check(!r.err && r.photoDragMoved && Array.isArray(r.photoDrag)
@@ -383,6 +441,17 @@ app.whenReady().then(async () => {
     check(!r.err && r.dblSub && r.dblDebug && r.dblDebug.found && r.dblDebug.input,
         '双击画布：直达文字页并定位到署名输入框',
         JSON.stringify({ sub: r.dblSub, debug: r.dblDebug, focus: r.dblFocus, err: r.err }));
+    check(!r.err && r.ratioAfter && /active/.test(r.ratioAfter.chip || '')
+        && r.ratioAfter.tpl === '1:1' && Math.abs(r.ratioAfter.ratio - 1) <= 0.03,
+        '画布比例：点 1:1 后画布变方且写回模板',
+        JSON.stringify({ ratio: r.ratioAfter, err: r.err }));
+    check(!r.err && r.exifModal && r.exifModal.title === 'EXIF 信息' && r.exifModal.rows >= 9
+        && r.exifModal.importChip && /不包含|没有自动/.test(r.exifModal.state),
+        '顶栏 EXIF：打开信息面板并给出无 EXIF 提示',
+        JSON.stringify({ modal: r.exifModal, err: r.err }));
+    check(!r.err && r.exifImported === 'SONY' && /你填的/.test(r.exifImportedState || ''),
+        'EXIF 面板：可从另一张照片导入参数',
+        JSON.stringify({ brand: r.exifImported, state: r.exifImportedState, err: r.err }));
     check(errors.length === 0, '能力对齐流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

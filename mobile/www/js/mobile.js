@@ -839,6 +839,81 @@
     }
     // 画布上不再有浮动按钮（会压照片），这里只剩一个空壳给旧调用点兜底
     function placeExifBadge() {}
+    // EXIF 信息面板：顶栏那颗按钮先给一张「这张照片有什么参数」的清单，
+    // 再决定要不要去改水印文字。以前点它直接跳文字页，等于跳过了「看」这一步。
+    function openExifInfo() {
+        const im = state.image;
+        if (!im) { hint('先导入照片'); return; }
+        const tpl = state.template || {};
+        const man = (tpl.manualExif && typeof tpl.manualExif === 'object') ? tpl.manualExif : {};
+        const auto = (im.exif && typeof im.exif === 'object') ? im.exif : {};
+        const pick = (mk, ak) => {
+            const m = String(man[mk] == null ? '' : man[mk]).trim();
+            if (m) return { v: m, src: '手动' };
+            const a = String(auto[ak] == null ? '' : auto[ak]).trim();
+            if (a) return { v: a, src: '自动' };
+            return { v: '', src: '' };
+        };
+        const cam = pick('brand', 'make'), model = pick('model', 'model');
+        const rows = [
+            ['相机', [cam.v, model.v].filter(Boolean).join(' '), cam.v && model.v ? cam.src : (cam.src || model.src)],
+            ['制造商', cam.v, cam.src],
+            ['型号', model.v, model.src],
+            ['焦距', pick('focal', 'focal').v, pick('focal', 'focal').src],
+            ['35mm 等效', (man.focal35 || auto.focal35) ? ((man.focal35 || auto.focal35) + 'mm') : '',
+                man.focal35 ? '手动' : (auto.focal35 ? '自动' : '')],
+            ['光圈', pick('aperture', 'aperture').v, pick('aperture', 'aperture').src],
+            ['ISO', pick('iso', 'iso').v, pick('iso', 'iso').src],
+            ['快门', pick('shutter', 'shutter').v, pick('shutter', 'shutter').src]
+        ];
+        const known = Object.keys(auto).filter((k) => auto[k] != null && String(auto[k]).trim() !== '').length;
+        const manCount = ['brand', 'model', 'focal', 'aperture', 'iso', 'shutter']
+            .filter((k) => String(man[k] == null ? '' : man[k]).trim()).length;
+        const stateText = known
+            ? `已从这张照片读到 ${known} 项参数，水印优先用手动值`
+            : (manCount
+                ? `这张照片没有自动 EXIF · 水印用你填的 ${manCount} 项`
+                : '该照片不包含 EXIF 信息 · 可在下面手动填，或从另一张照片导入');
+        const body = `<p class="panel-note exif-state${known || manCount ? '' : ' warn'}">${stateText}</p>`
+            + `<div class="exif-table">${rows.map(([k, v, src]) => `<div class="exif-line">`
+                + `<span>${esc(k)}</span><b>${v ? esc(v) : '—'}</b>`
+                + `${src ? `<i class="exif-src">${esc(src)}</i>` : ''}</div>`).join('')}</div>`
+            + `<div class="exif-line exif-status"><span>水印参数条</span><b>${Number((tpl.decorConfig || {}).exifAutoText) === 1 ? '已开启' : '已关闭'}</b></div>`
+            + otherExifHtml();
+        const el = openStyleModal({
+            title: 'EXIF 信息',
+            body,
+            actions: [
+                { label: '关闭', onClick: () => closeStyleModal() },
+                { label: '编辑水印文字', primary: true, onClick: () => { closeStyleModal(); openExifPanel(); } }
+            ]
+        });
+        el.querySelectorAll('[data-exif-from]').forEach((b) => b.addEventListener('click', () => {
+            const src = state.images[Number(b.dataset.exifFrom)];
+            if (!src || !src.exif) return;
+            const dst = state.template.manualExif || (state.template.manualExif = {});
+            const map = { brand: 'make', model: 'model', focal: 'focal',
+                aperture: 'aperture', iso: 'iso', shutter: 'shutter', focal35: 'focal35' };
+            Object.keys(map).forEach((k) => {
+                const v = src.exif[map[k]];
+                if (v != null && String(v).trim()) dst[k] = String(v).trim();
+            });
+            closeStyleModal();
+            hint('已从第 ' + (Number(b.dataset.exifFrom) + 1) + ' 张照片导入参数');
+            renderPreviewSoon();
+            updateExifBadge();
+            setTimeout(openExifInfo, 220);
+        }));
+    }
+    // 同一组照片往往只有第一张带 EXIF：允许把别的照片的参数抄过来
+    function otherExifHtml() {
+        const list = (state.images || []).map((im, i) => ({ im, i }))
+            .filter(({ im, i }) => im !== state.image && im.exif && Object.keys(im.exif).length);
+        if (!list.length) return '';
+        return `<p class="ctl-hint">从其他照片导入参数</p><div class="chips exif-from">`
+            + list.map(({ i }) => `<button type="button" class="chip" data-exif-from="${i}">第 ${i + 1} 张</button>`).join('')
+            + `</div>`;
+    }
     function openExifPanel() {
         if (!state.image) { hint('先导入照片'); return; }
         state.editSub = 'text';
@@ -4188,7 +4263,7 @@
         if (state.page === 'edit') resetView();
         else showPage('edit');
     });
-    document.getElementById('exifTopBtn').addEventListener('click', openExifPanel);
+    document.getElementById('exifTopBtn').addEventListener('click', openExifInfo);
     // 键盘收起 / 横竖屏切换 / 面板高度变化后，浮标要重新贴回照片右上角
     window.addEventListener('resize', () => { placeExifBadge(); });
     const filmstripEl = document.getElementById('filmstrip');
