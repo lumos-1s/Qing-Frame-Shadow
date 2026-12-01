@@ -192,7 +192,7 @@ app.whenReady().then(async () => {
                 out.edgeSliderStart = sl ? Number(sl.value) : -1;
                 sl.value = 160;
                 sl.dispatchEvent(new Event('input', { bubbles: true }));
-                await wait(600);
+                await wait(1600);
                 const m1 = window.App.template.baseMargin || {};
                 out.edgeAfterOne = [Number(m1.marginTop), Number(m1.marginBottom), Number(m1.marginLeft)];
                 out.edgeOneChanged = hash() !== h0;
@@ -217,7 +217,7 @@ app.whenReady().then(async () => {
             const beforeRatio = cvs.width / cvs.height;
             const ratioChip = document.querySelector('#panel [data-ratio="1:1"]');
             if (ratioChip) ratioChip.click();
-            await wait(700);
+            await wait(1600);
             out.ratioAfter = {
                 ratio: +(cvs.width / cvs.height).toFixed(2),
                 before: +beforeRatio.toFixed(2),
@@ -346,7 +346,7 @@ app.whenReady().then(async () => {
             await setField('文字描边', true);
             await setField('描边宽度', 14);
             await setField('描边颜色', '#ff0000');
-            await wait(520);
+            await wait(1600);
             const line0 = ((window.App.template.decorConfig || {}).textLines || [])[0] || {};
             out.textFx = {
                 row: hasStrokeRow,

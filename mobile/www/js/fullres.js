@@ -5,6 +5,14 @@
    避免 8K 画布在低内存手机上把 WebView 直接撑崩。 */
 (function () {
     const MAX_EDGE = 6000;
+    // 低内存设备强开 6000px 画布会在 toBlob 期间被系统回收。
+    // deviceMemory 是 Chromium 的粗略档位（GB），没有该字段时保持 6000。
+    function exportCap() {
+        const mem = Number(navigator.deviceMemory) || 0;
+        if (mem && mem <= 2) return 3000;
+        if (mem && mem <= 4) return 4000;
+        return MAX_EDGE;
+    }
 
     function longEdge(cv) {
         if (!cv) return 0;
@@ -61,7 +69,7 @@
 
     async function decodeFile(file) {
         const img = await loadImage(file);
-        return drawToCanvas(img, MAX_EDGE);
+        return drawToCanvas(img, exportCap());
     }
 
     // 返回 { canvas, changed, capped, fallback, release() }
@@ -70,12 +78,13 @@
         const el = im && im.el ? im.el : null;
         if (!im || !el) return null;
 
+        const cap = exportCap();
         const srcLong = Math.max(Number(im.srcW) || 0, Number(im.srcH) || 0)
             || (im.isRaw && im.full ? longEdge(im.full) * 2 : 0)
             || longEdge(el);
         const curLong = longEdge(el);
-        const wanted = Math.min(srcLong || curLong || 1600, MAX_EDGE);
-        const capped = !!(srcLong && srcLong > MAX_EDGE);
+        const wanted = Math.min(srcLong || curLong || 1600, cap);
+        const capped = !!(srcLong && srcLong > cap);
 
         // 已经是全尺寸（或没有原文件可重解）时直接用当前画布
         if (!im.file || !wanted || curLong >= wanted) {
@@ -121,9 +130,9 @@
             }
         }
 
-        if (canvas && canvas !== el && longEdge(canvas) > MAX_EDGE) {
+        if (canvas && canvas !== el && longEdge(canvas) > cap) {
             const big = canvas;
-            canvas = shrinkCanvas(big, MAX_EDGE);
+            canvas = shrinkCanvas(big, cap);
             // 只释放本次新解的大图；im.full 是常驻代理，不能顺手清掉
             if (owned && big !== canvas) {
                 try { big.width = 0; big.height = 0; } catch (_) {}
@@ -144,5 +153,5 @@
         };
     };
 
-    window.qfFullMaxEdge = MAX_EDGE;
+    window.qfFullMaxEdge = exportCap();
 })();

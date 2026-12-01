@@ -6303,14 +6303,19 @@ const w = natW;
             g.drawImage(img, -pad, -pad, sw, sh);
             g.restore();
         } else {
-            // 无照片回退:四角采样平均色
+            // 无照片回退:四角采样平均色。
+            // 用 1×1 探针画布并声明 willReadFrequently：直接在成品画布上反复
+            // getImageData 会触发 Chromium 的 readback 警告（且会把 GPU 画布降级）。
             let rs = 0, gs = 0, bs = 0, n = 0;
             if (!fillColor) {
-                const g0 = out.getContext('2d');
+                const probe = newCanvas(1, 1);
+                const gp = probe.getContext('2d', { willReadFrequently: true });
                 try {
                     const pts = [[0, 0], [out.width - 1, 0], [0, out.height - 1], [out.width - 1, out.height - 1]];
                     for (const [px, py] of pts) {
-                        const d = g0.getImageData(Math.max(0, px), Math.max(0, py), 1, 1).data;
+                        gp.clearRect(0, 0, 1, 1);
+                        gp.drawImage(out, Math.max(0, px), Math.max(0, py), 1, 1, 0, 0, 1, 1);
+                        const d = gp.getImageData(0, 0, 1, 1).data;
                         if (d[3] > 60) { rs += d[0]; gs += d[1]; bs += d[2]; n++; }
                     }
                 } catch (e) { /* 忽略 */ }

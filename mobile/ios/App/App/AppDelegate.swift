@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import Photos
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -7,7 +8,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // 隐私口径：本机数据（草稿 / 偏好 / 缩略图缓存）不进 iCloud / iTunes 备份。
+        // Android 侧对应 AndroidManifest 的 android:allowBackup="false"。
+        let fm = FileManager.default
+        for dir in [FileManager.SearchPathDirectory.documentDirectory,
+                    FileManager.SearchPathDirectory.libraryDirectory] {
+            guard let url = fm.urls(for: dir, in: .userDomainMask).first else { continue }
+            var resource = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? resource.setResourceValues(values)
+        }
         return true
     }
 
@@ -40,5 +51,45 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                                           sessionRole: connectingSceneSession.role)
         config.delegateClass = SceneDelegate.self
         return config
+    }
+}
+
+// 一键存相册：写入 Photos 后仍可走系统分享兜底（见 js/native.js 的 saveToAlbum）。
+@objc(QfsAlbumPlugin)
+public class QfsAlbumPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "QfsAlbumPlugin"
+    public let jsName = "QfsAlbum"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func save(_ call: CAPPluginCall) {
+        // 优先接收图片字节，兼容旧的 file:// URI 传法
+        var imageData: Data?
+        if let base64 = call.getString("data"), let decoded = Data(base64Encoded: base64) {
+            imageData = decoded
+        } else if let uriText = call.getString("uri"),
+                  let url = URL(string: uriText),
+                  let loaded = try? Data(contentsOf: url) {
+            imageData = loaded
+        }
+        guard let data = imageData, let image = UIImage(data: data) else {
+            call.reject("导出文件不可读")
+            return
+        }
+        guard let access = (Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryAddUsageDescription") as? String),
+              !access.isEmpty else {
+            call.reject("缺少相册写入权限说明")
+            return
+        }
+        PHPhotoLibrary.shared().performChanges({
+            PHAssetChangeRequest.creationRequestForAsset(from: image)
+        }) { saved, error in
+            if saved {
+                call.resolve()
+            } else {
+                call.reject(error?.localizedDescription ?? "保存到相册失败")
+            }
+        }
     }
 }

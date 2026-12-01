@@ -437,15 +437,29 @@
         document.getElementById('btnCropApply').addEventListener('click', applyFreeCrop);
     }
 
+    let photoSeq = 0;
+    function photoKey(im) {
+        if (!im) return '';
+        return String(im.__qfsId || (im.file && im.file.__qfsStored)
+            || (im.name + '|' + (im.srcW || '') + 'x' + (im.srcH || '')));
+    }
     function snapNow() {
+        const pz = state.puzzle;
         return JSON.stringify({
             t: state.template,
+            // 快照必须绑定照片：换照片后撤销不能把 A 的调色/方向写到 B 上
+            i: photoKey(state.image),
             g: state.image ? (state.image.grade || null) : null,
             p: state.preset ? (state.preset._fileName || '') : '',
-            // 拼图的版式/槽位也是「用户刚做的改动」，不进快照的话点撤销会去撤销更早的
-            // 模板改动，看起来像「撤销没反应 / 撤错了」
-            z: state.puzzle ? { layout: state.puzzle.layout, slots: state.puzzle.slots } : null,
-            // 方向/裁剪同理：照片像素被处理过了，撤销必须能把画布还原
+            // 拼图的版式、槽位和版式设置都得进快照，否则改间距会被误撤成改风格
+            z: pz ? {
+                layout: pz.layout, slots: pz.slots, gap: pz.gap,
+                bgMode: pz.bgMode, canvasRatio: pz.canvasRatio,
+                borderColor: pz.borderColor, axisVals: pz.axisVals,
+                flowCount: pz.flowCount, flowCols: pz.flowCols,
+                flowMinPhotos: pz.flowMinPhotos, flowRows: pz.flowRows,
+                flowRects: pz.flowRects, overlays: pz.overlays
+            } : null,
             r: state.image ? (state.image.ops || []) : null,
             c: state.image ? (state.image.cropRatio || '') : ''
         });
@@ -464,21 +478,28 @@
         const tab = ({ style: '风格', edit: '版式', grade: '调色', puzzle: '拼图', crop: '切图' })[state.tab] || state.tab;
         return `${tab}${name ? ' · ' + name : ''}`;
     }
-    function pushUndo() {
-        const s = snapNow();
+    let panelBaselinePush = false;
+    let pendingRedoClear = false;
+    function pushUndoSnap(s) {
         if (undoStack.length && undoStack[undoStack.length - 1].s === s) return false;
         undoStack.push({ s, label: stepLabel(), t: Date.now() });
         if (undoStack.length > UNDO_MAX) undoStack.shift();
-        redoStack.length = 0;
+        // 面板按下时压的只是「基线」，此时还不知道用户会不会真改；
+        // 重做栈要等 input/change 真的发生才清，撤销后轻点面板才不会丢掉重做。
+        if (panelBaselinePush) pendingRedoClear = true;
+        else redoStack.length = 0;
         updateUndoUI();
         return true;
     }
+    function pushUndo() { return pushUndoSnap(snapNow()); }
     function applySnap(s) {
         const o = JSON.parse(s);
         state.template = o.t;
         A.template = state.template;
         state.preset = o.p ? ((window.QF_PRESETS || []).find((p) => p._fileName === o.p) || null) : null;
-        if (state.image && o.r) {
+        // 只有快照里的照片仍是当前照片时才还原照片相关字段
+        const sameImage = !!state.image && o.i === photoKey(state.image);
+        if (sameImage && o.r) {
             const cur = JSON.stringify(state.image.ops || []);
             if (cur !== JSON.stringify(o.r)) {
                 state.image.ops = o.r.slice();
@@ -488,11 +509,16 @@
             state.image.cropRatio = o.c || '';
         }
         if (o.z && state.puzzle) {
-            state.puzzle.layout = o.z.layout || state.puzzle.layout;
-            state.puzzle.slots = o.z.slots || {};
+            if (o.z.layout) state.puzzle.layout = o.z.layout;
+            if (o.z.slots) state.puzzle.slots = o.z.slots;
+            ['gap', 'bgMode', 'canvasRatio', 'borderColor', 'axisVals',
+                'flowCount', 'flowCols', 'flowMinPhotos', 'flowRows', 'flowRects', 'overlays',
+                'collageTemplate', 'collageGap', 'collageBorder'].forEach((k) => {
+                if (o.z[k] !== undefined) state.puzzle[k] = o.z[k];
+            });
             clampActiveSlot();
         }
-        if (state.image) {
+        if (sameImage) {
             if (o.g) state.image.grade = o.g; else delete state.image.grade;
             if (typeof A.invalidateGrade === 'function') A.invalidateGrade(state.image);
         }
@@ -544,8 +570,16 @@
             const i = Number(b.dataset.histUndo);
             const target = undoStack[i];
             if (!target) return;
-            redoStack = undoStack.slice(i + 1).reverse();
+            const cur = snapNow();
+            if (cur === target.s) { closeStyleModal(); return; }
+            const rest = undoStack.slice(i + 1);
             undoStack.length = i + 1;
+            // redoStack 是「栈底=最远未来，栈顶=最近未来」。跳到过去某步后，
+            // 原来的未来（包括当前状态）必须整体接在后面，否则重做会丢步骤。
+            redoStack = redoStack.concat(
+                [{ s: cur, label: stepLabel(), t: Date.now() }],
+                rest.reverse()
+            );
             closeStyleModal();
             applySnap(target.s);
             hint(`已跳到「${target.label}」`);
@@ -554,8 +588,16 @@
             const i = Number(b.dataset.histRedo);
             const target = redoStack[i];
             if (!target) return;
-            undoStack = undoStack.concat(redoStack.slice(0, i));
-            redoStack = redoStack.slice(i + 1);
+            const cur = snapNow();
+            if (cur === target.s) { closeStyleModal(); return; }
+            const nearer = redoStack.slice(i + 1);
+            // 往前跳也要把「当前状态」和中间跳过的未来步骤记进撤销栈，
+            // 否则跳完一次之后撤销会直接跳回更早的模板。
+            undoStack = undoStack.concat(
+                [{ s: cur, label: stepLabel(), t: Date.now() }],
+                nearer.reverse()
+            );
+            redoStack = redoStack.slice(0, i);
             closeStyleModal();
             applySnap(target.s);
             hint(`已跳到「${target.label}」`);
@@ -576,11 +618,71 @@
         undo();
     });
     document.getElementById('btnRedo').addEventListener('click', redo);
-    // 面板里任何一次「按下/聚焦」都先记一版：滑块拖一次只压一步
-    panel.addEventListener('pointerdown', () => { state.panelInteracting = true; pushUndo(); }, true);
+    // 导出/导入期间锁住面板：切图导出时改参数会把全尺寸画布重画成预览，
+    // 后续块就从 1600px 低清帧切出来。
+    ['input', 'change', 'click'].forEach((ev) => panel.addEventListener(ev, (e) => {
+        if (state.exporting || state.importing) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+        }
+    }, true));
+    // 面板按下时压一版基线；只有真的改了值才清重做栈
+    let rangeGesture = null;
+    panel.addEventListener('pointerdown', (e) => {
+        state.panelInteracting = true;
+        const before = undoStack.length;
+        panelBaselinePush = true;
+        pushUndo();
+        const r = rangeFromTarget(e.target);
+        if (r) rangeGesture = {
+            el: r, x: e.clientX, y: e.clientY, val: String(r.value),
+            undoLen: before, decided: null
+        };
+    }, true);
+    panel.addEventListener('input', () => {
+        if (pendingRedoClear) {
+            pendingRedoClear = false;
+            redoStack.length = 0;
+            updateUndoUI();
+        }
+    }, true);
+    // 纵向滑屏时手指很容易压在滑块上：一旦竖向位移占优就还原值并撤掉这一步历史，
+    // 让这一下变成「滚面板」而不是「调参数」。
+    panel.addEventListener('pointermove', (e) => {
+        const g = rangeGesture;
+        if (!g || g.decided) return;
+        const dx = e.clientX - g.x, dy = e.clientY - g.y;
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+            g.decided = 'scroll';
+            if (String(g.el.value) !== g.val) {
+                g.el.value = g.val;
+                g.el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (undoStack.length > g.undoLen) {
+                undoStack.length = g.undoLen;
+                updateUndoUI();
+            }
+            lastRangeTap = { el: null, t: 0 };
+            rangeResetPending = null;
+        } else if (Math.abs(dx) > 6) {
+            g.decided = 'adjust';
+        }
+    }, true);
     // 松手后再补一帧，保证拖动中的 RAF 合并帧与最终值一致
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => {
-        panel.addEventListener(ev, () => {
+        panel.addEventListener(ev, (e) => {
+            const g = rangeGesture;
+            if (g && ev === 'pointercancel' && g.decided !== 'adjust' && String(g.el.value) !== g.val) {
+                g.el.value = g.val;
+                g.el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (g && ev === 'pointercancel' && undoStack.length > g.undoLen) {
+                undoStack.length = g.undoLen;
+                updateUndoUI();
+            }
+            rangeGesture = null;
+            panelBaselinePush = false;
+            pendingRedoClear = false;
             if (!state.panelInteracting) return;
             state.panelInteracting = false;
             renderPreviewSoon();
@@ -588,13 +690,17 @@
     });
     panel.addEventListener('focusin', (e) => {
         const t = e.target;
-        if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) pushUndo();
+        if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) {
+            panelBaselinePush = true;
+            pushUndo();   // 键盘操作时没有 pointerdown，靠 focus 兜一版基线
+        }
     }, true);
 
     // 双击滑块（或它的标签/数值）复位：调色回到 0，细节回到 LR 默认，
     // 其余控件回到进入面板时的值。触屏 dblclick 不可靠，用 pointerdown 时间差兜底。
     let lastRangeTap = { el: null, t: 0 };
     let lastRangeReset = 0;
+    let rangeResetPending = null, rangeDown = null;
     function rangeFromTarget(t) {
         if (!t) return null;
         if (t.tagName === 'INPUT' && t.type === 'range') return t;
@@ -625,15 +731,34 @@
     });
     panel.addEventListener('pointerdown', (e) => {
         const r = rangeFromTarget(e.target);
-        if (!r) { lastRangeTap = { el: null, t: 0 }; return; }
+        if (!r) { lastRangeTap = { el: null, t: 0 }; rangeResetPending = null; rangeDown = null; return; }
         const now = Date.now();
-        if (lastRangeTap.el === r && now - lastRangeTap.t < 340 && now - lastRangeReset > 400) {
+        rangeDown = { el: r, x: e.clientX, y: e.clientY };
+        if (lastRangeTap.el === r && now - lastRangeTap.t < 520 && now - lastRangeReset > 420) {
+            // 第二下：禁止原生滑杆把滑块挪到手指位置，真正的复位放到 pointerup 做，
+            // 避免 click 的默认行为又把值写回去（真机上偶发「双击没反应」就是这个）。
             e.preventDefault();
-            resetRange(r);
+            rangeResetPending = r;
             lastRangeTap = { el: null, t: 0 };
         } else {
+            rangeResetPending = null;
             lastRangeTap = { el: r, t: now };
         }
+    }, true);
+    panel.addEventListener('pointerup', (e) => {
+        const r = rangeFromTarget(e.target) || rangeResetPending;
+        if (rangeResetPending && r === rangeResetPending) {
+            rangeResetPending = null;
+            rangeDown = null;
+            resetRange(r);
+            return;
+        }
+        // 拖过就不算双击，免得下一次轻点被误判成复位
+        if (rangeDown && r === rangeDown.el
+            && Math.hypot(e.clientX - rangeDown.x, e.clientY - rangeDown.y) > 10) {
+            lastRangeTap = { el: null, t: 0 };
+        }
+        rangeDown = null;
     }, true);
 
     let lastTap = { t: 0, key: '' };
@@ -642,7 +767,7 @@
     let viewZoom = 1;
     let viewPan = { x: 0, y: 0 };
     let pinch = null;
-    let dragControl = null;
+    let puzzlePinch = null;   // 拼图页双指缩放的是「选中格里的那张照片」，不是整张画布
     // 在「版式 › 边框」页单指拖画布 = 直接推照片（imgOffsetX/Y），
     // 不用先低头找那两根位移滑杆再回来拖。
     let photoDrag = null;
@@ -670,22 +795,29 @@
         });
     }
     const activePointers = new Map();
-    // 记住最近一次动过的滑杆，之后可以直接在照片上横向拖动继续调它
-    panel.addEventListener('input', (e) => {
-        const t = e.target;
-        if (t && t.tagName === 'INPUT' && t.type === 'range') {
-            state.lastControl = {
-                input: t,
-                min: Number(t.min) || 0,
-                max: Number(t.max) || 100,
-                step: Number(t.step) || 1,
-                t: Date.now()
-            };
+    function rememberView() {
+        // 每张照片记住自己的缩放/平移，切回来时不再继承上一张的构图
+        if (state.image) {
+            state.image._view = { z: viewZoom, x: viewPan.x, y: viewPan.y };
         }
-    }, true);
+    }
+    function restoreView(im) {
+        const v = im && im._view;
+        if (v && Number.isFinite(Number(v.z))) {
+            viewZoom = Math.max(1, Math.min(5, Number(v.z)));
+            viewPan = { x: Number(v.x) || 0, y: Number(v.y) || 0 };
+        } else {
+            viewZoom = 1;
+            viewPan = { x: 0, y: 0 };
+        }
+        applyView();
+    }
     function applyView() {
         canvas.style.transformOrigin = 'center center';
         canvas.style.transform = `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`;
+        rememberView();
+        // 分屏对比覆盖层要跟着画布的缩放/平移一起动
+        if (typeof window.__qfSyncCompareBox === 'function') window.__qfSyncCompareBox();
     }
     function resetView() {
         viewZoom = 1; viewPan = { x: 0, y: 0 };
@@ -716,31 +848,47 @@
     function showProgress(label, pct) {
         if (!progressBar) return;
         progressBar.hidden = false;
-        const n = Math.max(0, Math.min(100, Number(pct) || 0));
+        // pct 不传 = 不确定进度（原生下载没有分段回调），别让用户盯着 0% 以为卡死
+        const indeterminate = pct == null || pct === '';
+        const n = indeterminate ? 0 : Math.max(0, Math.min(100, Number(pct) || 0));
+        progressBar.classList.toggle('indeterminate', indeterminate);
         const lab = document.getElementById('progressLabel');
         if (lab) lab.textContent = label || '正在处理…';
         const pctEl = document.getElementById('progressPct');
-        if (pctEl) pctEl.textContent = Math.round(n) + '%';
+        if (pctEl) pctEl.textContent = indeterminate ? '…' : Math.round(n) + '%';
         const fill = document.getElementById('progressFill');
-        if (fill) fill.style.width = n + '%';
-        progressBar.setAttribute('aria-valuenow', String(Math.round(n)));
+        if (fill) fill.style.width = indeterminate ? '' : n + '%';
+        if (indeterminate) progressBar.removeAttribute('aria-valuenow');
+        else progressBar.setAttribute('aria-valuenow', String(Math.round(n)));
         // 同步文本到 toast 节点但不显示它：既让读屏/测试拿得到当前文案，也不和进度条重叠
         if (toast) { toast.textContent = label || ''; toast.hidden = true; clearTimeout(toastTimer); }
     }
     function hideProgress() {
-        if (progressBar) progressBar.hidden = true;
+        if (progressBar) { progressBar.hidden = true; progressBar.classList.remove('indeterminate'); }
         releaseWakeLock();
     }
-    // 导出较久，尽量保持屏幕常亮；切后台被系统暂停时给个提示
-    let wakeLock = null;
+    // 导出较久，尽量保持屏幕常亮；切后台被系统暂停时给个提示。
+    // request() 是异步的：导出很快结束时 release 可能先于 resolve，
+    // 所以用 wakeWanted 标记，resolve 后再发现已经不需要就立刻释放，避免屏幕一直亮着。
+    let wakeLock = null, wakeWanted = false, wakePending = false;
     function acquireWakeLock() {
+        wakeWanted = true;
+        if (wakeLock || wakePending) return;
         try {
-            if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
-                navigator.wakeLock.request('screen').then((w) => { wakeLock = w; }).catch(() => {});
-            }
-        } catch (_) {}
+            if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+            wakePending = true;
+            navigator.wakeLock.request('screen').then((w) => {
+                wakePending = false;
+                if (!wakeWanted) { try { w.release(); } catch (_) {} return; }
+                wakeLock = w;
+                if (w && typeof w.addEventListener === 'function') {
+                    w.addEventListener('release', () => { if (wakeLock === w) wakeLock = null; });
+                }
+            }).catch(() => { wakePending = false; });
+        } catch (_) { wakePending = false; }
     }
     function releaseWakeLock() {
+        wakeWanted = false;
         try { if (wakeLock) { wakeLock.release(); wakeLock = null; } } catch (_) {}
     }
 
@@ -1058,6 +1206,8 @@
         if (!skipHistogram && state.tab === 'grade' && window.QfsHistogram && state.image) {
             try { window.QfsHistogram.refresh(state.image); } catch (_) { /* 直方图可选 */ }
         }
+        // 预览重画后同步分屏对比：裁切/旋转/换风格会改 _photoRect，原图覆盖层必须跟着更新
+        if (!opts && typeof window.__qfRefreshCompare === 'function') window.__qfRefreshCompare();
     }
 
     // 画布上直接点选 / 拖动元素：坐标口径跟引擎一致
@@ -1216,6 +1366,9 @@
     // 双击文字就地编辑：引擎看到 App._textEditor 会跳过同一元素，避免画布字形和输入框重影
     function openTextEditor(line) {
         if (!textEditor || !line) return;
+        // 自定义双击和 canvas 的 dblclick 可能都走到这里；重入会覆盖监听闭包
+        if (state.editingText === line && !textEditor.hidden) return;
+        if (state.editingText) closeTextEditor(false);
         pushUndo();
         state.editingText = line;
         textOrig = String(line.text || '');
@@ -1236,6 +1389,8 @@
         const keyboardOffset = () => (vv ? Math.max(0, window.innerHeight - vv.height) : 0);
         const place = () => { textEditor.style.top = Math.max(2, baseTop - keyboardOffset()) + 'px'; };
         place();
+        // 先摘掉上一次的重定位监听，避免重开编辑器后残留旧闭包
+        if (vv && textEditor._qfVvPlace) vv.removeEventListener('resize', textEditor._qfVvPlace);
         textEditor._qfVvPlace = place;
         if (vv) vv.addEventListener('resize', place);
         textEditor.style.width = Math.max(60, g.w * sx + 12) + 'px';
@@ -1297,9 +1452,14 @@
         pressTimer = setTimeout(() => {
             pressTimer = 0;
             if (elDrag || pinch || state.editingText || !state.image) return;
+            closeSplitCompare();
             pressComparing = true;
             window.qfCompareActive = true;
-            try { window.__render(A, true); } catch (_) { pressComparing = false; }
+            try { window.__render(A, true); }
+            catch (_) {
+                pressComparing = false;
+                window.qfCompareActive = false;
+            }
             if (pressComparing) hint('原图 · 松开返回');
         }, 420);
     }
@@ -1343,11 +1503,24 @@
         startPressTimer(e);
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         if (activePointers.size === 2) {
+            clearPressTimer();
             elDrag = null;
             photoDrag = null;
             const [p1, p2] = Array.from(activePointers.values());
+            const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1;
+            // 拼图页：双指只缩放当前选中格里那张照片，画布本身的预览缩放不动
+            const sc0 = state.puzzle.slots[state.activeSlot];
+            if (state.tab === 'puzzle' && sc0 && state.images[sc0.imageIndex]) {
+                puzzlePinch = {
+                    dist, slot: state.activeSlot,
+                    startZoom: sc0.zoom == null ? 100 : (Number(sc0.zoom) || 100),
+                    pushed: false
+                };
+                hint('单格缩放中 · 松手结束');
+                return;
+            }
             pinch = {
-                dist: Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1,
+                dist,
                 mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
                 zoom: viewZoom, pan: { x: viewPan.x, y: viewPan.y }
             };
@@ -1360,10 +1533,13 @@
         if (state.tab === 'puzzle' && state.images.length) {
             const nx = pt.x / Math.max(1, canvas.width), ny = pt.y / Math.max(1, canvas.height);
             const rects = (typeof window.__buildPuzzleSlots === 'function')
-                ? window.__buildPuzzleSlots(state.puzzle.layout, state.puzzle.axisVals || {}) : [];
-            let idx = -1;
-            rects.forEach((r, i) => {
-                if (nx >= r[0] && nx <= r[0] + r[2] && ny >= r[1] && ny <= r[1] + r[3]) idx = i;
+                ? window.__buildPuzzleSlots(state.puzzle.layout, state.puzzle.axisVals || {}, state.puzzle) : [];
+            let idx = -1, photo = 0;
+            rects.forEach((r) => {
+                // 年份砖夹在照片格之间，不占槽位；点它不改变选中格。
+                if (r[4] === 'year') return;
+                if (nx >= r[0] && nx <= r[0] + r[2] && ny >= r[1] && ny <= r[1] + r[3]) idx = photo;
+                photo++;
             });
             if (idx >= 0) {
                 state.activeSlot = idx;
@@ -1414,13 +1590,10 @@
         const hit = hitElement(pt);
         if (hit) { clearPressTimer(); pushUndo(); }
         if (!hit) {
-            // 照片上横向拖动 = 继续调刚才那根滑杆（触屏上不用在滑杆和照片间来回跳）
-            const c = state.lastControl;
-            if (c && c.input && c.input.isConnected && Date.now() - c.t < 60000
-                && (state.tab === 'grade' || state.tab === 'edit' || state.tab === 'puzzle')) {
-                dragControl = { pointerId: e.pointerId, startX: e.clientX,
-                    startVal: Number(c.input.value), ctrl: c };
-            }
+            // 边框页单指拖画布 = 推照片；其余空白区域不接管任何参数，
+            // 滑杆只能在滑杆本身上拖动，避免在照片上顺手一划就改了参数。
+            const wantPhotoDrag = state.tab === 'edit' && state.editSub === 'border'
+                && canDragPhoto() && activePointers.size === 1;
             const nowEmpty = Date.now();
             if (nowEmpty - lastEmptyTap < 400 && (viewZoom !== 1 || viewPan.x || viewPan.y)) {
                 lastEmptyTap = 0;
@@ -1437,8 +1610,7 @@
             }
             lastEmptyTap = nowEmpty;
             // 边框页：手指在照片上一推，照片就跟着走（比找滑杆自然）
-            if (state.tab === 'edit' && state.editSub === 'border' && canDragPhoto()
-                && activePointers.size === 1) {
+            if (wantPhotoDrag) {
                 clearPressTimer();
                 const bm = state.template.baseMargin || (state.template.baseMargin = {});
                 photoDrag = {
@@ -1479,21 +1651,6 @@
         if (activePointers.has(e.pointerId)) {
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         }
-        if (dragControl && e.pointerId === dragControl.pointerId && activePointers.size === 1) {
-            const dx = e.clientX - dragControl.startX;
-            if (Math.abs(dx) >= 3) {
-                clearPressTimer();
-                const c = dragControl.ctrl;
-                const range = c.max - c.min;
-                const step = c.step || 1;
-                let v = dragControl.startVal + (dx / 220) * range;
-                v = Math.round(v / step) * step;
-                v = Math.max(c.min, Math.min(c.max, v));
-                c.input.value = String(v);
-                c.input.dispatchEvent(new Event('input', { bubbles: true }));
-                return;
-            }
-        }
         if (photoDrag && e.pointerId === photoDrag.pointerId && activePointers.size === 1) {
             const dx = e.clientX - photoDrag.startX;
             const dy = e.clientY - photoDrag.startY;
@@ -1509,6 +1666,20 @@
             bm.imgOffsetY = Math.round(photoDrag.oy + dy * photoDrag.per);
             syncOffsetSliders(bm);
             renderPreviewSoon();
+            return;
+        }
+        if (puzzlePinch && activePointers.size >= 2) {
+            const [p1, p2] = Array.from(activePointers.values()).slice(0, 2);
+            const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
+            if (!puzzlePinch.pushed) { puzzlePinch.pushed = true; pushUndo(); }
+            const sc = state.puzzle.slots[puzzlePinch.slot];
+            if (sc) {
+                let z = Math.round((puzzlePinch.startZoom * d / puzzlePinch.dist) / 5) * 5;
+                z = Math.max(50, Math.min(300, z));
+                sc.zoom = z;
+                paintSlotControls();
+                renderPreviewSoon();
+            }
             return;
         }
         if (pinch && activePointers.size >= 2) {
@@ -1593,8 +1764,16 @@
     }
     const endElDrag = (e) => {
         if (e && e.pointerId != null) activePointers.delete(e.pointerId);
-        if (activePointers.size < 2) pinch = null;
-        if (!e || dragControl == null || e.pointerId === dragControl.pointerId) dragControl = null;
+        if (activePointers.size < 2) {
+            pinch = null;
+            if (puzzlePinch) {
+                if (puzzlePinch.pushed) {
+                    const sc = state.puzzle.slots[puzzlePinch.slot];
+                    hint(`第 ${puzzlePinch.slot + 1} 格缩放 ${sc && sc.zoom != null ? sc.zoom : 100}%`);
+                }
+                puzzlePinch = null;
+            }
+        }
         if (photoDrag && (!e || e.pointerId === photoDrag.pointerId)) {
             if (photoDrag.pushed) hint('位置已调整');
             photoDrag = null;
@@ -1648,6 +1827,8 @@
                 list = list.slice(0, room);
                 if (!list.length) { hint(`照片库最多 ${MAX_PHOTOS} 张`, 4800); return; }
             }
+            // 给每张照片一个稳定 id：撤销快照靠它判断是否仍是同一张照片
+            list.forEach((im) => { if (!im.__qfsId) im.__qfsId = 'im' + (++photoSeq); });
             // 追加而不是替换：拼图照片库要能继续攒图；换照片也不该把已选风格一起清掉。
             state.images = state.images.concat(list);
             trimPhotoCaches(state.images.slice(0, -list.length));
@@ -1665,8 +1846,8 @@
             state.crop.touched = false;
             Object.assign(A, { image: state.image, images: state.images, template: state.template });
             scalePresetFonts(state.template, state.image);
-            // 换照片后把双指缩放状态清掉，免得新图一上来就是放大的
-            viewZoom = 1; viewPan = { x: 0, y: 0 }; applyView();
+            // 新导入的照片没有视图记忆，用默认 1×；旧照片各自的记忆保留
+            restoreView(list[0]);
             const b = stageEmpty.querySelector('b');
             if (b) b.textContent = state.image.name;
             const capNote = capped ? ` · 已达 ${MAX_PHOTOS} 张上限，多余照片未导入` : '';
@@ -1692,6 +1873,8 @@
         state.crop.touched = false;
         Object.assign(A, { image: im, images: state.images, template: state.template });
         scalePresetFonts(state.template, im);
+        // 恢复这张照片自己的视图；没记过就回到默认 1×，不继承上一张的构图
+        restoreView(im);
         render(state.tab);
     }
 
@@ -1737,6 +1920,7 @@
         state.crop.blocks = [];
         state.crop.touched = false;
         if (state.image === gone) {
+            closeSplitCompare();
             state.image = state.images[0] || null;
             if (state.image) {
                 scalePresetFonts(state.template, state.image);
@@ -1876,6 +2060,13 @@
     };
     function applyPreset(p, opts) {
         if (!p) return;
+        if (p.puzzle && p.puzzle.layout === 'flow') {
+            const min = flowMinPhotosOf(p.puzzle);
+            if (state.images.length < min) {
+                hint(`年度照片墙至少需要 ${min} 张照片，当前 ${state.images.length} 张；先多导入一些再套用`);
+                return;
+            }
+        }
         pushUndo();
         rememberRecent(p);
         // 签名/头像参数：预设没写的键沿用用户当前值，与桌面 mergePreset 同口径。
@@ -1923,6 +2114,27 @@
         }
         A.template = state.template;
         scalePresetFonts(state.template, state.image);
+        let jumpPuzzle = false;
+        if (state.template.puzzle) {
+            state.puzzle = state.template.puzzle;
+            if (state.puzzle.layout === 'flow') {
+                if (!state.puzzle.flowCount) state.puzzle.flowCount = 72;
+                if (!state.puzzle.flowCols) state.puzzle.flowCols = 10;
+                if (!state.puzzle.flowMinPhotos) state.puzzle.flowMinPhotos = 20;
+                if (!state.puzzle.canvasRatio || state.puzzle.canvasRatio === 'auto') state.puzzle.canvasRatio = '16:9';
+                if (!state.puzzle.flowYear) state.puzzle.flowYear = defaultFlowYear();
+                rebuildFlowRects();
+                state.puzzle.slots = {};
+                if (state.images.length) {
+                    for (let i = 0; i < puzzleCount(); i++) {
+                        state.puzzle.slots[i] = { imageIndex: i, rotate: 0 };
+                    }
+                }
+                state.tab = 'puzzle';
+                state.activeSlot = 0;
+                jumpPuzzle = true;
+            }
+        }
         const name = p.templateName || p._fileName || '已套用风格';
         if (state.image) {
             const b = stageEmpty.querySelector('b');
@@ -1943,6 +2155,7 @@
         });
         const plainBtn = document.getElementById('btnPlainStyle');
         if (plainBtn) plainBtn.classList.remove('active');
+        if (jumpPuzzle) render('puzzle');
     }
 
     // 回到原图：清空边框/文字/Logo，但保留拼图配置——用户可能只是想去掉相框
@@ -2026,9 +2239,9 @@
     let exportAllCount = 0;
     // 「存相册」按钮只影响本次导出：原生直写相册，失败退系统分享；用完即清
     let pendingAlbumSave = false;
-    async function deliverExport(data, filename) {
-        const album = pendingAlbumSave;
-        pendingAlbumSave = false;
+    async function deliverExport(data, filename, album) {
+        // album 由导出入口决定并传进来；不能在这里消费全局标志，
+        // 否则切图/批量的第 2 块起就退回系统分享。
         if (album && window.qfsNative && typeof window.qfsNative.saveToAlbum === 'function') {
             const r = await window.qfsNative.saveToAlbum(data, filename);
             if (r && r.ok) return r;
@@ -2200,6 +2413,7 @@
         refreshMine();
     }
     function openExportSheet() {
+        if (state.exporting || state.importing) { hint('正在处理照片，稍等一下'); return; }
         // 设置项必须随时可改：0 张照片时也打开，只把主按钮置灰
         if (cropEdit) closeCropEdit(true);
         if (!state.image && !state.images.length) hint('先导入照片，再回来导出');
@@ -2232,7 +2446,10 @@
     }
 
     async function exportCurrent() {
-        if (state.exporting) return;
+        if (state.exporting || state.importing) return;
+        const wantAlbum = pendingAlbumSave;
+        pendingAlbumSave = false;
+        closeSplitCompare();
         if (state.editingText) closeTextEditor(true);
         const isPuzzle = state.tab === 'puzzle';
         if (isPuzzle) {
@@ -2272,7 +2489,7 @@
                 .replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_');
             const suffix = isPuzzle ? '_拼图' : '_清框影';
             showProgress('正在保存…', 88);
-            const r = await deliverExport(blob, uniqueExportName(base + suffix, exportExt()));
+            const r = await deliverExport(blob, uniqueExportName(base + suffix, exportExt()), wantAlbum);
             hideProgress();
             if (r && r.canceled) hint('已取消保存');
             else if (r && r.ok) hint((r.mode === 'album' ? '已保存到相册'
@@ -2308,7 +2525,10 @@
     // 批量导出：照片库里每张照片按当前风格（和当前导出设置）各导一张。
     // 原生端先把文件写进缓存、最后一次性调起分享面板——逐张分享会连着弹 N 次系统框。
     async function exportBatch() {
-        if (state.exporting) return;
+        if (state.exporting || state.importing) return;
+        const wantAlbum = pendingAlbumSave;
+        pendingAlbumSave = false;
+        closeSplitCompare();
         const list = state.images.slice();
         if (!list.length) { hint('先导入照片'); return; }
         if (state.editingText) closeTextEditor(true);
@@ -2346,7 +2566,7 @@
                         if (!uri) throw new Error('写入失败');
                         uris.push(uri);
                     } else {
-                        const r = await deliverExport(data, filename);
+                        const r = await deliverExport(data, filename, wantAlbum);
                         if (!r || !r.ok) throw new Error((r && r.error) || '保存失败');
                     }
                     ok += 1;
@@ -3024,18 +3244,84 @@
     const PUZZLE_LABEL = {
         single: '单张', h2: '左右两格', v2: '上下两格', as2: '一大一小',
         h3: '横三格', v3: '竖三格', grid4: '四宫格', as4: '一大多小',
-        h4: '横四格', v4: '竖四格', grid6: '六宫格', grid9: '九宫格'
+        h4: '横四格', v4: '竖四格', grid6: '六宫格', grid9: '九宫格', flow: '照片墙', collage: '拼贴墙（不规则）'
     };
     function puzzleLabel(layout) { return PUZZLE_LABEL[layout] || layout; }
+    function puzzleCount() {
+        if (state.puzzle && state.puzzle.layout === 'flow') {
+            const actual = Array.isArray(state.puzzle.flowRects) ? state.puzzle.flowRects.length : 0;
+            const n = Math.round(Number(actual || state.puzzle.flowCount) || 72);
+            return Math.max(1, Math.min(120, n));
+        }
+        return PUZZLE_N[state.puzzle && state.puzzle.layout] || 1;
+    }
+    function flowMinPhotosOf(pz) {
+        return Math.max(8, Math.min(120, Math.round(Number(pz && pz.flowMinPhotos) || 20)));
+    }
     function clampActiveSlot() {
-        const n = PUZZLE_N[state.puzzle.layout] || 1;
+        const n = puzzleCount();
         const i = Number(state.activeSlot) || 0;
         state.activeSlot = Math.min(Math.max(0, i), n - 1);
     }
 
+    // 年份是巨大厚笔画渐变数字，笔画镂空处透出照片；width = 数字块占画布宽比例。
+    function defaultFlowYear() {
+        return { text: '2026', width: 0.8, from: '#ff7898', to: '#ffc94f' };
+    }
+
+    function rebuildFlowRects() {
+        const pz = state.puzzle;
+        if (!pz || pz.layout !== 'flow' || typeof window.__buildFlowRects !== 'function') return false;
+        const all = state.images.map((im) => ({
+            w: im.w || (im.el && im.el.naturalWidth) || 1,
+            h: im.h || (im.el && im.el.naturalHeight) || 1
+        }));
+        if (all.length < flowMinPhotosOf(pz)) {
+            pz.flowRects = [];
+            pz.slots = {};
+            return false;
+        }
+        const target = Math.max(1, Math.min(120, Math.round(Number(pz.flowCount) || 72)));
+        pz.flowRects = window.__buildFlowRects(pz, all.slice(0, Math.min(target, all.length)));
+        return true;
+    }
+
+    function reflowWall() {
+        if (!state.puzzle || state.puzzle.layout !== 'flow' || !state.images.length) { hint('先导入照片'); return; }
+        const min = flowMinPhotosOf(state.puzzle);
+        if (state.images.length < min) { hint(`年度照片墙至少需要 ${min} 张照片，当前 ${state.images.length} 张`); return; }
+        pushUndo();
+        if (!rebuildFlowRects()) return;
+        state.puzzle.slots = {};
+        const n = puzzleCount();
+        for (let i = 0; i < n; i++) state.puzzle.slots[i] = { imageIndex: i, rotate: 0 };
+        state.activeSlot = 0;
+        render('puzzle');
+        hint(`照片墙已重排为 ${n} 格，每张照片只出现一次`);
+    }
+
+    function paintSlotControls() {
+        if (state.tab !== 'puzzle') return;
+        const sc = state.puzzle.slots[state.activeSlot] || {};
+        const z = sc.zoom == null ? 100 : (Number(sc.zoom) || 100);
+        const ox = Number(sc.offsetX) || 0, oy = Number(sc.offsetY) || 0;
+        const zi = document.getElementById('slotZoom');
+        if (zi) {
+            zi.value = String(z);
+            const out = document.getElementById('outSlotZoom');
+            if (out) out.textContent = z + '%';
+        }
+        [['slotOffX', 'outSlotOffX', ox], ['slotOffY', 'outSlotOffY', oy]].forEach(([id, oid, v]) => {
+            const el = document.getElementById(id);
+            if (el) el.value = String(v);
+            const out = document.getElementById(oid);
+            if (out) out.textContent = String(v);
+        });
+    }
+
     function puzzlePage() {
         const layouts = Object.keys(window.PUZZLE_LAYOUT_TYPES || {});
-        const n = PUZZLE_N[state.puzzle.layout] || 1;
+        const n = puzzleCount();
         const chips = layouts.map((l) => `<button class="chip${state.puzzle.layout === l ? ' active' : ''}" data-layout="${l}">${puzzleLabel(l)}</button>`).join('');
         const cells = Array.from({ length: n }, (_, i) => {
             const sc = state.puzzle.slots[i] || {};
@@ -3060,8 +3346,34 @@
                 <button id="btnClearSlot">清空选中格</button>
                 <button id="btnFillAll">一键铺满</button>
             </div>
+            ${state.puzzle.layout === 'flow' ? `<details class="ctl-group" open><summary>年度照片墙</summary>
+                <p class="panel-note">巨大渐变 2026 压在照片墙上，数字镂空处透出照片；照片错落拼贴，每张只出现一次。</p>
+                <p class="panel-note">${(() => {
+                    const min = flowMinPhotosOf(state.puzzle);
+                    const actual = Array.isArray(state.puzzle.flowRects) ? state.puzzle.flowRects.length : 0;
+                    return `至少导入 ${min} 张；当前 ${state.images.length} 张，实际铺 ${actual} 张。`;
+                })()}</p>
+                <div class="ctl-row"><label>年份数字</label><input type="text" id="wallYear" maxlength="4" value="${esc((state.puzzle.flowYear || {}).text || '2026')}"></div>
+                <div class="ctl-row"><label>数字占宽</label><input type="range" id="wallSize" min="50" max="85" step="1" value="${Math.max(50, Math.min(85, Math.round(((state.puzzle.flowYear || {}).width || 0.8) * 100)))}"><output id="outWallSize">${Math.max(50, Math.min(85, Math.round(((state.puzzle.flowYear || {}).width || 0.8) * 100)))}%</output></div>
+                <div class="ctl-row"><label>最多用图</label><input type="range" id="wallCount" min="20" max="120" step="1" value="${Number(state.puzzle.flowCount) || 72}"><output id="outWallCount">${Array.isArray(state.puzzle.flowRects) && state.puzzle.flowRects.length ? state.puzzle.flowRects.length : (Number(state.puzzle.flowCount) || 72)}</output></div>
+                <div class="ctl-row"><label>最多列数</label><input type="range" id="wallCols" min="4" max="12" step="1" value="${Number(state.puzzle.flowCols) || 10}"><output id="outWallCols">${Number(state.puzzle.flowCols) || 10}</output></div>
+                <button id="btnWallReflow" type="button">按照片重排照片墙</button>
+            </details>` : ''}
+            <details class="ctl-group" open><summary>选中格 · 单张调整</summary>
+                ${(() => {
+                    const sc = state.puzzle.slots[state.activeSlot] || {};
+                    const nv = (v, d) => { const n = Number(v); return isFinite(n) ? Math.max(-100, Math.min(100, n)) : d; };
+                    const z = sc.zoom == null ? 100 : Number(sc.zoom) || 100;
+                    const ox = nv(sc.offsetX, 0);
+                    const oy = nv(sc.offsetY, 0);
+                    return `<p class="panel-note">第 ${state.activeSlot + 1} 格 · 双指在这张照片上缩放，单指拖动可平移</p>`
+                        + `<div class="ctl-row"><label>单格缩放</label><input type="range" id="slotZoom" data-reset="100" min="50" max="300" step="5" value="${z}"><output id="outSlotZoom">${z}%</output></div>`
+                        + `<div class="ctl-row"><label>单格位移 X</label><input type="range" id="slotOffX" data-reset="0" min="-100" max="100" step="5" value="${ox}"><output id="outSlotOffX">${ox}</output></div>`
+                        + `<div class="ctl-row"><label>单格位移 Y</label><input type="range" id="slotOffY" data-reset="0" min="-100" max="100" step="5" value="${oy}"><output id="outSlotOffY">${oy}</output></div>`;
+                })()}
+            </details>
             <details class="ctl-group"><summary>版式设置</summary>
-                <div class="ctl-row"><label>格子间距</label><input type="range" data-puzzle-opt="gap" min="0" max="30" step="1" value="${Number(state.puzzle.gap) || 0}"><output>${Number(state.puzzle.gap) || 0}</output></div>
+                <div class="ctl-row"><label>格子间距</label><input type="range" data-puzzle-opt="gap" data-reset="0" min="0" max="30" step="1" value="${Number(state.puzzle.gap) || 0}"><output>${Number(state.puzzle.gap) || 0}</output></div>
                 <div class="ctl-row"><label>模糊底色</label><input type="checkbox" data-puzzle-opt="bgMode"${(state.puzzle.bgMode || 0) === 1 ? ' checked' : ''}></div>
                 <div class="ctl-row"><label>画布比例</label><select data-puzzle-opt="canvasRatio">
                     ${[['auto', '跟随格子'], ['1:1', '1:1'], ['3:4', '3:4'], ['4:3', '4:3'], ['9:16', '9:16'], ['16:9', '16:9']]
@@ -3075,16 +3387,32 @@
     }
 
     function setLayout(name) {
-        if (!PUZZLE_N[name] || state.puzzle.layout === name) return;
+        if (!window.PUZZLE_LAYOUT_TYPES || !(name in window.PUZZLE_LAYOUT_TYPES) || state.puzzle.layout === name) return;
+        if (name === 'flow') {
+            const min = flowMinPhotosOf(state.puzzle);
+            if (state.images.length < min) { hint(`年度照片墙至少需要 ${min} 张照片，当前 ${state.images.length} 张`); return; }
+        }
         pushUndo();
         state.puzzle.layout = name;
         state.puzzle.axisVals = {};
+        if (name === 'flow') {
+            if (!state.puzzle.flowCount) state.puzzle.flowCount = 72;
+            if (!state.puzzle.flowCols) state.puzzle.flowCols = 10;
+            if (!state.puzzle.flowMinPhotos) state.puzzle.flowMinPhotos = 20;
+            if (!state.puzzle.canvasRatio || state.puzzle.canvasRatio === 'auto') state.puzzle.canvasRatio = '16:9';
+            if (state.puzzle.gap == null || state.puzzle.gap > 8) state.puzzle.gap = 1;
+            if (state.puzzle.borderColor == null) state.puzzle.borderColor = '000000';
+            if (!state.puzzle.flowYear) state.puzzle.flowYear = defaultFlowYear();
+            rebuildFlowRects();
+            state.puzzle.slots = {};
+            for (let i = 0; i < puzzleCount(); i++) state.puzzle.slots[i] = { imageIndex: i, rotate: 0 };
+        }
         clampActiveSlot();
         render('puzzle');
     }
     function assignSlot(i, imageIndex) {
         if (!state.images[imageIndex]) return;
-        const n = PUZZLE_N[state.puzzle.layout] || 1;
+        const n = puzzleCount();
         if (i < 0 || i >= n) return;
         pushUndo();
         state.puzzle.slots[i] = { imageIndex, rotate: 0 };
@@ -3092,15 +3420,33 @@
         render('puzzle');
     }
     function fillAll() {
-        const n = PUZZLE_N[state.puzzle.layout] || 1;
+        const n = puzzleCount();
         if (!state.images.length) { hint('先导入照片'); return; }
+        if (state.puzzle.layout === 'flow' && state.images.length < flowMinPhotosOf(state.puzzle)) {
+            hint(`年度照片墙至少需要 ${flowMinPhotosOf(state.puzzle)} 张照片，当前 ${state.images.length} 张`);
+            return;
+        }
         const empty = [];
         for (let i = 0; i < n; i++) if (!state.puzzle.slots[i]) empty.push(i);
         if (!empty.length) { hint('格子已经铺满了 · 点单格可换照片'); return; }
         pushUndo();
-        empty.forEach((i) => {
-            state.puzzle.slots[i] = { imageIndex: i % state.images.length, rotate: 0 };
-        });
+        if (state.puzzle.layout === 'flow') {
+            const used = new Set();
+            for (let i = 0; i < n; i++) {
+                const sc = state.puzzle.slots[i];
+                if (sc && sc.imageIndex != null) used.add(sc.imageIndex);
+            }
+            const pool = [];
+            for (let i = 0; i < state.images.length; i++) if (!used.has(i)) pool.push(i);
+            empty.forEach((i) => {
+                const idx = pool.shift();
+                if (idx != null) state.puzzle.slots[i] = { imageIndex: idx, rotate: 0 };
+            });
+        } else {
+            empty.forEach((i) => {
+                state.puzzle.slots[i] = { imageIndex: i % state.images.length, rotate: 0 };
+            });
+        }
         clampActiveSlot();
         render('puzzle');
     }
@@ -3239,7 +3585,10 @@
     }
 
     async function exportGrid() {
-        if (state.exporting) return;
+        if (state.exporting || state.importing) return;
+        const wantAlbum = pendingAlbumSave;
+        pendingAlbumSave = false;
+        closeSplitCompare();
         if (!state.image) { hint('先导入照片'); return; }
         const rows = state.crop.rows, cols = state.crop.cols;
         const total = rows * cols;
@@ -3280,7 +3629,7 @@
                     block = sliceOne(canvas, rows, cols, i, state.crop.pad, state.crop.offX, state.crop.offY);
                     const data = await encodeImageCanvas(block);
                     const r = await deliverExport(data,
-                        uniqueExportName(`${base}_${tag}_${i + 1}`, exportExt()));
+                        uniqueExportName(`${base}_${tag}_${i + 1}`, exportExt()), wantAlbum);
                     if (r && r.canceled) { canceled = true; break; }
                     if (r && r.ok) ok++; else fail++;
                 } catch (_) { fail++; }
@@ -3323,9 +3672,9 @@
             <div class="ctl-row"><label>行 / 列</label>
                 <input type="number" id="cropRows" min="1" max="12" value="${rows}">
                 <input type="number" id="cropCols" min="1" max="12" value="${cols}"></div>
-            <div class="ctl-row"><label>留白</label><input type="range" id="cropPad" min="0" max="40" step="1" value="${state.crop.pad}"><output>${state.crop.pad}px</output></div>
-            <div class="ctl-row"><label>左右偏移</label><input type="range" id="cropOffX" min="-40" max="40" step="1" value="${state.crop.offX}"><output>${state.crop.offX}%</output></div>
-            <div class="ctl-row"><label>上下偏移</label><input type="range" id="cropOffY" min="-40" max="40" step="1" value="${state.crop.offY}"><output>${state.crop.offY}%</output></div>
+            <div class="ctl-row"><label>留白</label><input type="range" id="cropPad" data-reset="0" min="0" max="40" step="1" value="${state.crop.pad}"><output>${state.crop.pad}px</output></div>
+            <div class="ctl-row"><label>左右偏移</label><input type="range" id="cropOffX" data-reset="0" min="-40" max="40" step="1" value="${state.crop.offX}"><output>${state.crop.offX}%</output></div>
+            <div class="ctl-row"><label>上下偏移</label><input type="range" id="cropOffY" data-reset="0" min="-40" max="40" step="1" value="${state.crop.offY}"><output>${state.crop.offY}%</output></div>
         </details>`;
         const cells = blocks.map((cv, i) => {
             const t = document.createElement('canvas'); t.width = 96; t.height = 96;
@@ -3545,6 +3894,53 @@
         });
         const fill = document.getElementById('btnFillAll');
         if (fill) fill.addEventListener('click', fillAll);
+        const wallReflow = document.getElementById('btnWallReflow');
+        if (wallReflow) wallReflow.addEventListener('click', reflowWall);
+        const wallYear = document.getElementById('wallYear');
+        if (wallYear) wallYear.addEventListener('input', () => {
+            if (!state.puzzle.flowYear) state.puzzle.flowYear = defaultFlowYear();
+            const digits = wallYear.value.replace(/\D/g, '').slice(0, 4).padStart(4, '0');
+            state.puzzle.flowYear.text = digits || '2026';
+            rebuildFlowRects();
+            renderPreviewSoon();
+        });
+        const wallSize = document.getElementById('wallSize');
+        if (wallSize) wallSize.addEventListener('input', () => {
+            if (!state.puzzle.flowYear) state.puzzle.flowYear = defaultFlowYear();
+            const pct = Math.max(50, Math.min(85, Number(wallSize.value) || 70));
+            state.puzzle.flowYear.width = pct / 100;
+            rebuildFlowRects();
+            const out = document.getElementById('outWallSize');
+            if (out) out.textContent = pct + '%';
+            renderPreviewSoon();
+        });
+        const wallCount = document.getElementById('wallCount');
+        if (wallCount) wallCount.addEventListener('change', () => {
+            state.puzzle.flowCount = Math.max(20, Math.min(120, Number(wallCount.value) || 72));
+            const out = document.getElementById('outWallCount');
+            if (out) out.textContent = String(state.puzzle.flowCount);
+            reflowWall();
+        });
+        const wallCols = document.getElementById('wallCols');
+        if (wallCols) wallCols.addEventListener('change', () => {
+            state.puzzle.flowCols = Math.max(4, Math.min(12, Number(wallCols.value) || 10));
+            const out = document.getElementById('outWallCols');
+            if (out) out.textContent = String(state.puzzle.flowCols);
+            reflowWall();
+        });
+        // 单格缩放/位移：只写当前选中格，不改别的格子
+        [['slotZoom', 'zoom'], ['slotOffX', 'offsetX'], ['slotOffY', 'offsetY']].forEach(([id, key]) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('input', () => {
+                const sc = state.puzzle.slots[state.activeSlot]
+                    || (state.puzzle.slots[state.activeSlot] = {});
+                sc[key] = Number(el.value) || 0;
+                paintSlotControls();
+                renderPreviewSoon();
+            });
+        });
+        paintSlotControls();
         panel.querySelectorAll('[data-puzzle-opt]').forEach((el) => {
             const ev = (el.type === 'checkbox' || el.tagName === 'SELECT') ? 'change' : 'input';
             el.addEventListener(ev, () => {
@@ -3652,7 +4048,7 @@
                 }
                 renderPreviewSoon();
             }, () => (state.image && state.image.grade) || {}, {
-                canvas, overlay: document.getElementById('maskOverlay'), hint
+                canvas, overlay: document.getElementById('maskOverlay'), hint, app: A
             });
         }
         if (state.tab === 'grade' && window.QF_EditPanel) {
@@ -3759,8 +4155,8 @@
     let exportHeld = false;
     exportBtn.addEventListener('pointerdown', (e) => {
         if (e.button != null && e.button !== 0) return;
-        // 导出中不挂长按：这时候点它是「取消批量」，不该再弹设置面板
-        if (state.exporting) return;
+        // 导出/导入中不挂长按：这时候点它是「取消批量」，不该再弹设置面板
+        if (state.exporting || state.importing) return;
         exportHeld = false;
         clearTimeout(exportHoldTimer);
         exportHoldTimer = setTimeout(() => { exportHeld = true; openExportSheet(); }, 450);
@@ -3770,6 +4166,7 @@
     exportBtn.addEventListener('click', () => {
         clearTimeout(exportHoldTimer);
         if (exportHeld) { exportHeld = false; return; }
+        if (state.importing) { hint('正在导入照片，稍等一下再导出'); return; }
         // 批量导出跑到一半时，再点一次导出 = 停在第 n 张
         if (state.exporting) {
             if (state.batchRunning) {
@@ -3792,7 +4189,14 @@
         const tab = e.target.closest('.tab');
         if (!tab || !tab.dataset.tab) return;
         if (state.page !== 'edit') showPage('edit');
+        // 面板被下滑收起后，用户又去点工具页签，说明要用控件了，自动展开
+        if (document.getElementById('pageEdit').classList.contains('panel-hidden')) {
+            document.getElementById('pageEdit').classList.remove('panel-hidden');
+            if (panel.style.height) panel.style.height = '';
+        }
         render(tab.dataset.tab);
+        // 拼图/切图不是单张成片对比，覆盖层留着会挡住画布且没有意义
+        if (tab.dataset.tab === 'puzzle' || tab.dataset.tab === 'crop') closeSplitCompare();
     });
 
     /* ── 草稿：编辑状态存本机，照片本体由原生沙盒文件恢复。
@@ -3813,7 +4217,7 @@
                 photos: state.images.map((im) => ({
                     name: im.name, stored: (im.file && im.file.__qfsStored) || '',
                     isRaw: !!im.isRaw, ops: im.ops || [], grade: im.grade || null,
-                    cropRatio: im.cropRatio || ''
+                    cropRatio: im.cropRatio || '', view: im._view || null
                 })),
                 current: Math.max(0, state.images.indexOf(state.image)),
                 template: state.template,
@@ -3862,13 +4266,16 @@
                 im.ops = p.ops || [];
                 im.cropRatio = p.cropRatio || '';
                 if (p.grade) im.grade = p.grade;
+                if (p.view) im._view = p.view;
                 ensureImgBase(im);
                 rebuildImageCanvas(im);
                 imgs.push(im);
             }
             if (!imgs.length) return;
+            imgs.forEach((im) => { im.__qfsId = 'im' + (++photoSeq); });
             state.images = imgs;
             state.image = imgs[Math.min(Math.max(0, Number(d.current) || 0), imgs.length - 1)];
+            restoreView(state.image);
             Object.assign(A, { image: state.image, images: state.images });
             if (d.template) { state.template = d.template; A.template = state.template; }
             state.preset = (d.presetFile && (window.QF_PRESETS || []).find((p) => p._fileName === d.presetFile)) || null;
@@ -3915,6 +4322,7 @@
     }
     function showPage(page) {
         if (['home', 'edit', 'mine'].indexOf(page) < 0) page = 'home';
+        if (page !== 'edit') closeSplitCompare();
         if (page !== 'home' && state.page !== page) homePrevPage = state.page || 'home';
         // 离开编辑页要把画布从「只画照片」的取景态还原，否则首页封面会抓到无边框原图
         if (page !== 'edit' && cropEdit) closeCropEdit(true);
@@ -4358,21 +4766,43 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && handleBack()) e.preventDefault();
     });
-    // 把手既能点（三档），也能拖（任意高度）：拖是触屏上最省事的调法
+    // 把手既能点（三档），也能拖（任意高度）：下滑直接收起，上滑展开
+    function setPanelHidden(hidden) {
+        const page = document.getElementById('pageEdit');
+        if (panel.style.height) panel.style.height = '';
+        if (hidden) {
+            page.classList.remove('expanded', 'panel-collapsed');
+            page.classList.add('panel-hidden');
+            hint('面板已下滑收起 · 点把手可展开');
+        } else {
+            page.classList.remove('panel-hidden');
+            hint('面板已恢复');
+        }
+        requestAnimationFrame(() => { renderPreviewSoon(); placeExifBadge(); });
+    }
     let gripJustDragged = false;
     let gripDrag = null;
     const gripEl = document.getElementById('panelGrip');
     gripEl.addEventListener('pointerdown', (e) => {
-        gripDrag = { id: e.pointerId, y: e.clientY, h: panel.getBoundingClientRect().height, moved: false };
+        gripDrag = {
+            id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: Date.now(),
+            vDown: 0, h: panel.getBoundingClientRect().height, moved: false
+        };
         try { gripEl.setPointerCapture(e.pointerId); } catch (_) {}
     });
     gripEl.addEventListener('pointermove', (e) => {
         if (!gripDrag || e.pointerId !== gripDrag.id) return;
+        const now = Date.now();
+        if (e.clientY > gripDrag.lastY) {
+            gripDrag.vDown = (e.clientY - gripDrag.lastY) / Math.max(1, now - gripDrag.lastT);
+        }
+        gripDrag.lastY = e.clientY;
+        gripDrag.lastT = now;
         const dy = gripDrag.y - e.clientY;          // 手指往上 = 面板变高
         if (Math.abs(dy) < 5) return;
         gripDrag.moved = true;
         const page = document.getElementById('pageEdit');
-        page.classList.remove('expanded', 'panel-collapsed');
+        page.classList.remove('expanded', 'panel-collapsed', 'panel-hidden');
         // 上限 60%：再高画布就只剩一条缝，拖拽反而不好用了
         const max = Math.round(window.innerHeight * 0.6);
         const h = Math.max(118, Math.min(max, gripDrag.h + dy));
@@ -4380,11 +4810,16 @@
         gripEl.classList.add('dragging');
         placeExifBadge();
     });
-    const endGrip = () => {
+    const endGrip = (e) => {
         if (!gripDrag) return;
-        gripJustDragged = gripDrag.moved;
+        const g = gripDrag;
+        gripJustDragged = g.moved;
         gripDrag = null;
         gripEl.classList.remove('dragging');
+        // 下滑一段距离或有一个向下的甩动就收起；上滑则展开
+        const down = (e && e.clientY != null ? e.clientY : g.lastY) - g.y;
+        // 上滑不需要额外动作：拖动过程中已经把 inline 高度调大了，松手就保留它
+        if (down > 70 || g.vDown > 0.5) setPanelHidden(true);
         // click 一般紧跟着 pointerup 触发，用它消费掉拖拽标记；
         // 万一没有 click（某些 WebView），400ms 后自己清掉，别吞了下一次点击
         if (gripJustDragged) setTimeout(() => { gripJustDragged = false; }, 400);
@@ -4393,13 +4828,15 @@
     };
     gripEl.addEventListener('pointerup', endGrip);
     gripEl.addEventListener('pointercancel', endGrip);
-    document.getElementById('panelGrip').addEventListener('click', () => {
+    gripEl.addEventListener('click', () => {
         if (gripJustDragged) { gripJustDragged = false; return; }
         const page = document.getElementById('pageEdit');
         const small = window.matchMedia && window.matchMedia('(max-height: 700px)').matches;
         // 手动拖过高度后，三档切换要先把 inline 高度清掉，否则 class 不生效
         if (panel.style.height) panel.style.height = '';
-        if (page.classList.contains('panel-collapsed')) {
+        if (page.classList.contains('panel-hidden')) {
+            setPanelHidden(false);
+        } else if (page.classList.contains('panel-collapsed')) {
             page.classList.remove('panel-collapsed');
             hint('面板已恢复');
         } else if (!small && !page.classList.contains('expanded')) {
@@ -4413,6 +4850,32 @@
         // 面板高度变了，画布跟着变高变矮，浮标也要重新贴
         requestAnimationFrame(() => { renderPreviewSoon(); placeExifBadge(); });
     });
+    // 面板在顶部时，从任意位置（包括滑杆上）向下滑都能收起，像底部抽屉一样。
+    // 横向调参不会被误判：down 只在纵向位移占优时累加。
+    let panelSwipe = null;
+    panel.addEventListener('pointerdown', (e) => {
+        if (appEl.dataset.page !== 'edit' || panel.scrollTop > 2) return;
+        panelSwipe = { id: e.pointerId, y: e.clientY, lastY: e.clientY, lastT: Date.now(),
+            down: 0, vDown: 0 };
+    }, true);
+    panel.addEventListener('pointermove', (e) => {
+        if (!panelSwipe || e.pointerId !== panelSwipe.id) return;
+        const dy = e.clientY - panelSwipe.y;
+        const now = Date.now();
+        if (e.clientY > panelSwipe.lastY) {
+            panelSwipe.vDown = (e.clientY - panelSwipe.lastY) / Math.max(1, now - panelSwipe.lastT);
+        }
+        panelSwipe.lastY = e.clientY;
+        panelSwipe.lastT = now;
+        if (dy < -6) { panelSwipe = null; return; }   // 上滑是滚动内容，不抢
+        panelSwipe.down = Math.max(0, dy);
+    }, true);
+    ['pointerup', 'pointercancel'].forEach((ev) => panel.addEventListener(ev, (e) => {
+        if (!panelSwipe || e.pointerId !== panelSwipe.id) return;
+        const s = panelSwipe;
+        panelSwipe = null;
+        if (panel.scrollTop <= 2 && (s.down > 60 || s.vDown > 0.5)) setPanelHidden(true);
+    }, true));
     // 缩略图只在编辑页露出；此时点它复位缩放/平移，而不是「跳到已经在的页面」
     document.getElementById('hdrThumb').addEventListener('click', () => {
         if (state.page === 'edit') resetView();
@@ -4474,7 +4937,7 @@
         + '<b>联系</b>隐私问题可通过项目 Issues 提出。'));
     document.getElementById('btnAbout').addEventListener('click', () => openLegalModal('关于我们',
         '<b>清框影</b>为摄影爱好者提供最好的边框。照片全程本地处理，不上传、不需要账号。'
-        + '<b>版本</b>0.1.0 · 手机版内测。'
+        + '<b>版本</b>0.1.7 · 手机版内测。'
         + '<b>能力</b>风格墙、调色、拼图与切图、自定义署名与头像、分享码互通。'));
     document.getElementById('btnChangelog').addEventListener('click', () => {
         const list = Array.isArray(window.QF_CHANGELOG) ? window.QF_CHANGELOG : [];
@@ -4514,15 +4977,26 @@
     });
     paintAutoUpdate();
 
+    let checkSeq = 0;
     async function checkUpdateRun(force) {
         if (typeof window.qfsNative.checkUpdate !== 'function') {
             if (force) hint('当前版本不支持检查更新');
             return;
         }
+        // 手动点不要排队：立即重查；旧的那次请求回来时会被序号丢弃，
+        // 否则自动检查联网慢时按钮会像没反应一样。
+        const seq = ++checkSeq;
         const sum = document.getElementById('updateSum');
         if (sum) sum.textContent = '正在检查…';
-        const r = await window.qfsNative.checkUpdate();
-        Store.set(LAST_KEY, String(Date.now()));
+        let r;
+        try {
+            r = (await window.qfsNative.checkUpdate()) || { ok: false, error: '无响应', url: '' };
+        } catch (e) {
+            r = { ok: false, error: String((e && e.message) || e), url: '' };
+        }
+        if (seq !== checkSeq) return;
+        // 失败时不要把「上次检查时间」写掉：否则一次断网就会让自动检查沉默一整天
+        if (r && r.ok) Store.set(LAST_KEY, String(Date.now()));
         if (sum) sum.textContent = r.ok
             ? (r.hasUpdate ? `发现新版本 ${r.latest}` : `已是最新 v${r.current}`)
             : '检查失败 · 可去 Releases 看';
@@ -4543,10 +5017,14 @@
         if (r.ok && r.hasUpdate) {
             if (r.canDownload) acts.push({ label: '更新', primary: true, onClick: async () => {
                 closeStyleModal();
-                showProgress('正在下载更新…', 0);
-                const d = await window.qfsNative.downloadUpdate(r);
+                // 原生下载没有分段进度回调，显示不确定进度而不是卡在 0%
+                showProgress('正在下载更新…');
+                let d;
+                try { d = await window.qfsNative.downloadUpdate(r); }
+                catch (e) { d = { ok: false, error: String((e && e.message) || e) }; }
                 hideProgress();
-                if (d && d.ok) hint('已交给系统安装器，请确认安装');
+                if (d && d.ok) hint(d.mode === 'browser'
+                    ? '已打开发布页，请手动下载安装' : '已交给系统安装器，请确认安装');
                 else hint('更新失败：' + ((d && d.error) || '未知错误'), 4800);
             } });
             else acts.push({ label: '打开 Releases', primary: true, onClick: () => {
@@ -4569,6 +5047,8 @@
     }
     function autoCheckOnBoot() {
         if (autoUpdateMode() !== 'daily') return;
+        // 导出/导入途中不要弹更新框，忙完再补一次检查
+        if (state.exporting || state.importing) { setTimeout(autoCheckOnBoot, 10000); return; }
         const last = Number(Store.get(LAST_KEY, '0')) || 0;
         if (last && Date.now() - last < DAY_MS) return;
         checkUpdateRun(false);
@@ -4576,8 +5056,11 @@
     document.getElementById('btnCheckUpdate').addEventListener('click', () => checkUpdateRun(true));
     setTimeout(autoCheckOnBoot, 1500);
 
-    // 分屏对比：原图与当前效果并排，中线可拖动；与「长按看原图」互不冲突
-    let splitCompare = false, splitAt = 0.5;
+    // 分屏对比：原图与当前效果并排，中线可拖动；与「长按看原图」互不冲突。
+    // 覆盖层必须严格贴住 canvas 的显示框（stage 是 flex 居中，画布可能比 stage 小），
+    // 原图也只画在引擎记录的 _photoRect 里，不能拉伸整张画布——否则对比时原图会被拉变形。
+    let splitCompare = false, splitAt = 0.5, lastCompareSig = '';
+    let splitDrag = false, splitPointer = null;
     const stageEl = document.getElementById('stage');
     const cmpWrap = document.createElement('div');
     cmpWrap.id = 'compareWrap';
@@ -4593,40 +5076,116 @@
         compareOrig.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
         compareHandle.style.left = pct + '%';
     }
+    function syncCompareBox() {
+        if (!cmpWrap || !canvas) return;
+        let left = canvas.offsetLeft, top = canvas.offsetTop;
+        const op = canvas.offsetParent;
+        if (op && op !== stageEl) {
+            const pr = op.getBoundingClientRect(), sr = stageEl.getBoundingClientRect();
+            left += pr.left - sr.left;
+            top += pr.top - sr.top;
+        }
+        cmpWrap.style.left = left + 'px';
+        cmpWrap.style.top = top + 'px';
+        cmpWrap.style.width = canvas.offsetWidth + 'px';
+        cmpWrap.style.height = canvas.offsetHeight + 'px';
+        cmpWrap.style.transformOrigin = 'center center';
+        cmpWrap.style.transform = canvas.style.transform || 'none';
+    }
+    function compareSignature() {
+        const r = A._photoRect;
+        return [
+            state.image && state.image.name, state.image && state.image.srcW, state.image && state.image.srcH,
+            canvas.width, canvas.height, A._canvasBaseW, A._canvasBaseH,
+            r ? [r.x, r.y, r.w, r.h].join(',') : ''
+        ].join('|');
+    }
+    function drawCover(g, img, x, y, w, h, iw, ih) {
+        const k = Math.max(w / Math.max(1, iw), h / Math.max(1, ih));
+        const dw = iw * k, dh = ih * k;
+        g.save();
+        g.beginPath(); g.rect(x, y, w, h); g.clip();
+        g.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+        g.restore();
+    }
+    function drawContain(g, img, x, y, w, h, iw, ih) {
+        const k = Math.min(w / Math.max(1, iw), h / Math.max(1, ih));
+        const dw = iw * k, dh = ih * k;
+        g.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+    }
     function drawCompareOrig() {
-        if (!state.image || !state.image.el || !canvas.width) return;
+        if (!splitCompare || !state.image || !state.image.el || !canvas.width || !canvas.height) return;
+        syncCompareBox();
         compareOrig.width = canvas.width;
         compareOrig.height = canvas.height;
         const g = compareOrig.getContext('2d');
         g.clearRect(0, 0, compareOrig.width, compareOrig.height);
-        g.drawImage(state.image.el, 0, 0, compareOrig.width, compareOrig.height);
+        const img = state.image.el;
+        const iw = img.naturalWidth || img.width || 0;
+        const ih = img.naturalHeight || img.height || 0;
+        if (!iw || !ih) return;
+        const baseW = Math.max(1, A._canvasBaseW || canvas.width);
+        const baseH = Math.max(1, A._canvasBaseH || canvas.height);
+        const sx = compareOrig.width / baseW, sy = compareOrig.height / baseH;
+        const r = A._photoRect;
+        if (r && r.w > 0 && r.h > 0) {
+            drawCover(g, img, r.x * sx, r.y * sy, r.w * sx, r.h * sy, iw, ih);
+        } else {
+            drawContain(g, img, 0, 0, compareOrig.width, compareOrig.height, iw, ih);
+        }
         applySplit();
+        lastCompareSig = compareSignature();
     }
+    function refreshSplitCompare() {
+        if (!splitCompare) return;
+        syncCompareBox();
+        if (compareSignature() !== lastCompareSig) drawCompareOrig();
+    }
+    window.__qfSyncCompareBox = syncCompareBox;
+    window.__qfRefreshCompare = refreshSplitCompare;
     function closeSplitCompare() {
         if (!splitCompare) return;
+        if (splitDrag) endSplit();
         splitCompare = false;
         cmpWrap.hidden = true;
         cmpBtn.classList.remove('active');
+        lastCompareSig = '';
     }
     cmpBtn.addEventListener('click', () => {
+        if (!state.image) { hint('先导入照片'); return; }
         splitCompare = !splitCompare;
         cmpWrap.hidden = !splitCompare;
         cmpBtn.classList.toggle('active', splitCompare);
         if (splitCompare) { drawCompareOrig(); hint('拖动中线对比原图与效果'); }
+        else { lastCompareSig = ''; }
     });
-    let splitDrag = false;
-    compareHandle.addEventListener('pointerdown', (e) => {
-        splitDrag = true;
-        try { compareHandle.setPointerCapture(e.pointerId); } catch (_) {}
-        e.stopPropagation();
-    });
-    compareHandle.addEventListener('pointermove', (e) => {
-        if (!splitDrag) return;
+    function moveSplit(e) {
+        if (!splitDrag || (splitPointer != null && e.pointerId !== splitPointer)) return;
         const r = cmpWrap.getBoundingClientRect();
         splitAt = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
         applySplit();
+    }
+    function endSplit(e) {
+        if (splitPointer != null && e && e.pointerId !== splitPointer) return;
+        splitDrag = false;
+        splitPointer = null;
+        window.removeEventListener('pointermove', moveSplit);
+        window.removeEventListener('pointerup', endSplit);
+        window.removeEventListener('pointercancel', endSplit);
+    }
+    compareHandle.addEventListener('pointerdown', (e) => {
+        if (!splitCompare) return;
+        splitDrag = true;
+        splitPointer = e.pointerId;
+        try { compareHandle.setPointerCapture(e.pointerId); } catch (_) {}
+        // 用 window 级监听兜底：某些 WebView 里 setPointerCapture 对透明窄条不稳定
+        window.addEventListener('pointermove', moveSplit);
+        window.addEventListener('pointerup', endSplit);
+        window.addEventListener('pointercancel', endSplit);
+        e.preventDefault();
+        e.stopPropagation();
     });
-    ['pointerup', 'pointercancel'].forEach((ev) => compareHandle.addEventListener(ev, () => { splitDrag = false; }));
+    window.addEventListener('resize', () => { if (splitCompare) refreshSplitCompare(); });
 
     // 用户头像：加载本机头像，换头像后重绘预览（引擎读 window.__qfsAvatarImg）
     if (window.QF_Avatar) window.QF_Avatar.bind({ onChange: () => renderPreview(true), hint });
@@ -4643,9 +5202,15 @@
         if (document.hidden) {
             saveDraft();
             if (state.exporting) state.exportInterrupted = true;
-        } else if (state.exportInterrupted && state.exporting) {
-            state.exportInterrupted = false;
-            hint('刚才切到后台，导出可能已暂停；请保持在前台直到完成', 6000);
+        } else {
+            // 系统会在切后台时自动释放 Wake Lock；回到前台且还在导出就重新申请
+            if (state.exporting) acquireWakeLock();
+            if (state.exportInterrupted && state.exporting) {
+                state.exportInterrupted = false;
+                hint('刚才切到后台，导出可能已暂停；请保持在前台直到完成', 6000);
+            } else {
+                state.exportInterrupted = false;
+            }
         }
     });
     window.addEventListener('pagehide', saveDraft);

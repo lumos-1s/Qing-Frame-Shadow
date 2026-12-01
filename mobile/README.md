@@ -36,8 +36,27 @@ cd mobile && npx cap open android     # 需要 Android Studio
 cd mobile && npx cap open ios         # 需要 macOS + Xcode
 ```
 
+### 本机直接出 Android 安装包
+
+```powershell
+# 先同步 Web 资产，再编译（本机需要 JDK 21 + Android SDK 36）
+npm --prefix mobile run cap:sync
+powershell -ExecutionPolicy Bypass -File tools/build-mobile-apk.ps1
+# 产物默认复制到桌面：qingframe-mobile.apk
+```
+
+安装到手机：把 APK 拷到手机，在文件管理器里点开安装（需允许「安装未知应用」）；
+或数据线连接 + USB 调试后用 `adb install -r qingframe-mobile.apk`。
+
+> iOS 包必须在 macOS + Xcode 上构建，Windows 只能准备代码。
+
 ## 规则
 
-1. `mobile/www/js/` 里的引擎文件**只能由同步脚本生成**，不要直接改；要改算法请改 `src/renderer/js/`，再跑 `npm run mobile:sync`。
+开发/验证/打包的权威顺序见 [`EXECUTION_INDEX.md`](./EXECUTION_INDEX.md)，改代码前先看它。
+
+1. `mobile/www/js/` 里的引擎文件**只能由同步脚本生成**，不要直接改；要改算法请改 `src/renderer/js/`，再跑 `npm run mobile:sync`。（例外：`js/boot.js` 是手机 UI 的启动器，手写维护。）
 2. 手机 UI 只写在 `mobile/www/css/mobile.css` 和 `mobile/www/js/mobile.js`，与桌面 `style.css` 分叉。
 3. 第一版不引入 AI / 纸刊 / 样式云同步；RAW 支持见根目录 `MOBILE_PLAN.md` 第 4.3 节。
+4. 选图后立即复制进沙盒 `CACHE/qfspick_*`（iOS 的 file input 是临时文件）；草稿 / 收藏 / 自建风格同时镜像到 Capacitor Preferences，退出前落盘。
+5. 导出走 `canvas.toBlob` → Blob → 原生文件；`CACHE` 里的中间文件在分享结束 / 取消后清理。
+6. Android 返回键在 `MainActivity.onBackPressed()` 里转交 `window.QF_MOBILE_BACK()`；「存相册」通过本地 `QfsAlbum` 插件直写 MediaStore / Photos，失败退回系统分享。

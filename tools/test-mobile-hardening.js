@@ -55,6 +55,20 @@ app.whenReady().then(async () => {
     check(!/user-scalable=no/.test(html) && /js\/boot\.js/.test(html),
         '允许系统缩放且启动器在 CSP 下可加载', '');
 
+    // 版本一致性：build.gradle 曾是 1.0 而 JS 写 0.1.0，检查更新因此永远说「已是最新」
+    const pkg = JSON.parse(read('mobile/package.json'));
+    const vj = JSON.parse(read('mobile/version.json'));
+    const gradleSrc = read('mobile/android/app/build.gradle');
+    const nativeSrc = read('mobile/www/js/native.js');
+    const appVer = String(pkg.version || '').replace(/-mobile$/, '');
+    const gVer = (gradleSrc.match(/versionName\s+"([^"]+)"/) || [])[1] || '';
+    const gCode = Number((gradleSrc.match(/versionCode\s+(\d+)/) || [])[1]);
+    const jsVer = (nativeSrc.match(/const APP_VERSION\s*=\s*'([^']+)'/) || [])[1] || '';
+    check(vj.version === appVer && gVer === appVer && jsVer === appVer
+        && Number(vj.versionCode) === gCode && gCode > 0,
+    '四个版本源一致（package / gradle / native.js / version.json）',
+    JSON.stringify({ appVer, gVer, jsVer, manifest: vj.version, code: gCode }));
+
     // ── 运行时 ──────────────────────────────────────────────────
     const win = new BrowserWindow({
         width: 420, height: 860, show: false,
@@ -115,6 +129,326 @@ app.whenReady().then(async () => {
     })()`);
     check(!numeric.noSlider && numeric.changedDiff && numeric.restoredSame,
         '调色数值级回归：改参数生效、撤销可还原', JSON.stringify(numeric));
+
+    // 操作历史：跳到过去某步后，当前状态与原有未来都不能丢（否则重做直接断链）
+    await win.loadURL('http://127.0.0.1:4173/');
+    for (let i = 0; i < 100; i++) {
+        if (await win.webContents.executeJavaScript('!!window.QF_MOBILE_READY')) break;
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    const history = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300;
+        cv.getContext('2d').fillRect(0, 0, 400, 300);
+        cv.naturalWidth = 400; cv.naturalHeight = 300; cv.complete = true;
+        window.qfsNative.pickImages = async () => [{ el: cv, name: 'history.png', w: 400, h: 300, grade: null }];
+        document.getElementById('btnPick').click();
+        await wait(500);
+        document.querySelector('[data-tab="style"]').click();
+        await wait(200);
+        const name = () => String(window.App.template.templateName || '');
+        const names = [];
+        for (const idx of [0, 1, 2]) {
+            const card = document.querySelector('[data-preset="' + idx + '"]');
+            if (card) card.click();
+            await wait(300);
+            names.push(name());
+        }
+        const beforeUndo = name();
+        document.getElementById('btnUndo').click();
+        await wait(300);
+        const afterUndo = name();
+        const btn = document.getElementById('btnUndo');
+        btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 77, button: 0 }));
+        await wait(650);
+        btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 77, button: 0 }));
+        const modal = document.getElementById('styleModal');
+        const items = modal ? modal.querySelectorAll('[data-hist-undo]') : [];
+        // DOM 顺序是「新→旧」，最后一项才是最早的快照
+        if (items.length) items[items.length - 1].click();
+        await wait(350);
+        const afterJump = name();
+        const redos = [];
+        for (let k = 0; k < 3; k++) {
+            const rb = document.getElementById('btnRedo');
+            if (!rb || rb.disabled) break;
+            rb.click();
+            await wait(300);
+            redos.push(name());
+        }
+        return { names, beforeUndo, afterUndo, items: items.length, afterJump, redos };
+    })()`);
+    // 撤销一次后历史里还剩「初始 / 第一张预设」两步；跳到最早一步后应能重做三步回到原状态
+    check(history.items >= 2 && history.afterJump !== history.afterUndo
+        && history.redos.length === 3 && history.redos[2] === history.beforeUndo,
+    '操作历史可跳到任意步骤且重做链不丢', JSON.stringify(history));
+
+    // 分屏对比：覆盖层要贴合真实画布，切到拼图/切图或离开编辑页要自动收起
+    const split = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="style"]').click();
+        await wait(250);
+        const btn = document.getElementById('btnSplitCompare');
+        if (btn) btn.click();
+        await wait(300);
+        const wrap = document.getElementById('compareWrap');
+        const cv = document.getElementById('previewCanvas');
+        const orig = document.getElementById('compareOrig');
+        const opened = !!wrap && !wrap.hidden;
+        const boxMatch = !!wrap && Math.abs(parseFloat(wrap.style.width) - cv.offsetWidth) < 1
+            && Math.abs(parseFloat(wrap.style.height) - cv.offsetHeight) < 1;
+        const samePixels = !!orig && orig.width === cv.width && orig.height === cv.height;
+        const clipped = !!orig && /inset/.test(orig.style.clipPath || '');
+        document.querySelector('[data-tab="crop"]').click();
+        await wait(250);
+        const closedOnCrop = !wrap || wrap.hidden;
+        document.querySelector('[data-tab="style"]').click();
+        await wait(200);
+        if (btn) btn.click();
+        await wait(200);
+        document.querySelector('#tabbar [data-page="home"]').click();
+        await wait(200);
+        const closedOnHome = !wrap || wrap.hidden;
+        return { opened, boxMatch, samePixels, clipped, closedOnCrop, closedOnHome };
+    })()`);
+    check(split.opened && split.boxMatch && split.samePixels && split.clipped
+        && split.closedOnCrop && split.closedOnHome,
+    '分屏对比贴合画布且离开编辑页自动收起', JSON.stringify(split));
+
+    // 真机手感回归：版式滑块双击复位 + 拼图单格缩放（滑杆和双指）
+    const touch = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="edit"]').click();
+        await wait(250);
+        const el = document.querySelector('#pageEdit input[data-ctl][type="range"]');
+        if (!el) return { noCtl: true };
+        const def = el.dataset.reset;
+        el.value = String(def === el.max ? el.min : el.max);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(100);
+        const changed = el.value;
+        const tap = () => {
+            el.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, cancelable:true, pointerId:31, pointerType:'touch', button:0}));
+            el.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, cancelable:true, pointerId:31, pointerType:'touch', button:0}));
+        };
+        tap(); await wait(110); tap(); await wait(180);
+        const reset = el.value;
+
+        document.querySelector('[data-tab="puzzle"]').click();
+        await wait(320);
+        const cell = document.querySelector('[data-slot="0"]');
+        if (cell) cell.click();
+        await wait(200);
+        const zi = document.getElementById('slotZoom');
+        if (!zi) return { noSlotZoom: true, changed, reset, def };
+        const active = () => Number((document.querySelector('[data-slot].active') || {}).dataset.slot || 0);
+        const zoomOf = (i) => {
+            const pz = window.App.template.puzzle || {};
+            const sc = (pz.slots || [])[i] || {};
+            return sc.zoom == null ? 100 : sc.zoom;
+        };
+        zi.value = '200';
+        zi.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(200);
+        const idx = active(), beforePinch = zoomOf(idx);
+        const cv = document.getElementById('previewCanvas');
+        const r = cv.getBoundingClientRect();
+        const pe = (type, id, x, y) => cv.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:id, pointerType:'touch', button:0, clientX:x, clientY:y}));
+        pe('pointerdown', 41, r.left + 100, r.top + 100);
+        pe('pointerdown', 42, r.left + 200, r.top + 100);
+        pe('pointermove', 42, r.left + 320, r.top + 100);
+        await wait(260);
+        const afterPinch = zoomOf(idx);
+        pe('pointerup', 42, r.left + 320, r.top + 100);
+        pe('pointerup', 41, r.left + 100, r.top + 100);
+        await wait(200);
+        return { changed, reset, def, beforePinch, afterPinch,
+            slider: zi.value, idx };
+    })()`);
+    check(!touch.noCtl && touch.changed !== touch.reset && touch.reset === touch.def,
+        '双击复位对版式滑块生效', JSON.stringify(touch));
+    check(!touch.noSlotZoom && touch.beforePinch === 200 && touch.afterPinch > 200
+        && touch.slider === String(touch.afterPinch),
+    '拼图选中格可用滑杆与双指独立缩放', JSON.stringify(touch));
+
+    // 纵向滑屏误触：手指压在滑块上往下滚，值必须还原，不能改参数
+    const scrollGuard = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="grade"]').click();
+        await wait(250);
+        const el = document.querySelector('[data-grade="exp"]');
+        if (!el) return { noSlider: true };
+        const start = el.value;
+        const startGrade = (window.App.image && window.App.image.grade && window.App.image.grade.exp) || 0;
+        const r = el.getBoundingClientRect();
+        const pe = (type, x, y) => el.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:51, pointerType:'touch', button:0, clientX:x, clientY:y}));
+        pe('pointerdown', r.left + 10, r.top + 10);
+        // 模拟原生按下先把滑块挪到手指位置
+        el.value = '2';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(40);
+        pe('pointermove', r.left + 12, r.top + 70);
+        await wait(80);
+        pe('pointerup', r.left + 12, r.top + 70);
+        await wait(120);
+        const collapsed = document.getElementById('pageEdit').classList.contains('panel-hidden');
+        // 这一下足够长，会顺手收起面板；测试后面还要用控件，先恢复
+        document.getElementById('pageEdit').classList.remove('panel-hidden');
+        return { start, after: el.value, startGrade, collapsed,
+            grade: (window.App.image.grade || {}).exp,
+            touchAction: getComputedStyle(el).touchAction };
+    })()`);
+    check(!scrollGuard.noSlider && scrollGuard.after === scrollGuard.start
+        && Number(scrollGuard.grade) === Number(scrollGuard.startGrade)
+        && scrollGuard.touchAction === 'pan-y',
+    '纵向滑屏经过滑块不误调参数', JSON.stringify(scrollGuard));
+
+    // 调过滑杆后在画布上滑动，不能再顺手改这根滑杆
+    const canvasSlider = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="grade"]').click();
+        await wait(200);
+        const exp = document.querySelector('[data-grade="exp"]');
+        exp.value = '1.4';
+        exp.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(150);
+        const before = exp.value;
+        const cv = document.getElementById('previewCanvas');
+        const r = cv.getBoundingClientRect();
+        const pe = (type, x, y) => cv.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:73, pointerType:'touch', button:0, clientX:x, clientY:y}));
+        pe('pointerdown', r.left + r.width / 2, r.top + r.height / 2);
+        pe('pointermove', r.left + r.width / 2 + 90, r.top + r.height / 2);
+        pe('pointerup', r.left + r.width / 2 + 90, r.top + r.height / 2);
+        await wait(200);
+        return { before, after: exp.value };
+    })()`);
+    check(canvasSlider.before === canvasSlider.after,
+        '画布上滑动不会改动刚调过的滑杆', JSON.stringify(canvasSlider));
+
+    // 每张照片的调色/撤销必须隔离：A 改过的参数不会被撤销写到 B 上
+    const photoIsolation = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const mk = (name, color) => {
+            const cv = document.createElement('canvas'); cv.width = 400; cv.height = 300;
+            cv.getContext('2d').fillStyle = color; cv.getContext('2d').fillRect(0, 0, 400, 300);
+            cv.naturalWidth = 400; cv.naturalHeight = 300; cv.complete = true;
+            return { el: cv, name, w: 400, h: 300, grade: null };
+        };
+        window.qfsNative.pickImages = async () => [mk('isoA.jpg', '#347'), mk('isoB.jpg', '#743')];
+        document.getElementById('btnPick').click();
+        await wait(600);
+        document.querySelector('[data-tab="grade"]').click();
+        await wait(200);
+        const pick = async (i) => {
+            const b = document.querySelector('[data-current="' + i + '"]');
+            if (b) b.click();
+            await wait(220);
+            return document.querySelector('[data-grade="exp"]');
+        };
+        const a0 = await pick(0);
+        a0.value = '2';
+        a0.dispatchEvent(new Event('input', { bubbles: true }));
+        await wait(220);
+        const aVal = Number((window.App.images[0].grade || {}).exp || 0);
+        const b0 = await pick(1);
+        const bVal = Number((window.App.images[1].grade || {}).exp || 0);
+        const ub = document.getElementById('btnUndo');
+        ub.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerId:74, button:0}));
+        await wait(40);
+        ub.dispatchEvent(new PointerEvent('pointerup', {bubbles:true, pointerId:74, button:0}));
+        ub.click();
+        await wait(250);
+        const bAfterUndo = Number((window.App.images[1].grade || {}).exp || 0);
+        await pick(0);
+        const aAfter = Number((window.App.images[0].grade || {}).exp || 0);
+        return { aVal, bVal, bAfterUndo, aAfter };
+    })()`);
+    check(photoIsolation.aVal === 2 && photoIsolation.bVal === 0
+        && photoIsolation.bAfterUndo === 0 && photoIsolation.aAfter === 2,
+    '照片间的调色与撤销互相隔离', JSON.stringify(photoIsolation));
+
+    // 每张照片记住自己的预览缩放/平移
+    const viewMemory = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const cv = document.getElementById('previewCanvas');
+        const pick = async (i) => {
+            const b = document.querySelector('[data-current="' + i + '"]');
+            if (b) b.click();
+            await wait(220);
+        };
+        await pick(0);
+        const r = cv.getBoundingClientRect();
+        const pe = (type, id, x, y) => cv.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:id, pointerType:'touch', button:0, clientX:x, clientY:y}));
+        pe('pointerdown', 80, r.left + r.width / 2 - 40, r.top + r.height / 2);
+        pe('pointerdown', 81, r.left + r.width / 2 + 40, r.top + r.height / 2);
+        pe('pointermove', 81, r.left + r.width / 2 + 110, r.top + r.height / 2);
+        await wait(120);
+        const zoomed = cv.style.transform;
+        pe('pointerup', 81, r.left + r.width / 2 + 110, r.top + r.height / 2);
+        pe('pointerup', 80, r.left + r.width / 2 - 40, r.top + r.height / 2);
+        await pick(1);
+        const other = cv.style.transform;
+        await pick(0);
+        return { zoomed, other, restored: cv.style.transform };
+    })()`);
+    check(/scale\(1\./.test(viewMemory.zoomed) && viewMemory.other === 'translate(0px, 0px) scale(1)'
+        && viewMemory.restored === viewMemory.zoomed,
+    '照片各自记住预览缩放', JSON.stringify(viewMemory));
+
+    // 下滑把手收起面板，再点把手恢复
+    const sheet = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="style"]').click();
+        await wait(200);
+        const grip = document.getElementById('panelGrip');
+        const r = grip.getBoundingClientRect();
+        const pe = (type, y) => grip.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:61, pointerType:'touch', button:0,
+             clientX:r.left + 20, clientY:y}));
+        pe('pointerdown', r.top + 10);
+        pe('pointermove', r.top + 100);
+        pe('pointerup', r.top + 100);
+        await wait(220);
+        const page = document.getElementById('pageEdit');
+        const hidden = page.classList.contains('panel-hidden');
+        const h = document.getElementById('panel').getBoundingClientRect().height;
+        grip.click();                 // 这一下被「刚拖过」消费
+        await wait(60);
+        const stillHidden = page.classList.contains('panel-hidden');
+        await wait(450);
+        grip.click();                 // 再点一次恢复
+        await wait(120);
+        return { hidden, h, stillHidden, restored: !page.classList.contains('panel-hidden') };
+    })()`);
+    check(sheet.hidden && sheet.h < 6 && sheet.stillHidden && sheet.restored,
+        '下滑把手可收起面板，点把手可恢复', JSON.stringify(sheet));
+
+    // 从滑杆区域本身向下滑，也要收起参数面板，且不能改参数
+    const sheetSlider = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="grade"]').click();
+        await wait(250);
+        const el = document.querySelector('[data-grade="exp"]');
+        const before = el.value;
+        const r = el.getBoundingClientRect();
+        const pe = (type, y) => el.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:62, pointerType:'touch', button:0,
+             clientX:r.left + 12, clientY:y}));
+        pe('pointerdown', r.top + 10);
+        pe('pointermove', r.top + 110);
+        pe('pointerup', r.top + 110);
+        await wait(180);
+        const hidden = document.getElementById('pageEdit').classList.contains('panel-hidden');
+        const after = el.value;
+        document.getElementById('pageEdit').classList.remove('panel-hidden');
+        return { hidden, before, after, grade: (window.App.image.grade || {}).exp };
+    })()`);
+    check(sheetSlider.hidden && sheetSlider.after === sheetSlider.before,
+        '从滑杆区域下滑可收起参数面板且不改参数', JSON.stringify(sheetSlider));
 
     // 照片上限：一次塞 20 张，只应留下 16 张
     const capped = await win.webContents.executeJavaScript(`(async () => {
@@ -295,6 +629,39 @@ app.whenReady().then(async () => {
         && /发现新版本/.test(updater.sum),
         '手动检查更新入口可用且不自动联网', JSON.stringify(updater));
 
+    // 导入未结束时点导出，不能并发踩画布
+    const busyGuard = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const origPick = window.qfsNative.pickImages;
+        const origAlbum = window.qfsNative.saveToAlbum;
+        window.qfsNative.pickImages = () => new Promise(r => setTimeout(() => r([]), 700));
+        let saves = 0;
+        window.qfsNative.saveToAlbum = async () => { saves++; return { ok:true }; };
+        document.getElementById('btnPick').click();
+        await wait(60);
+        document.getElementById('btnExport').click();
+        await wait(160);
+        const hintText = document.getElementById('toast').textContent || '';
+        await wait(800);
+        window.qfsNative.pickImages = origPick;
+        window.qfsNative.saveToAlbum = origAlbum;
+        return { saves, hintText };
+    })()`);
+    check(busyGuard.saves === 0,
+        '导入过程中点导出被拦住', JSON.stringify(busyGuard));
+
+    // 快照必须绑定照片；这里用源码级断言钉住防回归
+    const mobileSrc = read('mobile/www/js/mobile.js');
+    const nativeSrc2 = read('mobile/www/js/native.js');
+    check(/i:\s*photoKey\(state\.image\)/.test(mobileSrc)
+        && /sameImage\s*=\s*!!state\.image/.test(mobileSrc)
+        && /async function deliverExport\(data, filename, album\)/.test(mobileSrc)
+        && /function exportCap\(\)/.test(read('mobile/www/js/fullres.js'))
+        && /panelBaselinePush = true/.test(mobileSrc)
+        && /pendingRedoClear/.test(mobileSrc)
+        && /pickInFlight/.test(nativeSrc2),
+    '撤销快照绑定照片且选图请求互斥', '');
+
     check(errors.length === 0, '加固流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     // ── 自由文字坐标口径回归 ──────────────────────────────────────
@@ -402,6 +769,8 @@ app.whenReady().then(async () => {
             const add = document.querySelector('[data-mask-type="linear"]');
             if (add) add.click();
             await wait(220);
+            out.maskHint = (document.querySelector('.mask-hint') || {}).textContent || '';
+            out.maskToast = document.getElementById('toast').textContent || '';
             out.paramRows = document.querySelectorAll('[data-mask-p]').length;
             const ex = document.querySelector('[data-mask-p="exp"]');
             if (ex) { ex.value = '1.5'; ex.dispatchEvent(new Event('input', { bubbles: true })); await wait(180); }
@@ -409,17 +778,27 @@ app.whenReady().then(async () => {
             out.maskExp = out.maskExp && out.maskExp.exp;
             out.overlay = !document.getElementById('maskOverlay').hidden;
             // 苹果卡 / 联名水印：按预设显隐 + 写入
-            const apply = async (idx) => {
+            const apply = async (name) => {
+                // 预设数组是并发读文件得到的，顺序不固定；按名字找，别用硬编码下标
+                const idx = (window.QF_PRESETS || []).findIndex(
+                    (p) => p.templateName === name || p._fileName === name);
                 document.querySelector('[data-tab="style"]').click();
-                await wait(180);
-                const card = document.querySelector('[data-preset="' + idx + '"]')
-                    || Array.from(document.querySelectorAll('[data-style]')).find(x => Number(x.dataset.style) === idx);
-                if (card) card.click(); else window.App.applyPreset(window.QF_PRESETS[idx]);
-                await wait(420);
+                await wait(250);
+                const fav = document.querySelector('[data-fav-toggle]');
+                if (fav && fav.classList.contains('on')) { fav.click(); await wait(220); }
+                const q = document.querySelector('#styleQuery');
+                if (q && q.value) {
+                    q.value = '';
+                    q.dispatchEvent(new Event('input', { bubbles: true }));
+                    await wait(220);
+                }
+                const card = idx >= 0 ? document.querySelector('[data-preset="' + idx + '"]') : null;
+                if (card) card.click();
+                await wait(550);
                 document.querySelector('[data-tab="edit"]').click();
-                await wait(160);
+                await wait(350);
                 document.querySelector('[data-edit-sub="text"]').click();
-                await wait(300);
+                await wait(500);
             };
             const groups = () => Array.from(document.querySelectorAll('.ctl-group summary'))
                 .map(x => x.textContent.trim());
@@ -429,15 +808,15 @@ app.whenReady().then(async () => {
                 el.value = v; el.dispatchEvent(new Event('input', { bubbles: true }));
                 await wait(180);
             };
-            await apply(83);
+            await apply('苹果信息卡');
             out.appleShown = groups().indexOf('苹果信息卡') >= 0;
             await setFirstText('2026 自定义日期');
             out.appleDate = window.App.template.appleCard && window.App.template.appleCard.dateText;
-            await apply(76);
+            await apply('联名水印');
             out.xmShown = groups().indexOf('联名水印') >= 0;
             await setFirstText('QF TEST BRAND');
             out.xmBrand = window.App.template.xmLeica && window.App.template.xmLeica.brandText;
-            await apply(46);
+            await apply('极简细线');
             out.hiddenAfter = groups().indexOf('苹果信息卡') < 0 && groups().indexOf('联名水印') < 0;
         } catch (e) { out.err = String(e && e.stack || e); }
         return out;
@@ -449,11 +828,53 @@ app.whenReady().then(async () => {
         '混色器/点颜色/蒙版参数均能写回并重绘',
         JSON.stringify({ mixR: ui.mixR, hue: ui.hue, rows: ui.paramRows,
             exp: ui.maskExp, overlay: ui.overlay }));
+    check(/拖/.test(ui.maskHint) && /渐变/.test(ui.maskToast),
+        '线性蒙版有拖拽提示', JSON.stringify({ hint: ui.maskHint, toast: ui.maskToast }));
     check(ui.appleShown && ui.appleDate === '2026 自定义日期' && ui.xmShown
         && ui.xmBrand === 'QF TEST BRAND' && ui.hiddenAfter,
         '苹果信息卡/联名水印可编辑且按风格显隐',
         JSON.stringify({ apple: ui.appleShown, date: ui.appleDate, xm: ui.xmShown,
             brand: ui.xmBrand, hidden: ui.hiddenAfter }));
+
+    // 蒙版坐标必须按「照片矩形」归一化，不能按整张画布（带边框时会整体偏移）
+    const maskAlign = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        document.querySelector('[data-tab="grade"]').click();
+        await wait(300);
+        const add = document.querySelector('[data-mask-type="radial"]');
+        if (!add) return { err: 'no-mask-type' };
+        add.click();
+        await wait(180);
+        const A = window.App, pr = A._photoRect;
+        if (!pr) return { err: 'no-photo-rect' };
+        const cv = document.getElementById('previewCanvas');
+        const r = cv.getBoundingClientRect();
+        const bw = A._canvasBaseW || cv.width, bh = A._canvasBaseH || cv.height;
+        const at = (fx, fy) => ({
+            x: r.left + (pr.x + fx * pr.w) / bw * r.width,
+            y: r.top + (pr.y + fy * pr.h) / bh * r.height
+        });
+        const p1 = at(0.25, 0.25), p2 = at(0.75, 0.75);
+        const pe = (type, p) => cv.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:75, pointerType:'touch', button:0, clientX:p.x, clientY:p.y}));
+        pe('pointerdown', p1); pe('pointermove', p2); pe('pointerup', p2);
+        await wait(250);
+        const masks = ((A.image.grade || {}).masks || []);
+        const madeCx = Number(((masks[masks.length - 1] || {}).shape || {}).cx);
+        // 再抓已有椭圆内部拖一下：必须修改它，而不是新建第二个
+        const q1 = at(0.5, 0.5), q2 = at(0.6, 0.5);
+        pe('pointerdown', q1); pe('pointermove', q2); pe('pointerup', q2);
+        await wait(250);
+        const after = ((A.image.grade || {}).masks || []);
+        const last = after[after.length - 1] || {};
+        const s = last.shape || {};
+        return { cx: Number(s.cx), cy: Number(s.cy), rx: Number(s.rx), ry: Number(s.ry),
+            len: after.length, type: last.type, madeCx,
+            tab: (document.querySelector('#tabs .tab.active') || {}).dataset.tab };
+    })()`);
+    check(!maskAlign.err && Math.abs(maskAlign.cx - 0.6) < 0.03
+        && Math.abs(maskAlign.madeCx - 0.5) < 0.03 && maskAlign.len === 2,
+    '蒙版选区按照片定位且可二次拖动', JSON.stringify(maskAlign));
     // swiftshader 下的 WebGL 性能提示（ReadPixels stall）不是脚本错误，
     // 混色器首次初始化 WebGL 时必然出现，单独过滤掉。
     const uiErrors = errors.slice(uiErrBase).filter((x) => !/GL Driver Message|GPU stall|WebGL/i.test(x));

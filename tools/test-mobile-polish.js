@@ -2,6 +2,7 @@
 // 手机版细节打磨专项：弹层滚动条/高度、摘要同步、入口筛选、分级重置、返回键。
 // 用法：node tools/run-electron.js tools/test-mobile-polish.js
 const path = require('path');
+const fs = require('fs');
 const { app, BrowserWindow } = require('electron');
 
 process.stdout.on('error', () => {});
@@ -263,9 +264,12 @@ app.whenReady().then(async () => {
     check(!r.err && r.cardMax !== 'none' && r.btnInView && r.listScrolls,
         '长弹层：内容可滚且底部按钮留在屏内',
         JSON.stringify({ max: r.cardMax, inView: r.btnInView, scrolls: r.listScrolls, err: r.err }));
-    check(!r.err && r.clVersion === '0.1.0 · 手机版',
+    const mobilePkg = JSON.parse(fs.readFileSync(
+        path.join(__dirname, '..', 'mobile', 'package.json'), 'utf8'));
+    const wantVer = String(mobilePkg.version || '').replace(/-mobile$/, '') + ' · 手机版';
+    check(!r.err && r.clVersion === wantVer,
         '更新日志版本号与包版本对齐',
-        JSON.stringify({ version: r.clVersion, err: r.err }));
+        JSON.stringify({ version: r.clVersion, wantVer, err: r.err }));
     check(!r.err && /WEBP/.test(r.webpSum || '') && /P3/.test(r.p3Sum || '') && /P3/.test(r.p3Hint || ''),
         '导出偏好：我的页摘要与弹层提示同步',
         JSON.stringify({ webp: r.webpSum, p3: r.p3Sum, hint: r.p3Hint, err: r.err }));

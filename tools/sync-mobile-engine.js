@@ -16,6 +16,7 @@ const CHECK = process.argv.includes('--check');
 const JS_FILES = [
     'engine.js',
     'engine-styles.js',
+    'app-ai-layers.js',
     'presets.js',
     'style-caps.js',
     'style-params.js',
@@ -89,8 +90,10 @@ for (const [from, to] of PAIRS) {
 // 预设 JSON 随包内置（封面图较大，第一版不复制）
 const presetSrc = path.join(ROOT, 'shared', 'presets');
 const presetDst = path.join(MOBILE, 'presets');
+const srcPresetNames = new Set();
 if (fs.existsSync(presetSrc)) {
     for (const name of fs.readdirSync(presetSrc).filter((n) => n.endsWith('.json'))) {
+        srcPresetNames.add(name);
         const from = path.join(presetSrc, name);
         const to = path.join(presetDst, name);
         if (fs.existsSync(to) && md5(from) === md5(to)) continue;
@@ -101,6 +104,19 @@ if (fs.existsSync(presetSrc)) {
         }
         fs.mkdirSync(presetDst, { recursive: true });
         fs.copyFileSync(from, to);
+    }
+}
+// 删掉的边框不能只从桌面消失：手机端目录是生成物，多出来的 JSON 一律清掉。
+if (fs.existsSync(presetDst)) {
+    for (const name of fs.readdirSync(presetDst).filter((n) => n.endsWith('.json'))) {
+        if (srcPresetNames.has(name)) continue;
+        if (CHECK) {
+            console.error(`[sync-mobile-engine] 手机端有真源里不存在的预设: ${name}`);
+            bad++;
+            continue;
+        }
+        fs.unlinkSync(path.join(presetDst, name));
+        console.log(`[sync-mobile-engine] 删除过期预设 ${name}`);
     }
 }
 
@@ -148,6 +164,24 @@ if (fs.existsSync(presetSrc)) {
     }
 }
 
+// 手机版版本清单：mobile/version.json 是发布到 GitHub 的远端清单（含 APK 的 SHA-512）。
+// 内置到 APK 的那份必须把 sha512 清空：APK 的哈希写进 APK 本身是循环依赖，
+// 永远对不上；App 只从远端读校验值，本地副本仅作版本基线。
+{
+    const from = path.join(ROOT, 'mobile', 'version.json');
+    const to = path.join(MOBILE, 'version.json');
+    if (fs.existsSync(from)) {
+        const remote = JSON.parse(fs.readFileSync(from, 'utf8'));
+        remote.sha512 = '';
+        const text = JSON.stringify(remote, null, 2) + '\n';
+        const cur = fs.existsSync(to) ? fs.readFileSync(to, 'utf8') : '';
+        if (cur !== text) {
+            if (CHECK) { console.error('[sync-mobile-engine] version.json 不同步（内置副本应清空 sha512）'); bad++; }
+            else fs.writeFileSync(to, text, 'utf8');
+        }
+    }
+}
+
 // 默认模板也从桌面求值生成
 {
     const literal = defaultTemplateLiteral();
@@ -159,9 +193,37 @@ if (fs.existsSync(presetSrc)) {
     }
 }
 
+// 图层边框的渲染器必须在引擎之前加载：engine.js 的图层分支查 window.AiLayers，
+// 只同步文件却漏了 script 标签，会悄悄退回普通模板（照片位置全变）。
+{
+    const index = path.join(MOBILE, 'index.html');
+    const html = fs.existsSync(index) ? fs.readFileSync(index, 'utf8') : '';
+    const wired = /<script[^>]+src=["']js\/app-ai-layers\.js["']/.test(html);
+    if (!wired) {
+        const msg = 'index.html 没有加载 js/app-ai-layers.js（图层边框会渲染成普通模板）';
+        if (CHECK) { console.error('[sync-mobile-engine] ' + msg); bad++; }
+        else console.error('[sync-mobile-engine] ✗ ' + msg);
+    }
+}
+
+// RAW 回归用例曾经把一份 31MB 样本拷进 www，打包时被 cap sync 一起带进原生工程。
+// 同步时清掉这类临时文件（--check 下直接报错），保证安装包不再夹带测试素材。
+for (const name of fs.readdirSync(MOBILE)) {
+    if (!/^\.tmp-/.test(name)) continue;
+    const p = path.join(MOBILE, name);
+    if (!fs.statSync(p).isFile()) continue;
+    if (CHECK) {
+        console.error(`[sync-mobile-engine] 手机目录残留临时文件: ${name}`);
+        bad++;
+    } else {
+        fs.unlinkSync(p);
+        console.log(`[sync-mobile-engine] 清理 ${name}`);
+    }
+}
+
 if (CHECK) {
     if (bad) {
-        console.error(`[sync-mobile-engine] ${bad} 个文件不同步，请先运行 npm run sync:engine`);
+        console.error(`[sync-mobile-engine] ${bad} 个文件不同步，请先运行 npm run mobile:sync`);
         process.exit(1);
     }
     console.log('[sync-mobile-engine] 校验通过：手机端引擎与桌面端一致');

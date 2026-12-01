@@ -1,0 +1,10 @@
+{
+  "version": "0.1.7",
+  "versionCode": 8,
+  "channel": "mobile-beta",
+  "note": "手机版内测版。修复多块导出只第一块进相册、导入与导出并发、跨照片撤销、撤销后重做被清、选图并发等交互漏洞。",
+  "url": "https://github.com/lumos-1s/Qing-Frame-Shadow/releases",
+  "apkUrl": "https://github.com/lumos-1s/Qing-Frame-Shadow/releases/latest/download/qingframe-mobile.apk",
+  "sha512": "",
+  "size": 10817288
+}

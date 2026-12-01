@@ -30,6 +30,36 @@
         if (typeof window.qfHint === 'function') window.qfHint(text, ms);
     }
 
+    /* ── 二进制工具：base64 只在写原生文件时出现一次，不再 dataURL ↔ bytes 来回倒 ── */
+    function bytesToBase64(bytes) {
+        let bin = '';
+        const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+        for (let i = 0; i < u8.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+        }
+        return btoa(bin);
+    }
+    function base64ToBytes(str) {
+        const bin = atob(String(str || ''));
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+    }
+    function blobToBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(String(fr.result || '').split(',').pop() || '');
+            fr.onerror = () => reject(new Error('读取导出文件失败'));
+            fr.readAsDataURL(blob);
+        });
+    }
+    function fileBytes(input) {
+        if (input instanceof Blob) return input.arrayBuffer();
+        const url = String(input || '');
+        const base64 = url.split(',').pop() || '';
+        return Promise.resolve(base64ToBytes(base64).buffer);
+    }
+
     function drawDown(img, max) {
         const iw = img.naturalWidth || img.width || 0;
         const ih = img.naturalHeight || img.height || 0;
@@ -69,6 +99,52 @@
         } catch (_) { return {}; }
     }
 
+    /* ── iOS 选图落地：WKWebView 的 file input 给的是临时文件，不能留到导出时再读。
+          选图成功后立刻复制进沙盒 CACHE，并把真正可重复读取的 File 交回上层。 ── */
+    const PICK_PREFIX = 'qfspick_';
+    async function stashFile(file) {
+        if (!isNative || !file || typeof file.arrayBuffer !== 'function') return file;
+        try {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const safe = String(file.name || 'photo').replace(/[\\/:*?"<>|]+/g, '_');
+            const stored = PICK_PREFIX + Date.now() + '_' + Math.random().toString(36).slice(2) + '_' + safe;
+            const FS = plugin('Filesystem');
+            await FS.writeFile({ directory: 'CACHE', path: stored, data: bytesToBase64(bytes), encoding: 'base64' });
+            const copy = new File([bytes], safe, { type: file.type || '' });
+            copy.__qfsStored = stored;
+            return copy;
+        } catch (e) {
+            // 沙盒写入失败时退回原 File：浏览器/部分 WebView 里原文件本来就可重复读取
+            console.warn('[qfs] 选图缓存失败，沿用原文件', e);
+            return file;
+        }
+    }
+    async function restoreStashedFiles() {
+        if (!isNative) return [];
+        try {
+            const FS = plugin('Filesystem');
+            const r = await FS.readdir({ directory: 'CACHE' });
+            const out = [];
+            for (const entry of (r && r.files) || []) {
+                if (!String(entry.name || '').startsWith(PICK_PREFIX)) continue;
+                try {
+                    const got = await FS.readFile({ directory: 'CACHE', path: entry.name, encoding: 'base64' });
+                    const bytes = base64ToBytes(got.data);
+                    const name = String(entry.name).slice(PICK_PREFIX.length).replace(/^\d+_[\w]+_/, '') || 'photo';
+                    const file = new File([bytes], name, { type: '' });
+                    file.__qfsStored = entry.name;
+                    out.push(file);
+                } catch (_) { /* 单个坏文件跳过 */ }
+            }
+            return out;
+        } catch (_) { return []; }
+    }
+    async function removeStashed(name) {
+        if (!isNative || !name) return;
+        try { await plugin('Filesystem').deleteFile({ directory: 'CACHE', path: String(name) }); }
+        catch (_) {}
+    }
+
     // 先让系统/WebView 解；HEIC 在 Android WebView 上经常直接失败，
     // 这时再懒加载 libheif(WASM) 兜底。解码结果统一缩到 1600px 预览。
     async function decodeStill(file) {
@@ -94,7 +170,15 @@
         }
     }
 
-    function pickImages() {
+    let pickInFlight = false;
+    function pickImages(onProgress) {
+        // 选图走的是同一个 fileInput；并发调用会互相覆盖 onchange，
+        // 两次点击会变成「点了没反应」。同一时刻只允许一次选图。
+        if (pickInFlight) {
+            notify('上一次选图还没结束，请稍候再试');
+            return Promise.resolve([]);
+        }
+        pickInFlight = true;
         return new Promise((resolve) => {
             if (!fileInput) {
                 fileInput = document.createElement('input');
@@ -120,6 +204,7 @@
             const done = (out) => {
                 if (settled) return;
                 settled = true;
+                pickInFlight = false;
                 clearTimeout(focusTimer);
                 clearTimeout(watchdog);
                 window.removeEventListener('focus', onFocus);
@@ -132,24 +217,30 @@
                 clearTimeout(watchdog);
                 const files = Array.from(fileInput.files || []);
                 const out = [];
-                for (const f of files) {
+                if (typeof onProgress === 'function') onProgress(0, files.length);
+                for (let i = 0; i < files.length; i++) {
+                    const f = files[i];
                     try {
                         if (/\.(arw|cr2|nef|dng|raf|orf|rw2|pef|srw|raw)$/i.test(f.name)) {
                             if (window.QF_RAW_READY) await window.QF_RAW_READY;
                             if (typeof window.qfRawDecode !== 'function') throw new Error('RAW 解码器尚未就绪');
-                            out.push(await window.qfRawDecode(f));
-                            continue;
+                            const decoded = await window.qfRawDecode(f);
+                            decoded.file = await stashFile(f);
+                            out.push(decoded);
+                        } else {
+                            const dec = await decodeStill(f);
+                            out.push({
+                                el: dec.el, name: f.name, w: dec.el.width, h: dec.el.height,
+                                srcW: dec.srcW, srcH: dec.srcH, heic: dec.heic,
+                                exif: dec.exif || {}, grade: null, file: await stashFile(f)
+                            });
                         }
-                        const dec = await decodeStill(f);
-                        out.push({
-                            el: dec.el, name: f.name, w: dec.el.width, h: dec.el.height,
-                            srcW: dec.srcW, srcH: dec.srcH, heic: dec.heic,
-                            exif: dec.exif || {}, grade: null, file: f
-                        });
                     } catch (e) {
                         // 单张失败不影响其他照片，但要留下可展示的原因
                         pickErrors.push({ name: f.name, error: String((e && e.message) || e) });
                     }
+                    // 每张（无论成功失败）都推进一次，RAW 解码慢时用户能看到真实进度
+                    if (typeof onProgress === 'function') onProgress(i + 1, files.length);
                 }
                 done(out);
             };
@@ -166,11 +257,12 @@
     }
 
     /* ── 保存 / 分享 ── */
-    async function saveImage(dataUrl, filename) {
-        const url = String(dataUrl || '');
-        const base64 = url.split(',').pop() || '';
+    async function saveImage(input, filename) {
+        const isBlob = typeof Blob !== 'undefined' && input instanceof Blob;
+        const url = isBlob ? '' : String(input || '');
         try {
             if (isNative) {
+                const base64 = isBlob ? await blobToBase64(input) : (url.split(',').pop() || '');
                 const FS = plugin('Filesystem');
                 const r = await FS.writeFile({ directory: 'CACHE', path: filename, data: base64, encoding: 'base64' });
                 const uri = r && r.uri;
@@ -183,28 +275,47 @@
             // 用户在系统分享面板点了取消：不是失败，界面应提示「已取消」
             return { ok: false, canceled: /cancel|取消|dismiss/i.test(msg), error: msg };
         }
-        // 浏览器降级：直接下载
+        // 浏览器降级：Blob 直接 blob: 下载，不再在内存里摊开一整串 base64
         try {
             const a = document.createElement('a');
-            // dataUrl 已经带 data:image/jpeg;base64, 前缀时直接使用；
-            // 旧写法又拼了一个 data:，下载出来的文件是坏图。
-            a.href = url.startsWith('data:')
-                ? url
-                : ('data:image/png;base64,' + base64);
-            a.download = filename;
-            document.body.appendChild(a); a.click(); a.remove();
+            if (isBlob) {
+                const objectUrl = URL.createObjectURL(input);
+                a.href = objectUrl;
+                a.download = filename;
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => { try { URL.revokeObjectURL(objectUrl); } catch (_) {} }, 1000);
+            } else {
+                a.href = url.startsWith('data:') ? url : ('data:image/png;base64,' + (url.split(',').pop() || ''));
+                a.download = filename;
+                document.body.appendChild(a); a.click(); a.remove();
+            }
             return { ok: true, mode: 'download' };
         } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
     }
 
     // 批量导出：先把每张写进缓存目录（不弹分享），最后由 shareFiles 一次分享。
     // 逐张走分享面板的话，9 张照片要点 9 次系统弹窗，实际不可用。
-    async function writeCacheFile(dataUrl, filename) {
+    async function writeCacheFile(input, filename) {
         if (!isNative) return '';
-        const base64 = String(dataUrl || '').split(',').pop() || '';
+        const isBlob = typeof Blob !== 'undefined' && input instanceof Blob;
+        const base64 = isBlob
+            ? await blobToBase64(input)
+            : (String(input || '').split(',').pop() || '');
         const FS = plugin('Filesystem');
         const r = await FS.writeFile({ directory: 'CACHE', path: filename, data: base64, encoding: 'base64' });
         return (r && r.uri) || '';
+    }
+    // 分享完（或取消后）删掉本批缓存文件，避免 CACHE 无限堆积
+    async function removeCacheFiles(uris) {
+        if (!isNative) return 0;
+        let n = 0;
+        for (const uri of (uris || []).filter(Boolean)) {
+            const name = decodeURIComponent(String(uri).split('/').pop().split('?')[0] || '');
+            if (!name) continue;
+            try { await plugin('Filesystem').deleteFile({ directory: 'CACHE', path: name }); n++; }
+            catch (_) {}
+        }
+        return n;
     }
     async function shareFiles(uris, text) {
         const list = (uris || []).filter(Boolean);
@@ -227,6 +338,32 @@
     }
 
     // 配置文件（JSON / 分享码）的写出：原生走 Filesystem + Share，浏览器走 Blob 下载
+    // 一键存相册：把图片字节直接交给原生插件写入系统相册。
+    // 不再绕「先写缓存 → 插件读 file:// URI」这条路：部分机型 ContentResolver 读不了
+    // 应用的私有 file URI，导致保存静默失败。真实错误信息一律回传给界面。
+    async function saveToAlbum(blob, filename) {
+        // web 调试环境没有相册插件，退回下载；显式走对外接口便于测试桩捕获
+        if (!isNative) {
+            return (window.qfsNative && typeof window.qfsNative.saveImage === 'function')
+                ? window.qfsNative.saveImage(blob, filename)
+                : saveImage(blob, filename);
+        }
+        try {
+            const Album = plugin('QfsAlbum');
+            if (!Album || typeof Album.save !== 'function') throw new Error('相册插件未注册');
+            const data = await blobToBase64(blob);
+            const mime = (blob && blob.type) || 'image/jpeg';
+            const r = await Album.save({ data, name: filename, mime });
+            // 原生 resolve 只在真正写完后发生；任何失败都走 reject
+            if (r && r.ok === false) throw new Error(r.error || '相册写入失败');
+            return { ok: true, mode: 'album' };
+        } catch (e) {
+            const msg = String((e && e.message) || e);
+            console.warn('[qfs] 存相册失败', msg);
+            return { ok: false, canceled: /cancel|取消|dismiss/i.test(msg), error: msg };
+        }
+    }
+
     async function saveText(text, filename, mime) {
         const name = String(filename || 'export.txt');
         try {
@@ -308,6 +445,176 @@
         return { ok: true };
     }
 
+    /* ── 偏好镜像：收藏 / 我的风格 / 调色预设 / 草稿等也写进原生 Preferences。
+          浏览器端 localStorage 可能被 WebView 在低存储时清掉，原生端有这份镜像就能恢复。 ── */
+    const LOCAL_MIRROR_KEY = 'qfm_local';
+    function readMirror() {
+        try { return JSON.parse(prefs[LOCAL_MIRROR_KEY] || '{}') || {}; }
+        catch (_) { return {}; }
+    }
+    function persistLocal(key, value) {
+        try { localStorage.setItem(key, value); } catch (_) {}
+        if (!isNative) return;
+        const mirror = readMirror();
+        mirror[key] = String(value);
+        prefs[LOCAL_MIRROR_KEY] = JSON.stringify(mirror);
+        plugin('Preferences').set({ key: 'qfm_prefs', value: JSON.stringify(prefs) }).catch(() => {});
+    }
+    function removeLocal(key) {
+        try { localStorage.removeItem(key); } catch (_) {}
+        if (!isNative) return;
+        const mirror = readMirror();
+        delete mirror[key];
+        prefs[LOCAL_MIRROR_KEY] = JSON.stringify(mirror);
+        plugin('Preferences').set({ key: 'qfm_prefs', value: JSON.stringify(prefs) }).catch(() => {});
+    }
+    // mobile.js 用 type=module 等这个 Promise 再启动，先补回被清掉的 localStorage
+    window.QFS_BOOT = (async () => {
+        if (!isNative) return;
+        try {
+            const r = await plugin('Preferences').get({ key: 'qfm_prefs' });
+            const v = JSON.parse(r.value || '{}') || {};
+            Object.assign(prefs, v);
+            const mirror = readMirror();
+            Object.keys(mirror).forEach((k) => {
+                try { if (localStorage.getItem(k) == null) localStorage.setItem(k, mirror[k]); }
+                catch (_) {}
+            });
+        } catch (_) {}
+    })();
+
+    /* ── 检查更新：只有用户主动点才联网，不自动查、不下载、不上传任何本机数据 ── */
+    const UPDATE_URL = 'https://raw.githubusercontent.com/lumos-1s/Qing-Frame-Shadow/main/mobile/version.json';
+    const RELEASE_URL = 'https://github.com/lumos-1s/Qing-Frame-Shadow/releases';
+    // 兜底版本号：正常原生环境优先用 QfsAppUpdate.getVersion() 读 APK 的真实版本，
+    // 避免 build.gradle 改了版本而 JS 常量没跟上，导致「检查更新」永远说已是最新。
+    const APP_VERSION = '0.1.7';
+    function compareVer(a, b) {
+        const pa = String(a || '').replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+        const pb = String(b || '').replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+        for (let i = 0; i < 3; i++) {
+            const d = (pa[i] || 0) - (pb[i] || 0);
+            if (d) return d;
+        }
+        return 0;
+    }
+    async function httpGetJson(url) {
+        // 原生走 CapacitorHttp（不受 WebView CSP 限制）；浏览器走 fetch（CSP 已放行该域名）
+        if (isNative && C.CapacitorHttp && typeof C.CapacitorHttp.get === 'function') {
+            const r = await C.CapacitorHttp.get({ url, webFetchExtra: { cache: 'no-store' } });
+            const d = r && r.data;
+            if (typeof d === 'string') return JSON.parse(d);
+            return d;
+        }
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.json();
+    }
+    let versionCache = null;
+    async function currentVersion() {
+        if (versionCache) return versionCache;
+        if (isNative && platform === 'android') {
+            const Updater = plugin('QfsAppUpdate');
+            if (Updater && typeof Updater.getVersion === 'function') {
+                try {
+                    const v = await Updater.getVersion();
+                    if (v && v.versionName) {
+                        versionCache = {
+                            name: String(v.versionName).replace(/^v/, ''),
+                            code: Number(v.versionCode) || 0
+                        };
+                        return versionCache;
+                    }
+                } catch (_) { /* 老版本 APK 没有这个接口，退回常量 */ }
+            }
+        }
+        versionCache = { name: APP_VERSION, code: 0 };
+        return versionCache;
+    }
+    async function checkUpdate() {
+        try {
+            const info = await httpGetJson(UPDATE_URL);
+            if (!info || typeof info !== 'object') throw new Error('版本信息格式不对');
+            const cur = await currentVersion();
+            const latest = String(info.version || '').replace(/^v/, '');
+            if (!/^\d+(\.\d+){0,3}/.test(latest)) throw new Error('版本信息缺少有效的 version');
+            const latestCode = Number(info.versionCode) || 0;
+            const cmp = compareVer(latest, cur.name);
+            const apkUrl = String(info.apkUrl || '');
+            const sha512 = String(info.sha512 || '').trim();
+            // 版本号更高，或版本号相同但版本码更大（避免改了包却忘改版本号）
+            const hasUpdate = cmp > 0 || (cmp === 0 && latestCode > cur.code);
+            return {
+                ok: true, current: cur.name, currentCode: cur.code,
+                latest, latestCode, hasUpdate,
+                note: String(info.note || ''),
+                url: String(info.url || RELEASE_URL),
+                apkUrl, sha512,
+                // 只有 Android 原生能装 APK；浏览器/iOS 一律只给「打开 Releases」。
+                // 没有 128 位 SHA-512 也绝不下载安装。
+                canDownload: platform === 'android'
+                    && /^https:\/\//i.test(apkUrl) && /^[0-9a-f]{128}$/i.test(sha512)
+            };
+        } catch (e) {
+            return { ok: false, current: APP_VERSION,
+                error: String((e && e.message) || e), url: RELEASE_URL };
+        }
+    }
+    // 下载并校验安装：原生 Android 插件做 SHA-512 校验再交给系统安装器；
+    // 浏览器调试和 iOS 都没有 APK 安装器，直接打开发布页。
+    async function downloadUpdate(info) {
+        const url = String((info && info.apkUrl) || '');
+        if (!/^https:\/\//i.test(url)) return { ok: false, error: '没有可用的安装包地址' };
+        if (!isNative || platform !== 'android') {
+            const opened = openExternal(String((info && info.url) || RELEASE_URL));
+            return opened ? { ok: true, mode: 'browser' } : { ok: false, error: '无法打开发布页' };
+        }
+        if (!info || !info.canDownload) return { ok: false, error: '版本清单没有有效的 SHA-512，不能安装' };
+        const Updater = plugin('QfsAppUpdate');
+        if (!Updater || typeof Updater.download !== 'function') {
+            return { ok: false, error: '更新插件不可用' };
+        }
+        try {
+            const r = await Updater.download({
+                url,
+                sha512: String(info.sha512 || ''),
+                name: 'qingframe-update.apk'
+            });
+            if (!r || !r.uri) throw new Error('下载结果无效');
+            await Updater.install({ uri: r.uri });
+            return { ok: true, mode: 'native' };
+        } catch (e) {
+            return { ok: false, error: String((e && e.message) || e) };
+        }
+    }
+    function openExternal(url) {
+        const u = String(url || '');
+        if (!/^https?:\/\//i.test(u)) return false;
+        const fallback = () => {
+            try {
+                const a = document.createElement('a');
+                a.href = u;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                return true;
+            } catch (_) { return false; }
+        };
+        // WebView 里 <a target=_blank> 不保证会调起系统浏览器，原生侧给一条确定路径
+        if (isNative) {
+            const Updater = plugin('QfsAppUpdate');
+            if (Updater && typeof Updater.openUrl === 'function') {
+                try {
+                    Updater.openUrl({ url: u }).catch(() => fallback());
+                    return true;
+                } catch (_) { /* 老版本插件没有这个方法，走 anchor */ }
+            }
+        }
+        return fallback();
+    }
+
     /* ── 模板：原生存沙盒文件，浏览器存 localStorage ── */
     const tplKey = 'qfm_templates';
     function readTplMap() {
@@ -324,9 +631,18 @@
         decodeStill,
         getPickErrors,
         saveImage,
+        saveToAlbum,
+        checkUpdate,
+        downloadUpdate,
+        openExternal,
         writeCacheFile,
+        removeCacheFiles,
         shareFiles,
         saveText,
+        restoreStashedFiles,
+        removeStashed,
+        persistLocal,
+        removeLocal,
         getPrefs,
         savePrefs,
         loadAllPresets: async () => window.QF_PRESETS || [],

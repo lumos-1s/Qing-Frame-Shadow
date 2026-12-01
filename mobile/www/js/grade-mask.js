@@ -15,6 +15,14 @@
         { k: 'new', label: '新建' }, { k: 'add', label: '添加' },
         { k: 'subtract', label: '减去' }, { k: 'intersect', label: '相交' }
     ];
+    // 每种选区都要告诉用户「在照片上怎么拖」，否则线性蒙版添加后一片空白
+    const HINTS = {
+        linear: '空白处拖出方向；拖两端调过渡，拖线身移动',
+        radial: '拖内部移动、拖边缘缩放、外侧圆点旋转',
+        brush: '在照片上涂抹；Alt / 右键擦除',
+        lum: '拖下面「暗部 / 亮部阈值」选区',
+        color: '拖下面「色相 / 容差」选区'
+    };
     const PARAMS = [
         { k: 'exp', label: '曝光', min: -5, max: 5, step: 0.01 },
         { k: 'con', label: '对比度', min: -100, max: 100, step: 1 },
@@ -32,7 +40,7 @@
     let onPatch = () => {};
     let getGrade = () => ({});
     let notify = () => {};
-    let panelRef = null, canvas = null, overlay = null;
+    let panelRef = null, canvas = null, overlay = null, appRef = null;
     let sel = -1;
     let drawing = null;
     let copied = null;
@@ -69,9 +77,11 @@
             const t = TYPES.find((x) => x.k === m.type) || { label: m.type };
             const mode = MODES.find((x) => x.k === m.mode) || { label: m.mode };
             return `<div class="mask-item${i === sel ? ' active' : ''}" data-mask-i="${i}">`
+                + `<div class="mask-item-head">`
                 + `<button type="button" class="mask-eye" data-mask-toggle="${i}" aria-label="${m.on ? '停用' : '启用'}">${m.on ? '◉' : '○'}</button>`
                 + `<span class="mask-item-name">${i + 1}. ${t.label}${mode.k !== 'new' ? ' · ' + mode.label : ''}</span>`
-                + `<button type="button" class="mask-del" data-mask-del="${i}" aria-label="删除">×</button></div>`;
+                + `<button type="button" class="mask-del" data-mask-del="${i}" aria-label="删除">×</button>`
+                + `</div><small class="mask-hint">${HINTS[m.type] || ''}</small></div>`;
         }).join('');
         const m = current() || {};
         const sh = m.shape || {};
@@ -115,9 +125,11 @@
             const t = TYPES.find((x) => x.k === m.type) || { label: m.type };
             const mode = MODES.find((x) => x.k === m.mode) || { label: m.mode };
             return `<div class="mask-item${i === sel ? ' active' : ''}" data-mask-i="${i}">`
+                + `<div class="mask-item-head">`
                 + `<button type="button" class="mask-eye" data-mask-toggle="${i}">${m.on ? '◉' : '○'}</button>`
                 + `<span class="mask-item-name">${i + 1}. ${t.label}${mode.k !== 'new' ? ' · ' + mode.label : ''}</span>`
-                + `<button type="button" class="mask-del" data-mask-del="${i}">×</button></div>`;
+                + `<button type="button" class="mask-del" data-mask-del="${i}">×</button>`
+                + `</div><small class="mask-hint">${HINTS[m.type] || ''}</small></div>`;
         }).join('') || '<span class="ctl-sub">还没有蒙版</span>';
         bindList();
     }
@@ -209,9 +221,16 @@
     function bind(panel, patch, get, opts) {
         panelRef = panel;
         onPatch = patch; getGrade = get;
+        appRef = (opts && opts.app) || window.App || null;
         canvas = (opts && opts.canvas) || document.getElementById('previewCanvas');
         overlay = (opts && opts.overlay) || document.getElementById('maskOverlay');
-        notify = (opts && opts.notify) || (() => {});
+        // 提示一律走全局 qfHint：bind 可能在面板重建时被多次调用，
+        // 闭包里的 notify 容易变成旧的空实现，导致加了蒙版却没有 toast。
+        const baseNotify = (opts && opts.notify) || (() => {});
+        notify = (s) => {
+            if (typeof window.qfHint === 'function') window.qfHint(s);
+            else baseNotify(s);
+        };
         sel = masks().length ? Math.min(sel, masks().length - 1) : -1;
         bindList(); bindOpts();
         panel.querySelectorAll('[data-mask-type]').forEach((b) => {
@@ -222,9 +241,8 @@
                 const list = masks(); list.push(m);
                 commit(list, list.length - 1);
                 refreshList(); syncOpts(); draw();
-                notify(t === 'lum' || t === 'color'
-                    ? '已加蒙版 · 调下面阈值/色相选区，再拖参数'
-                    : '已加蒙版 · 在照片上拖出范围');
+                const label = (TYPES.find((x) => x.k === t) || {}).label || '蒙版';
+                notify('已加' + label + '蒙版 · ' + (HINTS[t] || '在照片上拖出范围'));
                 if (t === 'lum' || t === 'color') drawing = null;
                 else drawing = { mode: 'new', type: t };
             });
@@ -261,24 +279,130 @@
 
     // 画布交互：捕获阶段接管，只在「刚建好形状蒙版」时吃掉事件。
     // 亮度/颜色靠滑块选区，不需要在画布上拖。
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    // 蒙版坐标必须和桌面引擎同口径：相对于「照片矩形」，不是整张画布。
+    // 相框/留白/圆角都会让画布比照片大，用画布口径画出来的范围会整体偏移。
+    function photoGeom() {
+        const pr = appRef && appRef._photoRect;
+        const bw = appRef && appRef._canvasBaseW, bh = appRef && appRef._canvasBaseH;
+        if (pr && pr.w > 0 && pr.h > 0 && bw > 0 && bh > 0) {
+            return { pr, baseW: bw, baseH: bh };
+        }
+        return null;
+    }
     function rel(e) {
         const r = canvas.getBoundingClientRect();
-        return { x: (e.clientX - r.left) / Math.max(1, r.width),
-            y: (e.clientY - r.top) / Math.max(1, r.height) };
+        const g = photoGeom();
+        if (!g) {
+            return { x: clamp01((e.clientX - r.left) / Math.max(1, r.width)),
+                y: clamp01((e.clientY - r.top) / Math.max(1, r.height)) };
+        }
+        // 屏幕 → 画布基准坐标 → 照片归一化坐标
+        const bx = (e.clientX - r.left) / Math.max(1, r.width) * g.baseW;
+        const by = (e.clientY - r.top) / Math.max(1, r.height) * g.baseH;
+        return {
+            x: clamp01((bx - g.pr.x) / Math.max(1, g.pr.w)),
+            y: clamp01((by - g.pr.y) / Math.max(1, g.pr.h))
+        };
+    }
+    // 照片归一化坐标 → 屏幕坐标（命中容差必须在 CSS 像素里算）
+    function toClient(p) {
+        const r = canvas.getBoundingClientRect();
+        const g = photoGeom();
+        if (!g) return { x: r.left + p.x * r.width, y: r.top + p.y * r.height };
+        return {
+            x: r.left + (g.pr.x + p.x * g.pr.w) / Math.max(1, g.baseW) * r.width,
+            y: r.top + (g.pr.y + p.y * g.pr.h) / Math.max(1, g.baseH) * r.height
+        };
+    }
+    function dist2(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+    function distToLine(p, s) {
+        const a = toClient({ x: num(s.x1, 0.5), y: num(s.y1, 0.08) });
+        const b = toClient({ x: num(s.x2, 0.5), y: num(s.y2, 0.62) });
+        const q = toClient(p);
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const len2 = dx * dx + dy * dy || 1e-6;
+        let t = ((q.x - a.x) * dx + (q.y - a.y) * dy) / len2;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy);
+    }
+    // 点到旋转椭圆的单位圆距离：<1 内部，≈1 边缘
+    function radialDist(p, s) {
+        const rot = num(s.rot, 0) * Math.PI / 180;
+        const px = (p.x - num(s.cx, 0.5)) / Math.max(0.02, num(s.rx, 0.34));
+        const py = (p.y - num(s.cy, 0.42)) / Math.max(0.02, num(s.ry, 0.28));
+        const cos = Math.cos(rot), sin = Math.sin(rot);
+        return Math.hypot(px * cos + py * sin, -px * sin + py * cos);
+    }
+    function hitExisting(m, p) {
+        const s = m.shape || {};
+        if (m.type === 'brush') return 'paint';
+        if (m.type === 'linear') {
+            if (dist2(toClient(p), toClient({ x: num(s.x1, 0.5), y: num(s.y1, 0.08) })) <= 14) return 'p1';
+            if (dist2(toClient(p), toClient({ x: num(s.x2, 0.5), y: num(s.y2, 0.62) })) <= 14) return 'p2';
+            if (distToLine(p, s) <= 14) return 'move';
+            return null;
+        }
+        if (m.type === 'radial') {
+            const rr = radialDist(p, s);
+            if (rr < 0.88) return 'move';
+            if (rr <= 1.16) return 'edge';
+        }
+        return null;
+    }
+    function applyEdit(m, d, p) {
+        const o = d.orig || {};
+        if (d.type === 'brush') {
+            m.shape.strokes = m.shape.strokes || [];
+            m.shape.strokes.push([p.x, p.y]);
+            return;
+        }
+        if (d.type === 'linear') {
+            if (d.action === 'p1') { m.shape.x1 = clamp01(p.x); m.shape.y1 = clamp01(p.y); }
+            else if (d.action === 'p2') { m.shape.x2 = clamp01(p.x); m.shape.y2 = clamp01(p.y); }
+            else {
+                const dx = p.x - d.start.x, dy = p.y - d.start.y;
+                m.shape.x1 = clamp01(num(o.x1, 0.5) + dx);
+                m.shape.y1 = clamp01(num(o.y1, 0.08) + dy);
+                m.shape.x2 = clamp01(num(o.x2, 0.5) + dx);
+                m.shape.y2 = clamp01(num(o.y2, 0.62) + dy);
+            }
+        } else if (d.type === 'radial') {
+            if (d.action === 'move') {
+                m.shape.cx = clamp01(num(o.cx, 0.5) + (p.x - d.start.x));
+                m.shape.cy = clamp01(num(o.cy, 0.42) + (p.y - d.start.y));
+            } else {
+                const a = radialDist(d.start, o), b = radialDist(p, o);
+                if (a > 0.05) {
+                    const f = Math.max(0.15, Math.min(4, b / a));
+                    m.shape.rx = Math.max(0.04, Math.min(1.5, num(o.rx, 0.34) * f));
+                    m.shape.ry = Math.max(0.04, Math.min(1.5, num(o.ry, 0.28) * f));
+                }
+            }
+        }
     }
     function bindCanvas() {
         if (!canvas || canvas.dataset.maskBound) return;
         canvas.dataset.maskBound = '1';
         canvas.addEventListener('pointerdown', (e) => {
-            if (!drawing || !current()) return;
-            const p = rel(e);
             const m = current();
-            if (m.type === 'brush') {
-                m.shape.strokes = m.shape.strokes || [];
-                m.shape.strokes.push([p.x, p.y]);
-                drawing = { mode: 'paint', type: 'brush', pointer: e.pointerId };
+            if (!m) return;
+            const p = rel(e);
+            if (drawing) {
+                // 刚点了「＋某蒙版」：在照片上拖出新形状
+                if (m.type === 'brush') {
+                    m.shape.strokes = m.shape.strokes || [];
+                    m.shape.strokes.push([p.x, p.y]);
+                    drawing = { mode: 'paint', type: 'brush', pointer: e.pointerId };
+                } else {
+                    drawing = { mode: 'shape', type: m.type, start: p, pointer: e.pointerId };
+                }
             } else {
-                drawing = { mode: 'shape', type: m.type, start: p, pointer: e.pointerId };
+                // 已有蒙版：抓端点 / 抓线身 / 抓形状内部或边缘来修改
+                const action = hitExisting(m, p);
+                if (!action) return;
+                drawing = { mode: 'edit', action, type: m.type, start: p,
+                    orig: clone(m.shape) || {}, pointer: e.pointerId };
             }
             try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
             e.stopPropagation(); e.preventDefault();
@@ -287,7 +411,9 @@
             if (!drawing || drawing.pointer !== e.pointerId) return;
             const p = rel(e), m = current();
             if (!m) return;
-            if (drawing.mode === 'paint') {
+            if (drawing.mode === 'edit') {
+                applyEdit(m, drawing, p);
+            } else if (drawing.mode === 'paint') {
                 m.shape.strokes.push([p.x, p.y]);
             } else if (drawing.mode === 'shape') {
                 const a = drawing.start;
@@ -305,10 +431,12 @@
         }, true);
         const done = (e) => {
             if (!drawing || drawing.pointer !== e.pointerId) return;
+            const edited = drawing.mode === 'edit' ? drawing.action : '';
             drawing = null;
             const list = masks();
             commit(list, sel);
             draw();
+            if (edited) notify('已调整蒙版 · 松手生效');
             e.stopPropagation();
         };
         canvas.addEventListener('pointerup', done, true);
@@ -338,6 +466,20 @@
         const g = overlay.getContext('2d');
         g.clearRect(0, 0, overlay.width, overlay.height);
         const W = overlay.width, H = overlay.height;
+        // 覆盖层贴在画布视觉矩形上；照片矩形换算到覆盖层像素的比例
+        const geom = photoGeom();
+        const k = geom ? W / Math.max(1, geom.baseW) : 1;
+        const sx = geom ? geom.pr.x * k : 0;
+        const sy = geom ? geom.pr.y * k : 0;
+        const sw = geom ? geom.pr.w * k : W;
+        const sh = geom ? geom.pr.h * k : H;
+        // 作用边界就是照片本体：和桌面端一样把框画出来，便于自查是否对位
+        g.save();
+        g.setLineDash([4, 4]);
+        g.lineWidth = 1;
+        g.strokeStyle = 'rgba(255,255,255,.35)';
+        g.strokeRect(sx + 0.5, sy + 0.5, Math.max(1, sw - 1), Math.max(1, sh - 1));
+        g.restore();
         const list = masks();
         g.strokeStyle = 'rgba(61,217,176,.9)';
         g.fillStyle = 'rgba(61,217,176,.9)';
@@ -348,23 +490,23 @@
             const s = m.shape || {};
             if (m.type === 'linear') {
                 g.beginPath();
-                g.moveTo(num(s.x1, 0.5) * W, num(s.y1, 0.08) * H);
-                g.lineTo(num(s.x2, 0.5) * W, num(s.y2, 0.62) * H);
+                g.moveTo(sx + num(s.x1, 0.5) * sw, sy + num(s.y1, 0.08) * sh);
+                g.lineTo(sx + num(s.x2, 0.5) * sw, sy + num(s.y2, 0.62) * sh);
                 g.stroke();
             } else if (m.type === 'radial') {
                 g.beginPath();
-                g.ellipse(num(s.cx, 0.5) * W, num(s.cy, 0.42) * H,
-                    Math.max(2, num(s.rx, 0.34) * W), Math.max(2, num(s.ry, 0.28) * H),
+                g.ellipse(sx + num(s.cx, 0.5) * sw, sy + num(s.cy, 0.42) * sh,
+                    Math.max(2, num(s.rx, 0.34) * sw), Math.max(2, num(s.ry, 0.28) * sh),
                     num(s.rot, 0) * Math.PI / 180, 0, Math.PI * 2);
                 g.stroke();
             } else if (m.type === 'brush' && Array.isArray(s.strokes) && s.strokes.length) {
                 g.beginPath();
                 s.strokes.forEach((pt, j) => {
                     if (!Array.isArray(pt)) return;
-                    const x = num(pt[0], 0) * W, y = num(pt[1], 0) * H;
+                    const x = sx + num(pt[0], 0) * sw, y = sy + num(pt[1], 0) * sh;
                     if (!j) g.moveTo(x, y); else g.lineTo(x, y);
                 });
-                g.lineWidth = Math.max(2, num(s.size, 18) * W / 400);
+                g.lineWidth = Math.max(2, num(s.size, 18) / 100 * Math.min(sw, sh));
                 g.stroke();
                 g.lineWidth = 2;
             }

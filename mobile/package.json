@@ -1,12 +1,12 @@
 {
   "name": "qingframe-mobile",
-  "version": "0.1.0-mobile",
+  "version": "0.1.7-mobile",
   "private": true,
   "description": "清框影手机版：Capacitor + 共享 Web 引擎（Android / iOS）",
   "scripts": {
     "sync:engine": "node ../tools/sync-mobile-engine.js",
     "serve": "node ../tools/mobile-serve.js",
-    "cap:sync": "cap sync",
+    "cap:sync": "cap sync && node ../tools/patch-mobile-native-config.js && node ../tools/clean-mobile-native-tmp.js",
     "cap:android": "cap add android",
     "cap:ios": "cap add ios"
   },

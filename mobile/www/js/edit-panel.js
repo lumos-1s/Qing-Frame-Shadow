@@ -222,7 +222,7 @@
                 + ` data-edge="${k}">${label}${k === 'all' ? '' : `<b>${v[k]}</b>`}</button>`).join('');
         return `<div class="ctl-row ctl-row-first"><label>边距大小</label></div>`
             + `<div class="edge-chips">${chips}</div>`
-            + `<div class="ctl-row edge-slider-row"><input type="range" id="edgeSlider" min="0" max="400" step="1"`
+            + `<div class="ctl-row edge-slider-row"><input type="range" id="edgeSlider" data-reset="${edgeCur(t)}" min="0" max="400" step="1"`
             + ` value="${edgeCur(t)}"><output id="edgeOut">${edgeCur(t)}</output></div>`
             + `<p class="ctl-hint">点「全部」四边同时改；选上/下/左/右只调那一条</p>`;
     }
@@ -634,6 +634,7 @@
             if (!rows.length) continue;
             const body = rows.map((c) => {
                 c.id = ctls.length;
+                if (c.def == null) c.def = c.value;
                 ctls.push(c);
                 return rowHtml(c);
             }).join('');
@@ -807,6 +808,7 @@
         if (cur) {
             const rows = elDefs(t, cur).map((c) => {
                 c.id = ctls.length;
+                if (c.def == null) c.def = c.value;
                 ctls.push(c);
                 return rowHtml(c);
             }).join('');
@@ -943,7 +945,9 @@
         if (c.type === 'camlib') return camLibRowHtml(c.tpl);
         if (c.type === 'range') {
             const shown = (c.label === '参数字号' && Number(c.value) === 0) ? '自动' : c.value + (c.unit || '');
-            input = `<input type="range" data-ctl="${id}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}">`
+            // 没有 data-reset 时 defaultValue 就是当前值，双击复位会变成空操作
+            const def = c.def != null ? c.def : c.value;
+            input = `<input type="range" data-ctl="${id}" data-reset="${def}" min="${c.min}" max="${c.max}" step="${c.step}" value="${c.value}">`
                 + `<output data-out="${id}">${shown}</output>`;
         } else if (c.type === 'select') {
             input = `<select data-ctl="${id}">` + c.options.map(([v, label]) =>
@@ -1005,6 +1009,8 @@
             if (!list.length) continue;
             const body = list.map((c) => {
                 c.id = ctls.length;
+                // 记住「进入面板时的值」供双击复位用（之后拖动不会改这个快照）
+                if (c.def == null) c.def = c.value;
                 ctls.push(c);
                 return rowHtml(c);
             }).join('');
@@ -1037,6 +1043,7 @@
                     const c = {
                         id: ctls.length, type: 'range', label: p.label,
                         min: p.min, max: p.max, step: p.step, unit: p.unit || '%',
+                        def: p.def != null ? p.def : rows.get(tmpl, style, p),
                         value: rows.get(tmpl, style, p), hint: p.hint,
                         set: (v) => rows.set(tmpl, style, p, v)
                     };
