@@ -2474,7 +2474,7 @@
                 showProgress('正在准备原尺寸…', 10);
                 await withFullImage(state.image, async (targetPx, fallback, capped) => {
                     if (fallback) note = ' · 全尺寸解码失败，已用预览尺寸';
-                    else if (capped) note = ' · 已按 6000px 上限导出';
+                    else if (capped) note = ` · 已按 ${window.qfFullMaxEdge || 6000}px 上限导出`;
                     const out = Math.max(1, exportTarget(targetPx) || targetPx);
                     if (out !== targetPx) note = ` · 长边 ${out}px`;
                     showProgress('正在渲染成品…', 45);
@@ -3612,7 +3612,7 @@
             showProgress('正在准备成品…', 8);
             await withFullImage(state.image, async (targetPx, fallback, capped) => {
                 if (fallback) note = ' · 全尺寸解码失败，已用预览尺寸';
-                else if (capped) note = ' · 已按 6000px 上限导出';
+                else if (capped) note = ` · 已按 ${window.qfFullMaxEdge || 6000}px 上限导出`;
                 // 长边档位同样要生效：先从成片切块，再按 maxEdge 缩放整张成片
                 const out = Math.max(1, exportTarget(targetPx) || targetPx);
                 if (out !== targetPx) note += ` · 长边 ${out}px`;

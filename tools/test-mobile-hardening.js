@@ -830,6 +830,25 @@ app.whenReady().then(async () => {
             exp: ui.maskExp, overlay: ui.overlay }));
     check(/拖/.test(ui.maskHint) && /渐变/.test(ui.maskToast),
         '线性蒙版有拖拽提示', JSON.stringify({ hint: ui.maskHint, toast: ui.maskToast }));
+
+    // 切页签后不能残留「待新建蒙版」状态，否则随手一按画布就多一个蒙版
+    const staleDraw = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const count = () => ((window.App.image.grade || {}).masks || []).length;
+        const before = count();
+        document.querySelector('[data-tab="style"]').click(); await wait(250);
+        document.querySelector('[data-tab="grade"]').click(); await wait(300);
+        const cv = document.getElementById('previewCanvas');
+        const r = cv.getBoundingClientRect();
+        const pe = (type) => cv.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:76, pointerType:'touch', button:0,
+             clientX:r.left + r.width / 2, clientY:r.top + r.height / 2}));
+        pe('pointerdown'); pe('pointerup');
+        await wait(200);
+        return { before, after: count() };
+    })()`);
+    check(staleDraw.before === staleDraw.after,
+        '切页签后不残留待新建蒙版', JSON.stringify(staleDraw));
     check(ui.appleShown && ui.appleDate === '2026 自定义日期' && ui.xmShown
         && ui.xmBrand === 'QF TEST BRAND' && ui.hiddenAfter,
         '苹果信息卡/联名水印可编辑且按风格显隐',

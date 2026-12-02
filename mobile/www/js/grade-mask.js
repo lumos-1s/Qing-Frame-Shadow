@@ -232,6 +232,9 @@
             else baseNotify(s);
         };
         sel = masks().length ? Math.min(sel, masks().length - 1) : -1;
+        // 面板重建/切页签后不能再留着上一次的「待新建」状态，
+        // 否则回到画布随手一按就会莫名画出新蒙版。
+        drawing = null;
         bindList(); bindOpts();
         panel.querySelectorAll('[data-mask-type]').forEach((b) => {
             b.addEventListener('click', () => {
