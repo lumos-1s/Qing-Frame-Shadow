@@ -1421,7 +1421,7 @@ function drawDecoration(ctx, decor, cw, ch, image, template, stripTop, scl) {
 
     for (let i = 0; i < lines.length; i++) {
         const textLine = lines[i];
-        if (!textLine.text) continue;
+        if (!textLine.text || textLine.visible === false) continue;
         if (i === exifLineIdx) continue;
         if (textLine === editingText || textLine === skip) continue;
         drawTextLine(ctx, textLine, cw, ch, false, 0, 0, scl);
@@ -1700,11 +1700,11 @@ function drawLogoElements(ctx, elements, cw, ch) {
     // 看起来就是打字有重影（用户实测；只在默认模板通道里修过，相框预设没覆盖到）。
     const editingText = (app && app._textEditor) ? app._textEditor.el : null;
     for (const textLine of (decor.textLines || [])) {
-        if (textLine === skip || textLine === editingText) continue;
+        if (textLine === skip || textLine === editingText || textLine.visible === false) continue;
         if (textLine.text && textLine.align === 'free') drawTextLine(ctx, textLine, cw, ch, false, 0, 0);
     }
     for (const sticker of (decor.stickers || [])) {
-        if (sticker === skip) continue;
+        if (sticker === skip || sticker.visible === false) continue;
         if (!sticker.src) continue;
         const tex = getElementBitmap(sticker.src);
         if (!tex || !tex.complete || !tex.naturalWidth) continue;
@@ -1735,16 +1735,186 @@ function renderPlaceholder(app) {
 }
 
 // ── 拼图渲染(拼图页签,独立管线;长边 4000 导出??app.displayMax)──
-function puzzleSlotCountOf(layout) {
+function puzzleSlotCountOf(layout, pk) {
+    if (layout === 'collage') return collageRectsOf(pk).length;
+    if (layout === 'flow') {
+        const actual = Array.isArray(pk && pk.flowRects) ? pk.flowRects.length : 0;
+        const n = Math.round(Number(actual || (pk && pk.flowCount)) || 0);
+        return Math.max(1, Math.min(120, n));
+    }
     const n = { single: 1, as2: 2, h2: 2, v2: 2, h3: 3, v3: 3, as4: 4, grid4: 4, h4: 4, v4: 4, grid6: 6, grid9: 9 };
     return n[layout] || 1;
+}
+
+// 不规则拼贴墙：固定模板坐标，换图不换版式。坐标是 0..1 归一化矩形，
+// 全部由递归二分切分生成后固化，保证无缝铺满、块大小参差且不出现细碎条。
+const COLLAGE_TEMPLATES = [
+  { id: 'c12_627', count: 12, label: '12块 · A', rects: [
+    [0.000000, 0.000000, 0.267025, 0.248724],
+    [0.000000, 0.248724, 0.138415, 0.457792],
+    [0.138415, 0.248724, 0.128610, 0.457792],
+    [0.000000, 0.706516, 0.267025, 0.293484],
+    [0.267025, 0.000000, 0.222860, 0.329131],
+    [0.267025, 0.329131, 0.222860, 0.277700],
+    [0.267025, 0.606831, 0.222860, 0.393169],
+    [0.489885, 0.000000, 0.334144, 0.327714],
+    [0.489885, 0.327714, 0.334144, 0.300401],
+    [0.824029, 0.000000, 0.175971, 0.628115],
+    [0.489885, 0.628115, 0.279077, 0.371885],
+    [0.768962, 0.628115, 0.231038, 0.371885]
+  ] },
+  { id: 'c12_1006', count: 12, label: '12块 · B', rects: [
+    [0.000000, 0.000000, 0.238145, 0.332739],
+    [0.238145, 0.000000, 0.286345, 0.332739],
+    [0.000000, 0.332739, 0.246784, 0.391337],
+    [0.246784, 0.332739, 0.277706, 0.391337],
+    [0.000000, 0.724076, 0.281447, 0.275924],
+    [0.281447, 0.724076, 0.243043, 0.275924],
+    [0.524490, 0.000000, 0.325839, 0.287275],
+    [0.524490, 0.287275, 0.325839, 0.257021],
+    [0.524490, 0.544296, 0.176256, 0.455704],
+    [0.700746, 0.544296, 0.149583, 0.455704],
+    [0.850329, 0.000000, 0.149671, 0.462176],
+    [0.850329, 0.462176, 0.149671, 0.537824]
+  ] },
+  { id: 'c15_302', count: 15, label: '15块 · A', rects: [
+    [0.000000, 0.000000, 0.143807, 0.487488],
+    [0.143807, 0.000000, 0.113941, 0.487488],
+    [0.257748, 0.000000, 0.293843, 0.229181],
+    [0.257748, 0.229181, 0.293843, 0.258307],
+    [0.000000, 0.487488, 0.289270, 0.231636],
+    [0.000000, 0.719124, 0.289270, 0.280876],
+    [0.289270, 0.487488, 0.102134, 0.512512],
+    [0.391404, 0.487488, 0.160187, 0.512512],
+    [0.551591, 0.000000, 0.262972, 0.267386],
+    [0.551591, 0.267386, 0.262972, 0.376657],
+    [0.814563, 0.000000, 0.185437, 0.356734],
+    [0.814563, 0.356734, 0.185437, 0.287309],
+    [0.551591, 0.644043, 0.166337, 0.355957],
+    [0.717928, 0.644043, 0.115749, 0.355957],
+    [0.833677, 0.644043, 0.166323, 0.355957]
+  ] },
+  { id: 'c15_929', count: 15, label: '15块 · B', rects: [
+    [0.000000, 0.000000, 0.128458, 0.544305],
+    [0.128458, 0.000000, 0.147551, 0.544305],
+    [0.000000, 0.544305, 0.276009, 0.196981],
+    [0.000000, 0.741285, 0.276009, 0.258715],
+    [0.276009, 0.000000, 0.331758, 0.253099],
+    [0.276009, 0.253099, 0.331758, 0.285099],
+    [0.276009, 0.538197, 0.160486, 0.461803],
+    [0.436495, 0.538197, 0.171271, 0.461803],
+    [0.607767, 0.000000, 0.210797, 0.351454],
+    [0.818564, 0.000000, 0.181436, 0.351454],
+    [0.607767, 0.351454, 0.176842, 0.295206],
+    [0.784609, 0.351454, 0.215391, 0.295206],
+    [0.607767, 0.646660, 0.115782, 0.353340],
+    [0.723549, 0.646660, 0.120891, 0.353340],
+    [0.844440, 0.646660, 0.155560, 0.353340]
+  ] },
+  { id: 'c18_976', count: 18, label: '18块 · A', rects: [
+    [0.000000, 0.000000, 0.183342, 0.324872],
+    [0.000000, 0.324872, 0.183342, 0.291262],
+    [0.183342, 0.000000, 0.200001, 0.194373],
+    [0.383343, 0.000000, 0.154833, 0.194373],
+    [0.183342, 0.194373, 0.098238, 0.421761],
+    [0.281581, 0.194373, 0.111794, 0.421761],
+    [0.393374, 0.194373, 0.144802, 0.421761],
+    [0.000000, 0.616134, 0.169675, 0.383866],
+    [0.169675, 0.616134, 0.228128, 0.221417],
+    [0.169675, 0.837551, 0.228128, 0.162449],
+    [0.397802, 0.616134, 0.140374, 0.383866],
+    [0.538176, 0.000000, 0.274731, 0.271642],
+    [0.538176, 0.271642, 0.274731, 0.214233],
+    [0.538176, 0.485875, 0.134681, 0.514125],
+    [0.672857, 0.485875, 0.140050, 0.514125],
+    [0.812907, 0.000000, 0.187093, 0.322473],
+    [0.812907, 0.322473, 0.187093, 0.356036],
+    [0.812907, 0.678509, 0.187093, 0.321491]
+  ] },
+  { id: 'c18_2924', count: 18, label: '18块 · B', rects: [
+    [0.000000, 0.000000, 0.193754, 0.410442],
+    [0.193754, 0.000000, 0.185401, 0.410442],
+    [0.379155, 0.000000, 0.194019, 0.410442],
+    [0.000000, 0.410442, 0.135623, 0.407254],
+    [0.135623, 0.410442, 0.112621, 0.407254],
+    [0.000000, 0.817697, 0.248243, 0.182303],
+    [0.248243, 0.410442, 0.202770, 0.258773],
+    [0.248243, 0.669215, 0.202770, 0.330785],
+    [0.451014, 0.410442, 0.122160, 0.589558],
+    [0.573174, 0.000000, 0.108109, 0.376234],
+    [0.681283, 0.000000, 0.108382, 0.376234],
+    [0.789664, 0.000000, 0.210336, 0.185976],
+    [0.789664, 0.185976, 0.210336, 0.190258],
+    [0.573174, 0.376234, 0.248827, 0.163315],
+    [0.573174, 0.539549, 0.248827, 0.180842],
+    [0.822001, 0.376234, 0.177999, 0.344158],
+    [0.573174, 0.720392, 0.192112, 0.279608],
+    [0.765286, 0.720392, 0.234714, 0.279608]
+  ] },
+  { id: 'c20_2349', count: 20, label: '20块 · A', rects: [
+    [0.000000, 0.000000, 0.133973, 0.398761],
+    [0.133973, 0.000000, 0.261895, 0.182217],
+    [0.133973, 0.182217, 0.261895, 0.216544],
+    [0.000000, 0.398761, 0.186969, 0.231192],
+    [0.186969, 0.398761, 0.208899, 0.231192],
+    [0.000000, 0.629953, 0.104571, 0.370047],
+    [0.104571, 0.629953, 0.091010, 0.370047],
+    [0.195581, 0.629953, 0.200287, 0.203468],
+    [0.195581, 0.833421, 0.200287, 0.166579],
+    [0.395868, 0.000000, 0.152091, 0.292902],
+    [0.547959, 0.000000, 0.190064, 0.292902],
+    [0.395868, 0.292902, 0.166316, 0.267804],
+    [0.562184, 0.292902, 0.175839, 0.267804],
+    [0.738023, 0.000000, 0.153604, 0.303976],
+    [0.738023, 0.303976, 0.153604, 0.256730],
+    [0.891626, 0.000000, 0.108374, 0.560706],
+    [0.395868, 0.560706, 0.127899, 0.439294],
+    [0.523766, 0.560706, 0.331242, 0.229393],
+    [0.523766, 0.790099, 0.331242, 0.209901],
+    [0.855008, 0.560706, 0.144992, 0.439294]
+  ] },
+  { id: 'c20_611', count: 20, label: '20块 · B', rects: [
+    [0.000000, 0.000000, 0.154407, 0.239769],
+    [0.000000, 0.239769, 0.154407, 0.243940],
+    [0.154407, 0.000000, 0.111434, 0.483709],
+    [0.000000, 0.483709, 0.167606, 0.267352],
+    [0.000000, 0.751061, 0.167606, 0.248939],
+    [0.167606, 0.483709, 0.098235, 0.516291],
+    [0.265841, 0.000000, 0.225891, 0.211285],
+    [0.265841, 0.211285, 0.225891, 0.177366],
+    [0.265841, 0.388651, 0.225891, 0.205536],
+    [0.265841, 0.594187, 0.104617, 0.405813],
+    [0.370458, 0.594187, 0.121274, 0.405813],
+    [0.491732, 0.000000, 0.213912, 0.320954],
+    [0.491732, 0.320954, 0.213912, 0.260897],
+    [0.491732, 0.581851, 0.103691, 0.418149],
+    [0.595423, 0.581851, 0.110221, 0.418149],
+    [0.705644, 0.000000, 0.125175, 0.350584],
+    [0.830818, 0.000000, 0.169182, 0.350584],
+    [0.705644, 0.350584, 0.294356, 0.175070],
+    [0.705644, 0.525655, 0.294356, 0.259505],
+    [0.705644, 0.785159, 0.294356, 0.214841]
+  ] },
+];
+const COLLAGE_DEFAULT = 'c18_976';
+function collageTemplateOf(pk) {
+    const id = pk && pk.collageTemplate;
+    return COLLAGE_TEMPLATES.find((t) => t.id === id)
+        || COLLAGE_TEMPLATES.find((t) => t.id === COLLAGE_DEFAULT)
+        || COLLAGE_TEMPLATES[0];
+}
+function collageRectsOf(pk) {
+    return collageTemplateOf(pk).rects.map((r) => r.slice());
+}
+function collageTemplateList() {
+    return COLLAGE_TEMPLATES.map((t) => ({ id: t.id, count: t.count, label: t.label }));
 }
 
 // ── 拼图布局引擎(对应 Java PuzzlrRenderer.buildSlots)──
 // 11 布局:0=单张 1=h2 2=v2 3=as2 4=h3 5=v3 6=grid4 7=as4 8=h4 9=v4 10=grid6 11=grid9
 const PUZZLE_LAYOUT_TYPES = {
     single: 0, h2: 1, v2: 2, as2: 3, h3: 4, v3: 5,
-    grid4: 6, as4: 7, h4: 8, v4: 9, grid6: 10, grid9: 11,
+    grid4: 6, as4: 7, h4: 8, v4: 9, grid6: 10, grid9: 11, flow: 12, collage: 13,
 };
 // 每布局的可拖分割轴定义(相对 0-1):axes: {v:[..], h:[..]}
 const PUZZLE_LAYOUT_AXES = {
@@ -1760,6 +1930,8 @@ const PUZZLE_LAYOUT_AXES = {
     v4:     { v: [], h: [0.25, 0.5, 0.75] },                   // 3 横轴
     grid6:  { v: [0.333, 0.667], h: [0.5] },                   // 2 竖 + 1 横
     grid9:  { v: [0.333, 0.667], h: [0.333, 0.667] },          // 2 竖 + 2 横
+    flow:   { v: [], h: [] },                                    // 流式照片墙：坐标来自 flowRects，不用分割轴
+    collage:{ v: [], h: [] },                                    // 拼贴墙：坐标来自固定模板，不用分割轴
 };
 // 画布建议宽高比(基准 S=1):[w,h]
 function puzzleLayoutSize(layout, S, gap) {
@@ -1775,13 +1947,32 @@ function puzzleLayoutSize(layout, S, gap) {
         case 'v4': return [S, 4 * S + 3 * gap];
         case 'grid6': return [3 * S + 2 * gap, 2 * S + gap];
         case 'grid9': return [3 * S + 2 * gap, 3 * S + 2 * gap];
+        case 'flow': return [16 * S / 9, S];
+        case 'collage': return [16 * S / 9, S];
 default: return [S, S];
     }
 }
 
 // 由(布局, 轴位置)实时计算每格相对坐标 [x,y,w,h](0-1)。
 // axes: {v:[0-1], h:[0-1]} 已钳制;补齐端点;列/行从轴位置切分。
-function buildPuzzleSlots(layoutType, axes) {
+function buildPuzzleSlots(layoutType, axes, pk) {
+    if (layoutType === 'collage') return collageRectsOf(pk);
+    if (layoutType === 'flow') {
+        const src = (pk && Array.isArray(pk.flowRects)) ? pk.flowRects : [];
+        const out = [];
+        for (const r of src.slice(0, 120)) {
+            const q = [
+                clamp(Number(r && r[0]) || 0, 0, 1),
+                clamp(Number(r && r[1]) || 0, 0, 1),
+                clamp(Number(r && r[2]) || 0, 0, 1),
+                clamp(Number(r && r[3]) || 0, 0, 1)
+            ];
+            // 格子标记要一路带到渲染与命中，供拼图/照片墙共用。
+            if (r && typeof r[4] === 'string' && r[4]) q.push(r[4]);
+            if (q[2] > 0 && q[3] > 0) out.push(q);
+        }
+        return out;
+    }
     const def = PUZZLE_LAYOUT_AXES[layoutType] || PUZZLE_LAYOUT_AXES.single;
     const v = (axes && axes.v) || def.v || [];
     const h = (axes && axes.h) || def.h || [];
@@ -1807,6 +1998,162 @@ function buildPuzzleSlots(layoutType, axes) {
         for (const r of rows) rects.push([0, r[0], 1, r[1] - r[0]]);
     }
     return rects;
+}
+
+// 参考图口径：巨大 2026 是厚笔画的渐变数字块，不是覆盖文字，也不是七段小照片格。
+// 笔画本身填粉黄渐变；数字内部的镂空（0 的洞、2/6 的开口）留空，透出下面的照片墙。
+// 七个笔画用七段坐标拼成，四角是方的，接近截图里的电子表/粗体方块字。
+const FLOW_DIGIT_SEGMENTS = {
+    '0': 'abcdef',
+    '1': 'bc',
+    '2': 'abged',
+    '3': 'abgcd',
+    '4': 'fgbc',
+    '5': 'afgcd',
+    '6': 'afgecd',
+    '7': 'abc',
+    '8': 'abcdefg',
+    '9': 'abcdfg',
+};
+const FLOW_DIGIT_ASPECT = 0.78; // 单字宽 / 数字总高
+const FLOW_DIGIT_GAP = 0.62;    // 字间距 / 数字总高
+const FLOW_DIGIT_STROKE = 0.2;  // 笔画厚 / 数字总高
+
+function flowTextDigits(pk) {
+    const raw = String((pk && pk.flowYear && pk.flowYear.text) || '2026').replace(/\D/g, '').slice(0, 4);
+    return (raw || '2026').padStart(4, '0');
+}
+
+function flowCanvasRatio(pk) {
+    const v = String((pk && pk.canvasRatio) || '16:9');
+    const m = /^(\d+)\s*:\s*(\d+)$/.exec(v);
+    return (m && Number(m[2]) > 0) ? Number(m[1]) / Number(m[2]) : 16 / 9;
+}
+
+// 背景照片墙：错落的竖向瀑布流。每列宽度略有差异，列内按照片宽高比分配高度，
+// 列与列的横向接缝错开，形成参考图里那种大小不一、参差但有秩序的拼贴。
+// 只吃 items 里的照片，一张只出现一次；count = min(目标数量, 实际照片数)。
+function buildFlowRects(pk, items) {
+    const p = pk || {};
+    const list = (Array.isArray(items) ? items : []).map((it) => {
+        const el = it && it.el;
+        const w = Number(it && (it.w || (el && el.naturalWidth))) || 1;
+        const h = Number(it && (it.h || (el && el.naturalHeight))) || 1;
+        return h > 0 ? w / h : 1;
+    }).filter((ar) => Number.isFinite(ar) && ar > 0);
+    if (!list.length) return [];
+    const target = clamp(Math.round(Number(p.flowCount) || 72), 1, 120);
+    const count = Math.min(target, list.length);
+    const ratio = flowCanvasRatio(p);
+    const wantCols = clamp(Math.round(Number(p.flowCols) || Number(p.flowRows) || 10), 4, 12);
+    const fitCols = Math.max(1, Math.round(Math.sqrt(count * ratio / 0.8)));
+    const cols = clamp(Math.min(wantCols, fitCols), 1, Math.min(12, count));
+
+    const rawW = [];
+    let rawSum = 0;
+    for (let i = 0; i < cols; i++) {
+        const w = 0.82 + ((i * 37) % 35) / 100;
+        rawW.push(w); rawSum += w;
+    }
+    const colW = rawW.map((w) => w / rawSum);
+
+    const exact = colW.map((w) => count * w);
+    const alloc = exact.map((v) => Math.max(1, Math.floor(v)));
+    let left = count - alloc.reduce((a, b) => a + b, 0);
+    const order = exact.map((v, i) => ({ i, frac: v - Math.floor(v) }))
+        .sort((a, b) => b.frac - a.frac);
+    let k = 0;
+    while (left > 0 && order.length) { alloc[order[k % order.length].i]++; left--; k++; }
+    while (left < 0) {
+        const i = alloc.indexOf(Math.max.apply(null, alloc));
+        if (alloc[i] <= 1) break;
+        alloc[i]--; left++;
+    }
+
+    const rects = [];
+    let idx = 0, x = 0;
+    for (let c = 0; c < cols; c++) {
+        const take = Math.min(alloc[c], count - idx);
+        if (take <= 0) { x += colW[c]; continue; }
+        const cw = c === cols - 1 ? Math.max(0.001, 1 - x) : colW[c];
+        const arr = list.slice(idx, idx + take);
+        idx += take;
+        const ideal = arr.map((ar) => cw / clamp(ar, 0.25, 4));
+        const sum = ideal.reduce((a, b) => a + b, 0) || 1;
+        let y = 0;
+        for (let j = 0; j < arr.length; j++) {
+            const h = j === arr.length - 1 ? Math.max(0.001, 1 - y) : ideal[j] / sum;
+            rects.push([x, y, cw, h]);
+            y += h;
+        }
+        x += cw;
+    }
+    return rects;
+}
+
+// 巨大渐变 2026：按七段坐标拼出四个厚笔画数字，一次性 fill，避免块与块之间出现接缝。
+// 只填笔画，不填字腔，所以 0 的洞、2/6 的开口都是照片。
+function drawFlowYearGlyph(ctx, pk, W, H) {
+    const cfg = (pk && pk.flowYear) || {};
+    if (cfg.enabled === 0) return;
+    const digits = flowTextDigits(pk);
+    const span = clamp(Number(cfg.width) || 0.8, 0.5, 0.85);
+    const totalW = W * span;
+    const unit = 4 * FLOW_DIGIT_ASPECT + 3 * FLOW_DIGIT_GAP;
+    const dh = totalW / unit;
+    const dw = dh * FLOW_DIGIT_ASPECT;
+    const gap = dh * FLOW_DIGIT_GAP;
+    const t = dh * FLOW_DIGIT_STROKE;
+    const x0 = (W - totalW) / 2;
+    const y0 = (H - dh) / 2;
+    const midTop = y0 + (dh - t) / 2;
+    const midBot = y0 + (dh + t) / 2;
+    const upperH = Math.max(1, midTop - (y0 + t));
+    const lowerH = Math.max(1, (y0 + dh - t) - midBot);
+
+    ctx.save();
+    ctx.beginPath();
+    for (let d = 0; d < 4; d++) {
+        const lit = FLOW_DIGIT_SEGMENTS[digits[d]] || FLOW_DIGIT_SEGMENTS['8'];
+        const x = x0 + d * (dw + gap);
+        // 横：上、中、下
+        if (lit.indexOf('a') >= 0) ctx.rect(x, y0, dw, t);
+        if (lit.indexOf('g') >= 0) ctx.rect(x, midTop, dw, t);
+        if (lit.indexOf('d') >= 0) ctx.rect(x, y0 + dh - t, dw, t);
+        // 竖：上下两段都亮时连成一条通高竖笔，0/8/1 才不会在腰上断开。
+        const hasF = lit.indexOf('f') >= 0, hasE = lit.indexOf('e') >= 0;
+        const hasB = lit.indexOf('b') >= 0, hasC = lit.indexOf('c') >= 0;
+        if (hasF && hasE) ctx.rect(x, y0 + t, t, dh - t * 2);
+        else {
+            if (hasF) ctx.rect(x, y0 + t, t, upperH);
+            if (hasE) ctx.rect(x, midBot, t, lowerH);
+        }
+        if (hasB && hasC) ctx.rect(x + dw - t, y0 + t, t, dh - t * 2);
+        else {
+            if (hasB) ctx.rect(x + dw - t, y0 + t, t, upperH);
+            if (hasC) ctx.rect(x + dw - t, midBot, t, lowerH);
+        }
+    }
+    const grad = ctx.createLinearGradient(0, y0, 0, y0 + dh);
+    grad.addColorStop(0, cfg.from || '#ff7898');
+    grad.addColorStop(1, cfg.to || '#ffc94f');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.restore();
+}
+
+// 拼贴墙外边框：只给 collage 用，0 表示完全贴边；宽度按短边比例，不另起导出设置。
+function drawCollageBorder(ctx, pk, W, H) {
+    const pct = clamp(Number(pk && pk.collageBorder) || 0, 0, 40);
+    if (pct <= 0) return;
+    const b = Math.max(0.5, Math.min(W, H) * pct / 1000);
+    ctx.save();
+    ctx.fillStyle = rgba(parseColor((pk && pk.borderColor) || '000000', 100));
+    ctx.fillRect(0, 0, W, b);
+    ctx.fillRect(0, H - b, W, b);
+    ctx.fillRect(0, b, b, H - b * 2);
+    ctx.fillRect(W - b, b, b, H - b * 2);
+    ctx.restore();
 }
 
 // 钳制轴位:只保留当前布局定义的那几条轴(切换布局后不残留旧轴),
@@ -1910,7 +2257,8 @@ function puzzleGeometry(pk, W, H, unit) {
     const layout = p.layout || 'single';
     const axes = clampPuzzleAxes(layout, p.axisVals);
     const U = (typeof unit === 'number' && unit > 0) ? unit : Math.min(Wn, Hn);
-    const gapPx = Math.max(0, (p.gap == null ? 6 : p.gap) * (U / 1000) * 0.5);
+    const gapVal = layout === 'collage' ? (p.collageGap == null ? 0 : p.collageGap) : p.gap;
+    const gapPx = Math.max(0, (gapVal == null ? 6 : gapVal) * (U / 1000) * 0.5);
     const shiftX = gapPx / Wn, shiftY = gapPx / Hn;
     const bandFrac = puzzleCapBandFrac(p, Wn, Hn);
     const baseFrac = Math.min(0.6, Math.max(Hn / 1000, gapPx * 2) / Hn);
@@ -1918,15 +2266,16 @@ function puzzleGeometry(pk, W, H, unit) {
     // 最低留 35%：字幕带再高也不能把拼图压没
     const yScale = Math.max(0.35, 1 - extraFrac);
     const EPS = 1e-6;
-    let raw = buildPuzzleSlots(layout, axes);
-    if (yScale < 1 - EPS) raw = raw.map(r => [r[0], r[1] * yScale, r[2], r[3] * yScale]);
+    let raw = buildPuzzleSlots(layout, axes, p);
+    const withTag = (base, r) => { if (typeof r[4] === 'string' && r[4]) base.push(r[4]); return base; };
+    if (yScale < 1 - EPS) raw = raw.map(r => withTag([r[0], r[1] * yScale, r[2], r[3] * yScale], r));
     const rects = raw.map(r => {
         let x0 = r[0], y0 = r[1], x1 = r[0] + r[2], y1 = r[1] + r[3];
         if (x0 <= EPS) x0 += shiftX;
         if (x1 >= 1 - EPS) x1 -= shiftX;
         if (y0 <= EPS) y0 += shiftY;
         if (y1 >= yScale - EPS) y1 -= shiftY;
-        return [x0, y0, x1 - x0, y1 - y0];
+        return withTag([x0, y0, x1 - x0, y1 - y0], r);
     });
     return { rects, raw, bandFrac, yScale, gapPx, gapUnit: U, axes };
 }
@@ -2089,7 +2438,7 @@ function drawEmptyPuzzleSlot(ctx, x, y, w, h, idx) {
 function renderPuzzle(app, compare, noSelection) {
     const pk = (app.template && app.template.puzzle) || {};
     const layout = pk.layout || 'single';
-    const n = puzzleSlotCountOf(layout);
+    const n = puzzleSlotCountOf(layout, pk);
     const srcs = (app.images && app.images.length) ? app.images : (app.image ? [app.image] : []);
     // 槽位配置:兼容数组/对象计数两种存储;逐格解析实际使用的照片
     const slotsRaw = pk.slots;
@@ -2152,7 +2501,11 @@ function renderPuzzle(app, compare, noSelection) {
         });
     }
 
-    const rectPx = slots0.map(r => [px(r[0]), py(r[1]), pw(r[2]), ph(r[3])]);
+    const rectPx = slots0.map(r => {
+        const q = [px(r[0]), py(r[1]), pw(r[2]), ph(r[3])];
+        if (typeof r[4] === 'string' && r[4]) q.push(r[4]);
+        return q;
+    });
 
     // 间隙字幕:行内全宽通栏带;h 间隙按"行"计数(行数 = 横轴数 + 1,最后一条为底部字幕带),v 间隙按竖轴
     const gcs = pk.gapCaptions;
@@ -2180,10 +2533,11 @@ function renderPuzzle(app, compare, noSelection) {
         ctx.setLineDash([]);
         ctx.restore();
     };
-    rectPx.forEach((r, i) => {
-        const sc = slots[i] || {};
-        const im = used[i] || null;
+    // 照片墙的每一格都是照片：数字下面也一样，可单独缩放位移。
+    rectPx.forEach((r, idx) => {
         const rx = r[0], ry = r[1], rw = r[2], rh = r[3];
+        const sc = slots[idx] || {};
+        const im = used[idx] || null;
         if (!im || !photoSrc(im)) {
             // 导出(noSelection)不画灰块：以前灰块会原样进成品，只有打开文件才发现
             // 9 宫格多出几个色块。空格直接留底色（模糊底模式则露出虚化背景），
@@ -2192,9 +2546,9 @@ function renderPuzzle(app, compare, noSelection) {
             ctx.fillStyle = 'rgba(224,224,224,1)';
             ctx.fillRect(rx, ry, rw, rh);
             // 预览里给空格一个明确入口
-            drawEmptyPuzzleSlot(ctx, rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2), i + 1);
+            drawEmptyPuzzleSlot(ctx, rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2), idx + 1);
             // 空格也画选中框:点它往往是为了把照片放进这一格
-            if (app._activePuzzleSlot === i) drawSlotSel(rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2));
+            if (app._activePuzzleSlot === idx) drawSlotSel(rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2));
             return;
         }
         ctx.save();
@@ -2204,7 +2558,10 @@ function renderPuzzle(app, compare, noSelection) {
         // (旧写法拿像素 r[1] 去比 0-1 归一化轴位,恒真 —— gap>0 时每一行都被削掉 gth。)
         const chh = Math.max(1, rh - gapPx * 2);
         // 格子圆角(用户可调,默认3%)
-        const cornerPct = (pk.cornerRadius == null ? 3 : pk.cornerRadius) / 100;
+        const cornerVal = layout === 'collage'
+            ? (pk.collageCorner == null ? 0 : pk.collageCorner)
+            : (pk.cornerRadius == null ? 3 : pk.cornerRadius);
+        const cornerPct = cornerVal / 100;
         const cr = Math.max(0, Math.min(cw, chh) * cornerPct);
         // 格子阴影(模糊模式下在clip之前画,只画投影不填色)
         if (pk.bgMode === 1) {
@@ -2248,11 +2605,15 @@ function renderPuzzle(app, compare, noSelection) {
         ctx.restore();
         // 格子画面字幕:叠印在该格图片上,宽度随格子自适应(门牌号 S<i>);
         // vAlign 可选 bottom/middle/top，direction='vertical' 时竖排
-        const scap = (pk.captions && pk.captions[i]);
+        const scap = (pk.captions && pk.captions[idx]);
         if (scap && (scap.line1 || scap.line2)) drawPuzzleCaption(ctx, scap, { x: cx, y: cy, w: cw, h: chh }, scap.vAlign || 'bottom', capFs);
         // 选中格高亮(空格在分支里已画)
-        if (app._activePuzzleSlot === i) drawSlotSel(cx, cy, cw, chh);
+        if (app._activePuzzleSlot === idx) drawSlotSel(cx, cy, cw, chh);
     });
+
+    if (layout === 'collage') drawCollageBorder(ctx, pk, Wn, Hn);
+    // 巨大渐变的 2026 盖在照片墙上方；只填笔画，字腔透出照片。
+    if (layout === 'flow') drawFlowYearGlyph(ctx, pk, Wn, Hn);
 
     if (gcs) {
         for (const key in gcs) {
@@ -2291,8 +2652,9 @@ function renderPuzzle(app, compare, noSelection) {
     if (pick && photoSrc(pick)) {
         ctx.save();
         const pickSrc = photoSrc(pick);
-        if (pick.mode === 'target' && rectPx[pick.target]) {
-            const r = rectPx[pick.target];
+        const targetRect = rectPx[pick.target] || null;
+        if (pick.mode === 'target' && targetRect) {
+            const r = targetRect;
             const cx = r[0] + gapPx, cy = r[1] + gapPx, cw = Math.max(1, r[2] - gapPx * 2), chh = Math.max(1, r[3] - gapPx * 2);
             const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, pick.iw, pick.ih, pk.slotFill || 'cover', 100, 0, 0);
             ctx.globalAlpha = 0.45;
@@ -2331,6 +2693,16 @@ function renderPuzzle(app, compare, noSelection) {
             if (hax.dim === 'v') ctx.fillRect(px(apos) - lw / 2, 0, lw, Hn);
             else ctx.fillRect(0, py(apos * yScale) - lw / 2, Wn, lw);
             ctx.restore();
+        }
+    }
+
+    // 覆盖层：照片墙画完再叠，和单图边框的 AI 图层同一套格式。
+    if (Array.isArray(pk.overlays) && pk.overlays.length && typeof window !== 'undefined' && window.AiLayers) {
+        try {
+            window.AiLayers.render(ctx, pk.overlays, Wn, Hn, null,
+                (l) => !!(l && l.type && l.type !== 'photo'));
+        } catch (e) {
+            if (typeof console !== 'undefined' && console.warn) console.warn('[puzzle] overlay render failed', e);
         }
     }
 
@@ -2385,6 +2757,9 @@ window.drawLogoElements = drawLogoElements;
 window.PUZZLE_LAYOUT_TYPES = PUZZLE_LAYOUT_TYPES;
 window.PUZZLE_LAYOUT_AXES = PUZZLE_LAYOUT_AXES;
 window.__buildPuzzleSlots = buildPuzzleSlots;
+window.__buildFlowRects = buildFlowRects;
+window.__collageRects = collageRectsOf;
+window.__collageTemplateList = collageTemplateList;
 window.__puzzleGeometry = puzzleGeometry;
 window.__puzzleCapBandFrac = puzzleCapBandFrac;
 window.__clampPuzzleAxes = clampPuzzleAxes;

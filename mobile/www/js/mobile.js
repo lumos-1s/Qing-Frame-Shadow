@@ -1300,7 +1300,7 @@
             }
         });
         (decor.textLines || []).forEach((o, i) => {
-            if (!o || o.align !== 'free' || !o.text) return;
+            if (!o || !o.text || o.visible === false) return;
             const g = elGeom('text', o);
             if (g && pt.x >= g.x && pt.x <= g.x + g.w && pt.y >= g.y && pt.y <= g.y + g.h) {
                 hits.push({ key: 'text:' + i, obj: o, rect: g, z: (o.z || 0) + 20 });
@@ -1719,6 +1719,8 @@
             ny = snapToGuide(ny, canvas.height, tol);
         }
         if (elDrag.kind === 'text') {
+            // 拖任意文字行 = 把它变成自由文字，之后和 Logo/贴纸一样直接跟手
+            o.align = 'free';
             // 自由文字的 x/y 是逻辑显示像素，和引擎同口径；除以 textScl 才能「跟手」
             o.x = Math.round(nx / textSclNow());
             o.y = Math.round(ny / textSclNow());
@@ -3694,6 +3696,59 @@
     }
 
     const EDIT_SUBS = [['photo', '照片'], ['border', '边框'], ['text', '文字'], ['element', '元素'], ['style', '样式']];
+    // 统一图层清单：边框/背景、文字/署名、Logo/贴纸都在同一张表里。
+    // 页签继续按功能分组，但「选中谁、显隐、顺序、删除」共用这一套。
+    function layerItems() {
+        const t = state.template || {};
+        const d = t.decorConfig || {};
+        const items = [];
+        (t.layerList || []).forEach((l, i) => items.push({
+            key: 'border:' + i, kind: 'border',
+            name: l.name || ('边框 ' + (i + 1)), visible: l.visible !== false
+        }));
+        (d.textLines || []).forEach((l, i) => items.push({
+            key: 'text:' + i, kind: 'text',
+            name: (String(l.text || '文字').replace(/\s+/g, ' ').slice(0, 10) || '文字'),
+            visible: l.visible !== false
+        }));
+        (t.logoElements || []).forEach((l, i) => items.push({
+            key: 'logo:' + i, kind: 'logo',
+            name: l.name || ('Logo ' + (i + 1)), visible: l.visible !== false
+        }));
+        (d.stickers || []).forEach((l, i) => items.push({
+            key: 'sticker:' + i, kind: 'sticker',
+            name: '贴纸 ' + (i + 1), visible: l.visible !== false
+        }));
+        return items;
+    }
+    function layerArray(key) {
+        const kind = String(key || '').split(':')[0];
+        const t = state.template || {}, d = t.decorConfig || {};
+        if (kind === 'border') return t.layerList || (t.layerList = []);
+        if (kind === 'text') return d.textLines || (d.textLines = []);
+        if (kind === 'logo') return t.logoElements || (t.logoElements = []);
+        if (kind === 'sticker') return d.stickers || (d.stickers = []);
+        return null;
+    }
+    const LAYER_KIND_LABEL = { border: '边框', text: '文字', logo: 'Logo', sticker: '贴纸' };
+    function layerListHtml() {
+        const items = layerItems();
+        const selected = state.selectedElement;
+        const rows = items.map((it) => {
+            const i = Number(String(it.key).split(':')[1]);
+            return `<div class="layer-row${selected === it.key ? ' active' : ''}" data-layer="${it.key}">`
+                + `<button type="button" class="layer-eye${it.visible ? '' : ' off'}" data-layer-eye="${it.key}" aria-label="显示或隐藏">${it.visible ? '◉' : '○'}</button>`
+                + `<span class="layer-name">${esc(it.name)}<small>${LAYER_KIND_LABEL[it.kind] || it.kind}</small></span>`
+                + `<button type="button" class="layer-act" data-layer-up="${it.key}"${i === 0 ? ' disabled' : ''} aria-label="上移">↑</button>`
+                + `<button type="button" class="layer-act" data-layer-down="${it.key}" aria-label="下移">↓</button>`
+                + `<button type="button" class="layer-act layer-del" data-layer-del="${it.key}" aria-label="删除">×</button>`
+                + `</div>`;
+        }).join('');
+        return `<details class="ctl-group layer-group" open><summary>图层 · 统一清单</summary>`
+            + `<div class="layer-list">${rows || '<p class="ctl-sub">这个风格还没有可编辑图层</p>'}</div>`
+            + `<p class="ctl-sub">点图层选中；画布上拖动 / 双指缩放也能改文字、Logo 和贴纸。</p></details>`;
+    }
+
     function editPage() {
         const chips = EDIT_SUBS.map(([k, label]) =>
             `<button class="chip${state.editSub === k ? ' active' : ''}" data-edit-sub="${k}">${label}</button>`).join('');
@@ -3718,6 +3773,7 @@
             : ((window.QF_EditPanel && window.QF_EditPanel.html(state.editSub, state.template, state.template.photoFrameStyle, info))
                 || '<p class="panel-note">编辑面板尚未就绪</p>');
         return `${currentStrip()}
+            ${layerListHtml()}
             <div class="chips edit-subs">${chips}</div>
             ${body}`;
     }
@@ -3857,6 +3913,51 @@
         panel.querySelectorAll('[data-edit-sub]').forEach((b) => {
             b.addEventListener('click', () => { state.editSub = b.dataset.editSub; render('edit'); });
         });
+        panel.querySelectorAll('[data-layer]').forEach((row) => {
+            row.addEventListener('click', (e) => {
+                if (e.target.closest('[data-layer-eye],[data-layer-up],[data-layer-down],[data-layer-del]')) return;
+                const key = row.dataset.layer;
+                state.selectedElement = key;
+                if (window.QF_EditPanel) window.QF_EditPanel.selectElement(key);
+                state.editSub = key.split(':')[0] === 'border' ? 'border'
+                    : (key.split(':')[0] === 'text' ? 'text' : 'element');
+                render('edit');
+                drawSelection();
+                hint('已选中图层 · 可直接在画布上拖动');
+            });
+        });
+        panel.querySelectorAll('[data-layer-eye]').forEach((b) => b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = b.dataset.layerEye;
+            const arr = layerArray(key), i = Number(String(key).split(':')[1]);
+            if (!arr || !arr[i]) return;
+            pushUndo();
+            arr[i].visible = arr[i].visible === false;
+            render('edit'); renderPreviewSoon();
+        }));
+        panel.querySelectorAll('[data-layer-up],[data-layer-down]').forEach((b) => b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = b.dataset.layerUp || b.dataset.layerDown;
+            const arr = layerArray(key), i = Number(String(key).split(':')[1]);
+            const j = b.dataset.layerUp ? i - 1 : i + 1;
+            if (!arr || i < 0 || j < 0 || j >= arr.length) return;
+            pushUndo();
+            [arr[i], arr[j]] = [arr[j], arr[i]];
+            state.selectedElement = String(key).split(':')[0] + ':' + j;
+            render('edit'); renderPreviewSoon();
+        }));
+        panel.querySelectorAll('[data-layer-del]').forEach((b) => b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const key = b.dataset.layerDel;
+            const arr = layerArray(key), i = Number(String(key).split(':')[1]);
+            if (!arr || !arr[i]) return;
+            pushUndo();
+            arr.splice(i, 1);
+            state.selectedElement = '';
+            if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
+            render('edit'); renderPreviewSoon();
+            hint('已删除图层');
+        }));
         if (state.tab === 'edit' && window.QF_EditPanel) {
             window.QF_EditPanel.bind(panel, () => { syncSignaturePref(); updateExifBadge(); renderPreviewSoon(); },
                 () => { render('edit'); renderPreviewSoon(); },

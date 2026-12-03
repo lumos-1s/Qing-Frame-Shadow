@@ -399,6 +399,40 @@ app.whenReady().then(async () => {
         && viewMemory.restored === viewMemory.zoomed,
     '照片各自记住预览缩放', JSON.stringify(viewMemory));
 
+    // 统一图层清单：边框/文字共用一套选择与显隐
+    const unifiedLayers = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        // 找一个带文字行的风格，确保清单里同时有边框层和文字层
+        document.querySelector('[data-tab="style"]').click();
+        await wait(300);
+        const fav = document.querySelector('[data-fav-toggle]');
+        if (fav && fav.classList.contains('on')) { fav.click(); await wait(220); }
+        const q = document.querySelector('#styleQuery');
+        if (q && q.value) { q.value = ''; q.dispatchEvent(new Event('input', {bubbles:true})); await wait(220); }
+        const idx = (window.QF_PRESETS || []).findIndex((p) => p.templateName === '极简细线');
+        const card = idx >= 0 ? document.querySelector('[data-preset="' + idx + '"]') : null;
+        if (card) card.click();
+        await wait(500);
+        document.querySelector('[data-tab="edit"]').click();
+        await wait(300);
+        const rows = Array.from(document.querySelectorAll('[data-layer]'));
+        const kinds = rows.map((r) => r.dataset.layer.split(':')[0]);
+        const textRow = rows.find((r) => r.dataset.layer.indexOf('text:') === 0);
+        if (textRow) textRow.click();
+        await wait(250);
+        const active = !!document.querySelector('.layer-row.active');
+        const eye = textRow && textRow.querySelector('[data-layer-eye]');
+        if (eye) eye.click();
+        await wait(220);
+        const lines = (window.App.template.decorConfig || {}).textLines || [];
+        return { count: rows.length, kinds, active,
+            vis: lines.length ? lines[0].visible : 'no-text' };
+    })()`);
+    check(unifiedLayers.count >= 2 && unifiedLayers.kinds.indexOf('border') >= 0
+        && unifiedLayers.kinds.indexOf('text') >= 0 && unifiedLayers.active
+        && unifiedLayers.vis === false,
+    '边框与文字共用统一图层清单', JSON.stringify(unifiedLayers));
+
     // 下滑把手收起面板，再点把手恢复
     const sheet = await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise(r => setTimeout(r, ms));

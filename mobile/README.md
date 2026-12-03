@@ -50,6 +50,9 @@ powershell -ExecutionPolicy Bypass -File tools/build-mobile-apk.ps1
 
 > iOS 包必须在 macOS + Xcode 上构建，Windows 只能准备代码。
 
+## 统一图层
+编辑页顶部的「图层 · 统一清单」把边框/背景、文字/署名、Logo 和贴纸放在同一张表里：点选、显隐、上下移动、删除共用一套操作；文字/Logo/贴纸仍可在画布上直接拖动、双指缩放和旋转。五个工具页签保留，按功能分组参数。
+
 ## 规则
 
 开发/验证/打包的权威顺序见 [`EXECUTION_INDEX.md`](./EXECUTION_INDEX.md)，改代码前先看它。
