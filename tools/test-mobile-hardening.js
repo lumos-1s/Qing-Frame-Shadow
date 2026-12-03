@@ -421,17 +421,34 @@ app.whenReady().then(async () => {
         if (textRow) textRow.click();
         await wait(250);
         const active = !!document.querySelector('.layer-row.active');
+        const lines = (window.App.template.decorConfig || {}).textLines || [];
+        const fs0 = Number((lines[0] || {}).fontSize) || 0;
+        // 双指缩放旋转选中的文字图层
+        const cv = document.getElementById('previewCanvas');
+        const cr = cv.getBoundingClientRect();
+        const cx = cr.left + cr.width / 2, cy = cr.top + cr.height / 2;
+        const pe = (type, id, x, y) => cv.dispatchEvent(new PointerEvent(type,
+            {bubbles:true, cancelable:true, pointerId:id, pointerType:'touch', button:0, clientX:x, clientY:y}));
+        pe('pointerdown', 90, cx - 40, cy);
+        pe('pointerdown', 91, cx + 40, cy);
+        pe('pointermove', 91, cx + 90, cy + 60);
+        await wait(150);
+        pe('pointerup', 91, cx + 90, cy + 60);
+        pe('pointerup', 90, cx - 40, cy);
+        await wait(220);
+        const fs1 = Number((lines[0] || {}).fontSize) || 0;
+        const rot1 = Number((lines[0] || {}).rotation) || 0;
         const eye = textRow && textRow.querySelector('[data-layer-eye]');
         if (eye) eye.click();
         await wait(220);
-        const lines = (window.App.template.decorConfig || {}).textLines || [];
-        return { count: rows.length, kinds, active,
+        return { count: rows.length, kinds, active, fs0, fs1, rot1,
             vis: lines.length ? lines[0].visible : 'no-text' };
     })()`);
     check(unifiedLayers.count >= 2 && unifiedLayers.kinds.indexOf('border') >= 0
         && unifiedLayers.kinds.indexOf('text') >= 0 && unifiedLayers.active
-        && unifiedLayers.vis === false,
-    '边框与文字共用统一图层清单', JSON.stringify(unifiedLayers));
+        && unifiedLayers.vis === false && unifiedLayers.fs1 > unifiedLayers.fs0
+        && unifiedLayers.rot1 !== 0,
+    '统一图层清单与双指缩放旋转', JSON.stringify(unifiedLayers));
 
     // 下滑把手收起面板，再点把手恢复
     const sheet = await win.webContents.executeJavaScript(`(async () => {

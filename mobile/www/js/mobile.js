@@ -768,6 +768,8 @@
     let viewPan = { x: 0, y: 0 };
     let pinch = null;
     let puzzlePinch = null;   // 拼图页双指缩放的是「选中格里的那张照片」，不是整张画布
+    let elementPinch = null;  // 编辑页双指变换选中的文字 / Logo / 贴纸
+    let gestureSelection = ''; // 双指第一根手指落在空白处时会清选中，先缓存
     // 在「版式 › 边框」页单指拖画布 = 直接推照片（imgOffsetX/Y），
     // 不用先低头找那两根位移滑杆再回来拖。
     let photoDrag = null;
@@ -1477,6 +1479,21 @@
             y: (r.height > 0 ? (e.clientY - r.top) / r.height : 0) * canvas.height
         };
     }
+    // 编辑页选中文字/Logo/贴纸后，双指直接变换它；没有选元素时才是缩放整个预览
+    function pinchTarget() {
+        if (state.tab !== 'edit' || !state.selectedElement) return null;
+        const kind = state.selectedElement.split(':')[0];
+        if (kind !== 'text' && kind !== 'logo' && kind !== 'sticker') return null;
+        const hit = elementAt(state.selectedElement);
+        if (!hit || !hit.obj || !hit.rect) return null;
+        const o = hit.obj, g = hit.rect;
+        // 用引擎算出的显示中心当变换中心，避免非自由文字没有 x/y 时跳到 (0,0)
+        const center = kind === 'text'
+            ? { x: g.cx / textSclNow(), y: g.cy / textSclNow() }
+            : { x: g.cx, y: g.cy };
+        return { key: state.selectedElement, kind, obj: o, center,
+            orig: JSON.parse(JSON.stringify(o)) };
+    }
     canvas.addEventListener('pointerdown', (e) => {
         if (state.exporting || !state.image) return;
         // 蒙版正在画布上拖形状/涂抹时，交给蒙版模块（捕获阶段已处理，这里是双保险）
@@ -1499,6 +1516,7 @@
             e.stopPropagation();
             return;
         }
+        if (activePointers.size === 0) gestureSelection = state.selectedElement || '';
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         startPressTimer(e);
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -1517,6 +1535,24 @@
                     pushed: false
                 };
                 hint('单格缩放中 · 松手结束');
+                return;
+            }
+            // 第一根手指落在画布空白处会走「取消选中」，第二指到来时把选中项恢复回来
+            if (gestureSelection && gestureSelection !== state.selectedElement) {
+                state.selectedElement = gestureSelection;
+                if (window.QF_EditPanel) window.QF_EditPanel.selectElement(gestureSelection);
+            }
+            const target = pinchTarget();
+            if (target) {
+                elementPinch = Object.assign(target, {
+                    dist,
+                    angle: Math.atan2(p2.y - p1.y, p2.x - p1.x),
+                    mid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+                    pushed: false
+                });
+                elDrag = null;
+                clearPressTimer();
+                hint('双指缩放 / 旋转图层 · 松手结束');
                 return;
             }
             pinch = {
@@ -1668,6 +1704,40 @@
             renderPreviewSoon();
             return;
         }
+        if (elementPinch && activePointers.size >= 2) {
+            const [p1, p2] = Array.from(activePointers.values()).slice(0, 2);
+            const d = Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1;
+            const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+            if (!elementPinch.pushed) { elementPinch.pushed = true; pushUndo(); }
+            const factor = Math.max(0.15, Math.min(6, d / elementPinch.dist));
+            const rot = Math.round((ang - elementPinch.angle) * 180 / Math.PI);
+            const dx = (p1.x + p2.x) / 2 - elementPinch.mid.x;
+            const dy = (p1.y + p2.y) / 2 - elementPinch.mid.y;
+            const r = canvas.getBoundingClientRect();
+            const o = elementPinch.obj, o0 = elementPinch.orig;
+            if (elementPinch.kind === 'text') {
+                const per = (canvas._logW || Math.max(1, canvas.width / textSclNow()))
+                    / Math.max(1, r.width);
+                o.align = 'free';
+                o.x = Math.round(elementPinch.center.x + dx * per);
+                o.y = Math.round(elementPinch.center.y + dy * per);
+                o.fontSize = Math.max(8, Math.round((Number(o0.fontSize) || 48) * factor));
+                o.rotation = Math.round((Number(o0.rotation) || 0) + rot);
+            } else {
+                const per = canvas.width / Math.max(1, r.width);
+                o.x = Math.round(elementPinch.center.x + dx * per);
+                o.y = Math.round(elementPinch.center.y + dy * per);
+                o.rotation = Math.round((Number(o0.rotation) || 0) + rot);
+                if (elementPinch.kind === 'logo') {
+                    o.size = Math.max(10, Math.round((Number(o0.size) || 60) * factor));
+                } else {
+                    o.scale = Math.max(0.1, Math.min(6, (Number(o0.scale) || 1) * factor));
+                }
+            }
+            drawSelection();
+            renderPreviewSoon();
+            return;
+        }
         if (puzzlePinch && activePointers.size >= 2) {
             const [p1, p2] = Array.from(activePointers.values()).slice(0, 2);
             const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
@@ -1766,8 +1836,13 @@
     }
     const endElDrag = (e) => {
         if (e && e.pointerId != null) activePointers.delete(e.pointerId);
+        if (!activePointers.size) gestureSelection = '';
         if (activePointers.size < 2) {
             pinch = null;
+            if (elementPinch) {
+                if (elementPinch.pushed) hint('已调整图层 · 双指缩放旋转完成');
+                elementPinch = null;
+            }
             if (puzzlePinch) {
                 if (puzzlePinch.pushed) {
                     const sc = state.puzzle.slots[puzzlePinch.slot];
@@ -3746,7 +3821,7 @@
         }).join('');
         return `<details class="ctl-group layer-group" open><summary>图层 · 统一清单</summary>`
             + `<div class="layer-list">${rows || '<p class="ctl-sub">这个风格还没有可编辑图层</p>'}</div>`
-            + `<p class="ctl-sub">点图层选中；画布上拖动 / 双指缩放也能改文字、Logo 和贴纸。</p></details>`;
+            + `<p class="ctl-sub">点图层选中；画布上单指拖动、双指缩放旋转都能改文字、Logo 和贴纸。</p></details>`;
     }
 
     function editPage() {
