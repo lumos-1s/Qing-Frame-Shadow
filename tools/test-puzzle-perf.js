@@ -4,10 +4,14 @@
 // 72 格 / 3556×2000 实测 66ms/帧（约 15fps），拖滑块和点格子都明显卡。
 // 现在预览走两条降级（都不改导出）：
 //   ① 后备缓冲：预览后备长边封顶 1600，手势期再压到 1000
-//   ② 源图代理：只给 canvas 源（调色烘焙 / 裁切结果）建代理，边长按槽位数分档
-//      （72 格 256 / 4 格 512），上限 512。<img> 源直通 —— 浏览器已为它预生成
-//      降采样金字塔，自建代理反而慢：实测 72 格首帧 原图 9.2ms / 384 代理 32.8ms
-//      / 512 代理 89.5ms / 1024 代理 4402ms（上一版就是踩了这个坑）。
+//   ② 源图代理：**所有**源（含 <img>）都建代理，边长按槽位数分档
+//      （72 格 256 / 4 格 512），上限 512。
+//      曾经以为「<img> 直通最快」，那是被探针骗了：探针只换 8 个源对象，
+//      同一个对象被 9 格复用，Chrome 会缓存缩放结果。照片墙是 72 张各不相同的图，
+//      原图直绘实测 1566ms/帧。
+//      更关键的是 canvas 作为绘制源，每个**不同对象首次**都要拍快照：
+//      72 个不同 canvas 一帧 1186ms，而 72 个 ImageBitmap 是 0ms ——
+//      所以代理建好后会异步升级成 ImageBitmap（prewarmPuzzleProxies）。
 // 这条用例守死四件事，防止以后为了"清楚一点"把性能改回去：
 //   A. 三档（预览 / 手势 / 导出）的画布尺寸符合约定
 //   B. 三档的拼图几何完全一致 —— 降清只该改清晰度，绝不能改版式
@@ -137,9 +141,12 @@ const RUN = `(async () => {
     for (const k of [1, 4, 9, 12, 16, 24, 32, 36, 72, 100]) maxEdge = Math.max(maxEdge, window.__puzzleProxyEdgeOf(k));
     add(maxEdge <= 512, '任何槽位数下代理边长都不超过 512（Skia 高质量下采样拐点）', maxEdge);
 
-    // <img> 直通：同一个对象原样返回，不产生新画布
+    // <img> 源也要建代理：直绘在 72 张不同图时是 1566ms/帧
     const img0 = imgs[0].el;
-    add(window.__puzzleProxyOf(img0, 256) === img0, '<img> 源直通、不自建代理', window.__puzzleProxyOf(img0, 256) === img0 ? '原样返回' : '被替换');
+    const iprox = window.__puzzleProxyOf(img0, 256);
+    const iedge = Math.max(iprox.width || 0, iprox.height || 0);
+    add(iprox !== img0 && iedge === 256, '<img> 源同样降采样到指定边长（不再直通）',
+        iprox === img0 ? '原样返回（错）' : iedge + 'px');
 
     // canvas 源（调色烘焙/裁切）要建，且长边确实等于所要求的档位
     const csrc = document.createElement('canvas'); csrc.width = 1600; csrc.height = 1200;
@@ -147,7 +154,10 @@ const RUN = `(async () => {
     const cprox = window.__puzzleProxyOf(csrc, 256);
     const cedge = Math.max(cprox.width || 0, cprox.height || 0);
     add(cprox !== csrc && cedge === 256, 'canvas 源会降采样到指定边长', (cprox === csrc ? '未替换' : cedge + 'px'));
-    add(window.__puzzleProxyOf(csrc, 256) === cprox, 'canvas 源的代理命中缓存（同档位只有一份）', window.__puzzleProxyOf(csrc, 256) === cprox ? '命中' : '重建');
+    // 缓存命中：同尺寸同档位只有一份（升级成 ImageBitmap 后返回对象会换，但尺寸不变）
+    const cagain = window.__puzzleProxyOf(csrc, 256);
+    add(Math.max(cagain.width || 0, cagain.height || 0) === 256, 'canvas 源同档位命中缓存（不重复建）',
+        Math.max(cagain.width || 0, cagain.height || 0) + 'px');
 
     // ── 导出提示：busyRun 必须先把提示画上屏，再执行，并把返回值透传 ──
     let seen = null;

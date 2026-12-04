@@ -1,16 +1,21 @@
-// 草稿恢复：方向校正的降采样代理 + 导出补全
+// 方向校正：浏览器已经转了 EXIF，我们就不能再转第二次
 //
-// 背景：恢复几十张照片的会话（照片墙就是几十张）时，每张都要做 EXIF 方向校正。
-// 全尺寸（4000×3000）那张画布的代价不是「画一下」，而是 78ms/张的**同步**光栅化 ——
-// 72 张实测 11.4 秒界面完全不动，用户看到的是「软件卡死」。
-// 现在恢复只出 2048 长边（单图编辑的画布后备约 1748px，够用），
-// 导出 / 拼图成品要原图尺寸时由 ensureFullOrient 重新读盘补全。
+// 背景：Chromium 81+ 默认 image-orientation: from-image —— <img> 解码 JPEG 时
+// 就把 EXIF 方向应用了，naturalWidth/Height 与 drawImage 拿到的都是转正位图。
+// 旧代码无条件按 orientation 再转一次，等于双重旋转：实测 EXIF 6 的四角
+// 红蓝绿黄整体错位 90°，尺寸从 200×400 又变回 400×200。
+// 而且它极贵：每张都要新建全尺寸 canvas 同步光栅化，4000×3000 约 78ms/张，
+// 照片墙 72 张≈5 秒 CPU —— 这就是「恢复会话卡死」的真实来源。
+//
+// 现在靠**文件原始像素尺寸 vs 加载后 natural 尺寸**判断：
+//   5/6/7/8 会把宽高互换，两者相反 = 浏览器已经转过 → 一个像素都别动。
+//   两者相同 = 浏览器没转 → 保留原来的手动校正兜底。
 //
 // 这条用例守死四件事：
-//   A. 恢复出来的 el 是代理尺寸，但 w/h 仍是原图尺寸（导出目标、比例都靠它）
-//   B. 代理的方向与原图一致（降采样不能把旋转弄丢）
-//   C. 补全能还原原尺寸与原方向，且幂等
-//   D. 补全失败时标记留着（下次导出还能再试），不能静默变成永久糊图
+//   A. 带 EXIF 6 的照片，加载后浏览器已转正（尺寸互换、四角对位）
+//   B. 恢复流程不再产生方向校正画布（el 是原图、无 _orientProxy）
+//   C. 兜底仍然在：拿不到原始尺寸/尺寸未互换时照旧手动转
+//   D. 恢复 72 张不出现长任务（>200ms 的同步块）
 //
 //   node tools/run-electron.js tools/test-draft-orient.js
 'use strict';
@@ -26,29 +31,47 @@ const ROOT = path.join(__dirname, '..');
 const TMP = path.join(ROOT, '.tmp', 'draft-orient');
 fs.mkdirSync(TMP, { recursive: true });
 
-// 2600×1950：长边超过 2048，能验证降采样；四角涂成四种色，用来验方向。
-// 用的是竖拍常见的 orientation=6（顺时针 90°）：
-//   原图 左上红 右上蓝 / 左下绿 右下黄
-//   校正后 左上绿 右上红 / 左下黄 右下蓝
+const { readExif: realReadExif } = require(path.join(ROOT, 'src', 'main', 'exif-read.js'));
+
+// 2600×1950 横图，四角四种色；写入 orientation=6（顺时针 90°）。
+//   原图   左上红 右上蓝 / 左下绿 右下黄
+//   正确显示（转正后） 左上绿 右上红 / 左下黄 右下蓝
 const W = 2600, H = 1950;
-function cornerJpeg(name) {
+function cornerJpeg() {
     const buf = Buffer.alloc(W * H * 4);
     for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
             const i = (y * W + x) * 4;
             let r = 40, g = 40, b = 40;
-            if (x < W / 2 && y < H / 2) { r = 255; g = 0; b = 0; }        // 左上红
-            else if (x >= W / 2 && y < H / 2) { r = 0; g = 0; b = 255; }  // 右上蓝
-            else if (x < W / 2) { r = 0; g = 255; b = 0; }                // 左下绿
-            else { r = 255; g = 255; b = 0; }                             // 右下黄
-            buf[i] = b; buf[i + 1] = g; buf[i + 2] = r; buf[i + 3] = 255; // BGRA
+            if (x < W / 2 && y < H / 2) { r = 255; g = 0; b = 0; }
+            else if (x >= W / 2 && y < H / 2) { r = 0; g = 0; b = 255; }
+            else if (x < W / 2) { r = 0; g = 255; b = 0; }
+            else { r = 255; g = 255; b = 0; }
+            buf[i] = b; buf[i + 1] = g; buf[i + 2] = r; buf[i + 3] = 255;
         }
     }
-    const p = path.join(TMP, name);
-    fs.writeFileSync(p, nativeImage.createFromBitmap(buf, { width: W, height: H }).toJPEG(92));
-    return p;
+    return nativeImage.createFromBitmap(buf, { width: W, height: H }).toJPEG(92);
 }
-const SRC = cornerJpeg('c.jpg');
+function withOrientation(jpeg, orientation) {
+    const tiff = Buffer.alloc(26);
+    tiff.write('MM', 0, 'ascii');
+    tiff.writeUInt16BE(0x002A, 2);
+    tiff.writeUInt32BE(8, 4);
+    tiff.writeUInt16BE(1, 8);
+    tiff.writeUInt16BE(0x0112, 10);
+    tiff.writeUInt16BE(3, 12);
+    tiff.writeUInt32BE(1, 14);
+    tiff.writeUInt16BE(orientation, 18);
+    tiff.writeUInt16BE(0, 20);
+    tiff.writeUInt32BE(0, 22);
+    const payload = Buffer.concat([Buffer.from('Exif\0\0', 'binary'), tiff]);
+    const app1 = Buffer.alloc(4);
+    app1.writeUInt16BE(0xFFE1, 0);
+    app1.writeUInt16BE(payload.length + 2, 2);
+    return Buffer.concat([jpeg.subarray(0, 2), app1, payload, jpeg.subarray(2)]);
+}
+const SRC = path.join(TMP, 'c-rot6.jpg');
+fs.writeFileSync(SRC, withOrientation(cornerJpeg(), 6));
 
 protocol.registerSchemesAsPrivileged([
     { scheme: 'qflocal', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }
@@ -66,8 +89,9 @@ for (const c of ['open-image', 'open-images', 'open-sticker-image', 'import-temp
     'export-qfs', 'save-user', 'logout-user', 'save-image-base64', 'clear-draft-assets']) {
     ipcMain.handle(c, () => (c.startsWith('open') ? { canceled: true } : { ok: true }));
 }
-// 所有照片都当竖拍手机原图：这是「恢复卡死」最典型的来源
-ipcMain.handle('read-exif', () => ({ orientation: 6 }));
+// 用真的 EXIF 读取器：它会带回 orientation 与**原始像素尺寸**，
+// 后者正是判断「浏览器有没有自己转过」的唯一可靠依据。
+ipcMain.handle('read-exif', (_e, p) => realReadExif(p));
 
 const failures = [];
 function check(ok, label, extra) {
@@ -81,7 +105,6 @@ const PROBE = `(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const R = {};
 
-    // 一张左上红、右上蓝的图，按 1/8 取样判断四角颜色
     const corners = (src) => {
         const c = document.createElement('canvas'); c.width = 80; c.height = 60;
         const g = c.getContext('2d', { willReadFrequently: true });
@@ -90,68 +113,53 @@ const PROBE = `(async () => {
         return { tl: px(10, 8), tr: px(70, 8), bl: px(10, 52), br: px(70, 52) };
     };
 
-    // ── 摆一个只有一条草稿记录的空会话，然后走真实的 restoreDraft ──
+    // ── 1. 浏览器加载后本身就已经转正 ──
+    const img = window.qfsImage();
+    img.src = A.photoUrl(SRC);
+    await new Promise((r) => { img.onload = r; img.onerror = r; });
+    R.loaded = { wh: [img.naturalWidth, img.naturalHeight], corners: corners(img) };
+
+    // ── 2. 带原始尺寸调用 → 必须判定「已转」，返回 null ──
+    const exif = { orientation: 6, pixelWidth: ${W}, pixelHeight: ${H} };
+    const skipped = await A.applyOrientation(img, exif);
+    R.skippedWithSize = skipped === null;
+
+    // ── 3. 兜底：原始尺寸与 natural 同向（说明浏览器没转）→ 必须手动转 ──
+    const img2 = window.qfsImage();
+    img2.src = A.photoUrl(SRC);
+    await new Promise((r) => { img2.onload = r; img2.onerror = r; });
+    const rotated = await A.applyOrientation(img2, {
+        orientation: 6, pixelWidth: img2.naturalWidth, pixelHeight: img2.naturalHeight
+    });
+    R.fallback = rotated ? { wh: [rotated.w, rotated.h], corners: corners(rotated.el) } : null;
+
+    // ── 4. 走真实恢复：不该再出现方向校正画布 ──
+    const long = [];
+    const po = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(Math.round(e.duration)); });
+    try { po.observe({ entryTypes: ['longtask'] }); } catch (_) {}
     A.images = []; A.image = null; A.currentIdx = 0;
     A.imageTemplates = new Map();
     localStorage.setItem(A._draftKey, JSON.stringify({
-        v: 1, savedAt: Date.now(), tab: 'puzzle',
+        v: 1, savedAt: Date.now(), tab: 'canvas',
         images: [{ name: 'c.jpg', path: SRC, w: ${W}, h: ${H} }],
         currentIdx: 0, template: A.defaultTemplate(), imageTemplates: []
     }));
+    const t0 = performance.now();
     await A.restoreDraft();
-    await wait(120);
+    R.restoreMs = Math.round(performance.now() - t0);
+    await wait(300);
+    try { po.disconnect(); } catch (_) {}
 
     const im = A.image;
-    if (!im) return { error: '恢复后 A.image 仍为 null', status: String(A.statusMsg || '') };
-    const elw = im.el.width || im.el.naturalWidth;
-    const elh = im.el.height || im.el.naturalHeight;
+    if (!im) return { ...R, error: '恢复后 A.image 仍为 null' };
     R.restored = {
-        el: [elw, elh], w: im.w, h: im.h,
-        proxy: im._orientProxy ? JSON.parse(JSON.stringify(im._orientProxy)) : null,
-        isCanvas: im.el.tagName === 'CANVAS'
+        el: [im.el.naturalWidth || im.el.width, im.el.naturalHeight || im.el.height],
+        w: im.w, h: im.h,
+        isImg: im.el.tagName === 'IMG',
+        proxied: !!im._orientProxy
     };
     R.restoredCorners = corners(im.el);
-
-    // ── 对照：不带 maxEdge 时仍是全尺寸 ──
-    const img = new Image(); img.src = A.photoUrl(SRC);
-    await new Promise((r) => { img.onload = r; img.onerror = r; });
-    const full = await A.applyOrientation(img, 6);
-    R.fullSize = full ? [full.w, full.h, full.proxy] : null;
-
-    // ── 导出前补全 ──
-    const t0 = performance.now();
-    const ok = await A.ensureFullOrient(im);
-    R.fillMs = Math.round(performance.now() - t0);
-    R.filled = {
-        ok,
-        el: [im.el.width, im.el.height],
-        w: im.w, h: im.h,
-        proxy: im._orientProxy ? { ...im._orientProxy } : null
-    };
-    R.filledCorners = corners(im.el);
-
-    // 幂等：已经补过再调一次不该重读盘、不该换位图
-    const elBefore = im.el;
-    const ok2 = await A.ensureFullOrient(im);
-    R.idempotent = ok2 === true && im.el === elBefore;
-
-    // 补全失败：路径不可用时要返回 false 并把标记放回去（下次还能试）
-    const broken = {
-        el: im.el, path: SRC + '.missing', name: 'x.jpg', w: ${W}, h: ${H},
-        exif: {}, raw: null, grade: null,
-        _grade: { neutral: true, canvas: null, low: null, lowKey: '', fullKey: '' },
-        _orientProxy: { orientation: 6, elW: elw, elH: elh }
-    };
-    const ok3 = await A.ensureFullOrient(broken);
-    R.fail = { ok: ok3, kept: !!broken._orientProxy, el: [broken.el.width, broken.el.height] };
-
-    // 裁过切的照片不走代理（几何重放吃 el 实际像素，代理会让裁切停在小尺寸）
-    const geoIm = await A.imageFromMeta({ name: 'g.jpg', path: SRC, geo: [{ t: 'r' }] }, null);
-    R.geo = geoIm
-        ? { proxy: !!geoIm._orientProxy, el: [geoIm.el.width, geoIm.el.height], w: geoIm.w, h: geoIm.h }
-        : null;
-
-    delete R.cornersOf;
+    R.longTop = long.sort((a, b) => b - a).slice(0, 4);
     return R;
 })()`;
 
@@ -163,8 +171,7 @@ async function main() {
     };
     protocol.handle('qflocal', (req) => {
         try {
-            const u = new URL(req.url);
-            const p = u.searchParams.get('p');
+            const p = new URL(req.url).searchParams.get('p');
             if (!p || !fs.existsSync(p)) return new Response('NF', { status: 404, headers: CORS });
             return new Response(fs.readFileSync(p), { headers: Object.assign({ 'content-type': 'image/jpeg' }, CORS) });
         } catch (_) { return new Response('NF', { status: 404, headers: CORS }); }
@@ -193,44 +200,39 @@ async function main() {
         if (res.error) {
             check(false, '草稿恢复', res.error);
         } else {
+            // A. 浏览器自己把方向转正了
+            const ld = res.loaded;
+            check(ld.wh[0] === H && ld.wh[1] === W,
+                '带 EXIF 6 的照片加载后尺寸已互换（浏览器应用了方向）', ld.wh.join('×'));
+            const c0 = ld.corners;
+            check(isGreenPx(c0.tl) && isRedPx(c0.tr) && isYellowPx(c0.bl) && isBluePx(c0.br),
+                '浏览器转出来的四角正确（绿左上 / 红右上 / 黄左下 / 蓝右下）', JSON.stringify(c0));
+
+            // B. 已经转过就不再转
+            check(res.skippedWithSize, '给了原始尺寸时判定为已转，applyOrientation 返回 null（不重复旋转）');
+
+            // C. 兜底还在
+            check(res.fallback && res.fallback.wh[0] === W && res.fallback.wh[1] === H,
+                '原始尺寸与 natural 同向（浏览器没转）时仍会手动校正',
+                res.fallback ? res.fallback.wh.join('×') : 'null');
+            const cf = res.fallback && res.fallback.corners;
+            check(cf && isYellowPx(cf.tl) && isGreenPx(cf.tr) && isBluePx(cf.bl) && isRedPx(cf.br),
+                '兜底路径转出来的四角正确（再转 90°）', JSON.stringify(cf));
+
+            // B2. 恢复流程不再造方向校正画布
             const r = res.restored;
-            // A. 恢复出来是代理，但尺寸语义没变
-            check(r.proxy && Math.max(r.el[0], r.el[1]) === 2048,
-                '恢复时方向校正只出 2048 长边（全尺寸画布的光栅化是卡死主因）',
-                `${r.el[0]}×${r.el[1]}  proxy=${JSON.stringify(r.proxy)}`);
-            check(r.w === W && r.h === H,
-                'im.w/h 仍是原图尺寸（导出目标与各处比例都按它算）', `${r.w}×${r.h}`);
-            check(r.isCanvas, 'el 是 canvas（方向校正是纯几何，不走 PNG 往返）');
-
-            // B. 方向不能因为降采样丢掉：orientation=6 顺时针 90°，原图左上红 → 右上红
+            check(r.isImg && !r.proxied,
+                '恢复后 el 就是原图 <img>，没有方向校正代理（省掉 78ms/张 的全尺寸光栅化）',
+                JSON.stringify(r));
+            check(r.w === H && r.h === W,
+                'im.w/h 是转正后的尺寸（导出目标与比例都按它算）', `${r.w}×${r.h}`);
             const c1 = res.restoredCorners;
-            check(isRedPx(c1.tr) && isBluePx(c1.br) && isGreenPx(c1.tl),
-                '代理图方向正确（顺时针 90°：红到右上、蓝到右下、绿到左上）',
-                JSON.stringify(c1));
+            check(isGreenPx(c1.tl) && isRedPx(c1.tr) && isYellowPx(c1.bl) && isBluePx(c1.br),
+                '恢复出来的画面方向正确', JSON.stringify(c1));
 
-            // C. 补全
-            check(res.fullSize && Math.max(res.fullSize[0], res.fullSize[1]) === W && res.fullSize[2] === false,
-                '不带 maxEdge 时仍是全尺寸（导入等其它路径行为不变）',
-                res.fullSize ? `${res.fullSize[0]}×${res.fullSize[1]} proxy=${res.fullSize[2]}` : 'null');
-            check(res.filled.ok && Math.max(res.filled.el[0], res.filled.el[1]) === W && !res.filled.proxy,
-                '导出前补全能还原原图长边，且摘掉代理标记',
-                `${res.filled.el[0]}×${res.filled.el[1]} proxy=${JSON.stringify(res.filled.proxy)}`);
-            check(res.filled.w === W && res.filled.h === H,
-                '补全后 im.w/h 没被改动（一直是原图尺寸）', `${res.filled.w}×${res.filled.h}`);
-            const c2 = res.filledCorners;
-            check(isRedPx(c2.tr) && isBluePx(c2.br) && isGreenPx(c2.tl),
-                '补全后方向仍然是校正过的（没有回到未旋转的原图）', JSON.stringify(c2));
-            check(res.idempotent, '已补过的图再调一次不重读盘、不换位图');
-
-            // D. 失败要把标记放回去
-            check(res.fail.ok === false && res.fail.kept,
-                '补全失败返回 false 且保留代理标记（下次导出还能再试，不会静默变永久糊图）',
-                JSON.stringify(res.fail));
-
-            // 裁切过的图不降采样
-            check(res.geo && res.geo.proxy === false && Math.max(res.geo.el[0], res.geo.el[1]) === W,
-                '裁过切的照片不走代理（几何重放吃 el 实际像素）',
-                res.geo ? `el=${res.geo.el.join('×')} proxy=${res.geo.proxy}` : 'null');
+            // D. 单张恢复不该有长任务
+            check((res.longTop[0] || 0) < 200,
+                '恢复单张不产生 >200ms 的同步块', `longTop=${JSON.stringify(res.longTop)} 总耗时=${res.restoreMs}ms`);
         }
     }
 
@@ -246,9 +248,9 @@ async function main() {
     }
 }
 
-// 与探针里的判定同口径（主进程侧再判一次，避免探针返回结构被改动后悄悄放行）
 function isRedPx(p) { return p && p[0] > 150 && p[1] < 110 && p[2] < 110; }
 function isBluePx(p) { return p && p[2] > 150 && p[0] < 110; }
 function isGreenPx(p) { return p && p[1] > 150 && p[0] < 110 && p[2] < 110; }
+function isYellowPx(p) { return p && p[0] > 150 && p[1] > 150 && p[2] < 110; }
 
 app.whenReady().then(main).catch((e) => { console.error(e); app.exit(1); });

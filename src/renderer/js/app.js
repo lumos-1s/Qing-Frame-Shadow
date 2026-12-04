@@ -2974,20 +2974,54 @@ window.App = {
         return window.qfsAlphaStats ? window.qfsAlphaStats(cv) : null;
     },
 
+    // orientation 可直接传数字，也可传 exif 对象（带 pixelWidth/pixelHeight 更好：
+    // 能精确判断浏览器有没有自己转过，见下面的注释）。
     async applyOrientation(img, orientation, maxEdge) {
+        const exif = (orientation && typeof orientation === 'object') ? orientation : null;
+        const srcSize = exif && exif.pixelWidth && exif.pixelHeight
+            ? { w: exif.pixelWidth, h: exif.pixelHeight } : null;
+        if (exif) orientation = exif.orientation;
         if (!orientation || orientation === 1 || orientation === 0) return null;
         orientation = orientation | 0;
         const W = img.naturalWidth, H = img.naturalHeight;
         if (!W || !H) return null;
+        // ── 浏览器自己会不会应用 EXIF 方向？这是整条链路上最大的一笔冤枉钱 ──
+        // Chromium 81+ 默认 image-orientation: from-image：<img> 解码 JPEG 时就把
+        // 方向转正，naturalWidth/Height 与 drawImage 拿到的都是转正位图。
+        // 此时再按 orientation 转一次就是**双重旋转**：实测 EXIF 6 的图四角
+        // 红蓝绿黄整体错位 90°，宽高也从 200×400 变回 400×200。
+        // 更贵的是它不便宜：每张都要新建全尺寸 canvas 并同步光栅化，4000×3000
+        // 约 78ms/张；照片墙 72 张≈5 秒 CPU，摊在恢复流程每个 await 空档里，
+        // 界面全程不动 —— 这才是「软件卡死」的真实来源。
+        //
+        // 判据用**文件原始像素尺寸**对 **加载后 natural 尺寸**：
+        //   5/6/7/8 会让宽高互换，两者相反 = 浏览器已经转过了，我们一个字都别做。
+        // 拿不到原始尺寸（PNG/WebP、老调用点）时退回能力检测：
+        // 样式表若显式写了 image-orientation: none，浏览器不转，就得手动补。
+        const swapsWH = (orientation === 5 || orientation === 6 || orientation === 7 || orientation === 8);
+        if (swapsWH && srcSize) {
+            if (W === srcSize.h && H === srcSize.w) return null;
+        } else {
+            let autoOriented = false;
+            try {
+                autoOriented = !!(typeof CSS !== 'undefined' && CSS.supports
+                    && CSS.supports('image-orientation', 'from-image'));
+            } catch (_) { autoOriented = false; }
+            if (autoOriented) {
+                let mode = '';
+                try { mode = (getComputedStyle(img).imageOrientation || ''); } catch (_) { autoOriented = false; }
+                if (autoOriented && mode !== 'none') return null;
+            }
+        }
         // 导入时图片刚 onload，可能还设着 decoding='async'；等真正解码完再画，
         // 否则方向校正会产出一张空画布（旧 JPEG 编码后就是全黑照片）。
         if (typeof img.decode === 'function') {
             try { await img.decode(); } catch (_) { /* 交给下面的结果校验 */ }
         }
+        // 走到这里 = 浏览器没转，确实需要手动校正。
         // 源图的透明率/黑率不在这里量：那要对 Image 做整图缩放采样（~140ms/次），
         // 批量导入几十张就是好几秒。留到结果可疑时再回头诊断。
         // 旋转类(3/6/8,含镜像的 5/7)需要交换宽高;纯翻转(2/4)保持宽高
-        const swapsWH = (orientation === 5 || orientation === 6 || orientation === 7 || orientation === 8);
         const cw = swapsWH ? H : W, ch = swapsWH ? W : H;
         // 判空只看小样，绝不读全尺寸画布（见 _orientationProbe 的注释）。
         const st = this._orientationProbe(img, orientation, W, H, cw, ch);
@@ -3057,7 +3091,9 @@ window.App = {
             if (this.diagLog) this.diagLog('补全原图失败: ' + (im.name || im.path) + ' — ' + ((e && e.message) || e));
             return false;
         }
-        const full = await this.applyOrientation(img, meta.orientation);
+        // 传 exif（带 pixelWidth/Height）比只传方向号更可靠：能让 applyOrientation
+        // 判断出浏览器是否已经自己转过，避免二次旋转。
+        const full = await this.applyOrientation(img, im.exif || meta.orientation);
         const el = full ? full.el : img;
         // 恢复后被旋转/裁切过的图：几何日志要在新底图上重放，否则成品还是裁切前的小图。
         if (Array.isArray(im.geoOps) && im.geoOps.length && window.qfsApplyGeo) {
@@ -3136,7 +3172,7 @@ window.App = {
         await new Promise(r => { img.onload = r; img.onerror = r; img.src = src; });
         if (!img.naturalWidth) return null;
         const exif = res.exif || {};
-        const oriented = await this.applyOrientation(img, exif.orientation);
+        const oriented = await this.applyOrientation(img, exif);
         const useEl = oriented ? oriented.el : img;
         const w = oriented ? oriented.w : img.naturalWidth;
         const h = oriented ? oriented.h : img.naturalHeight;

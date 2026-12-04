@@ -36,6 +36,13 @@ window.App = Object.assign(window.App || {}, {
     _drainRenderQueue() {
         this._renderRaf = 0;
         if (!this._renderDirty) return;
+        // 拼图代理还在预热：此刻渲染就是一次同步冻结 —— canvas 作为 drawImage 源，
+        // 每个不同对象首次都要拍快照，72 格实测 1186ms。等预热把代理升级成
+        // ImageBitmap 再画，那一帧是 0ms 量级。（预热见 engine.js prewarmPuzzleProxies）
+        if (this._puzzleWarming && typeof this.tplPuzzle === 'function' && this.tplPuzzle()) {
+            this._renderRaf = requestAnimationFrame(() => this._drainRenderQueue());
+            return;
+        }
         if (this._renderSkip > 0) {
             this._renderSkip--;
             this._renderRaf = requestAnimationFrame(() => this._drainRenderQueue());

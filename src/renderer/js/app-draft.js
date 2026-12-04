@@ -332,7 +332,7 @@ window.App = Object.assign(window.App || {}, {
             // 裁过切的图不用代理：几何重放吃的是 el 的实际像素，代理会让裁切结果
             // 停在小尺寸上（这类图是少数，慢一点也要正确）。
             const geoN = Array.isArray(meta.geo) ? meta.geo.length : 0;
-            const oriented = await this.applyOrientation(img, exif.orientation,
+            const oriented = await this.applyOrientation(img, exif,
                 (!rawInfo && !geoN) ? this.DRAFT_ORIENT_EDGE : 0);
             const useEl = oriented ? oriented.el : img;
             const im = {

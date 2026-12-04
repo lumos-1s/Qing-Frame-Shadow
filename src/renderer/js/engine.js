@@ -2538,27 +2538,27 @@ const PUZZLE_PREVIEW_EDGE = 1600;
 // 只按源对象存会让换版式时反复重建。
 const _puzzleProxyCache = (typeof WeakMap === 'function') ? new WeakMap() : null;
 
+// 代理可能是 <img>/canvas（有 naturalWidth）或 ImageBitmap（只有 width）。
+// 拼图各处算 cover 比例都读这两个，统一走这里。
+function srcPxW(s) { return (s && (s.naturalWidth || s.width)) || 1; }
+function srcPxH(s) { return (s && (s.naturalHeight || s.height)) || 1; }
+
 function puzzleProxyOf(src, edge) {
     if (!src || !_puzzleProxyCache) return src;
     const target = Math.min(PUZZLE_PROXY_MAX, Math.max(128, Math.round(edge || PUZZLE_PROXY_MAX)));
-    const sw = src.naturalWidth || src.width || 0;
-    const sh = src.naturalHeight || src.height || 0;
+    const sw = sw2(src), sh = sh2(src);
     if (!sw || !sh) return src;
     // 原图本来就不大于目标：直接用，省一次绘制也省一份内存。
     if (Math.max(sw, sh) <= target) return src;
-    // <img> 直通：浏览器解码后会为它预生成降采样金字塔，大图直接画到小格子上
-    // 走的是这套现成层级 —— 实测 72 格首帧 9.2ms，比自建 384 代理（32.8ms）
-    // 和 512 代理（89.5ms）都快。给 <img> 造代理纯属绕远路。
-    // 真正需要代理的是 canvas 源（调色烘焙、裁切/旋转结果）：它没有金字塔，
-    // 每次大比例下采样都要真读源像素，72 张能到几百毫秒。
-    if (typeof HTMLImageElement !== 'undefined' && src instanceof HTMLImageElement) return src;
-    // 键要覆盖「同一对象、内容变了」的情形：调色烘焙画布靠 _qfsGradeKey 区分，
-    // 裁切/旋转后的 canvas 没有 src，就只能靠尺寸 + 标志位。
+    // 一律建小代理，<img> 也不例外。
+    // 曾经的「<img> 直通」结论来自一个只换 8 个源对象的探针：同一个对象被 9 个格子
+    // 复用时，Chrome 会缓存它的缩放结果，于是「原图直绘 9.2ms」看起来最快。
+    // 照片墙是 72 张**各不相同**的图，没有任何复用 —— 直绘实测 1566ms 一帧。
     const key = target + '|' + (src._qfsGradeKey || '') + '|' + sw + 'x' + sh + '|' + (src.src || '');
     let slot = _puzzleProxyCache.get(src);
     if (!slot) { slot = new Map(); _puzzleProxyCache.set(src, slot); }
     const hit = slot.get(target);
-    if (hit && hit.key === key) return hit.el;
+    if (hit && hit.key === key) return hit.bmp || hit.el || src;
     try {
         const c = document.createElement('canvas');
         c.width = Math.max(1, Math.round(sw * target / Math.max(sw, sh)));
@@ -2569,15 +2569,75 @@ function puzzleProxyOf(src, edge) {
         // 但 'medium' 在大比例下采样上要贵好几倍（首帧实测差 3 倍）。
         g.imageSmoothingQuality = 'low';
         g.drawImage(src, 0, 0, c.width, c.height);
-        // 下游统一读 naturalWidth/naturalHeight 算 cover 比例
-        c.naturalWidth = c.width;
-        c.naturalHeight = c.height;
-        slot.set(target, { el: c, key });
+        const rec = { el: c, bmp: null, key };
+        slot.set(target, rec);
+        // 异步把它升级成 ImageBitmap —— 这是拼图首帧能不能瞬间出画面的关键。
+        // canvas 作为 drawImage 的源，每个**不同对象**首次使用都要拍一次快照：
+        // 实测 72 个不同 canvas 铺满一帧 1186ms，而同一个 canvas 画 72 次是 0ms、
+        // 72 个 ImageBitmap 也是 0ms。ImageBitmap 本身就是纹理，没有这次快照。
+        // 升级在后台完成，下一次重绘自动走快路径。
+        if (typeof createImageBitmap === 'function') {
+            createImageBitmap(c).then((bmp) => {
+                if (rec.key === key) rec.bmp = bmp;
+            }).catch(() => { /* 老环境没有/失败就用 canvas */ });
+        }
         return c;
     } catch (_) {
         return src;
     }
 }
+
+function sw2(s) { return (s && (s.naturalWidth || s.width)) || 0; }
+function sh2(s) { return (s && (s.naturalHeight || s.height)) || 0; }
+
+// 预热：在用户还没看到拼图之前，把这次版式要用到的代理直接建出来。
+// 关键是**直接用 createImageBitmap(原图, {resizeWidth})**，不要先建 canvas 再转 ——
+// 后者会强制光栅化那张 canvas（实测 72 张 1423ms 的同步块），前功尽弃。
+// createImageBitmap 的缩放走浏览器内部线程，主线程全程可响应；
+// 建好的 ImageBitmap 是现成纹理，绘制 0ms。
+async function prewarmPuzzleProxies(app) {
+    if (!app || typeof createImageBitmap !== 'function') return 0;
+    const pk = (app.template && app.template.puzzle) || {};
+    if (!pk.enabled) return 0;
+    const n = puzzleSlotCountOf(pk.layout || 'single', pk);
+    const edge = puzzleProxyEdgeOf(n);
+    const srcs = (app.images && app.images.length) ? app.images : (app.image ? [app.image] : []);
+    const seen = new Set();
+    const list = [];
+    for (const im of srcs) {
+        if (!im) continue;
+        const src = (typeof photoSrc === 'function') ? photoSrc(im) : im.el;
+        if (!src || seen.has(src)) continue;
+        seen.add(src);
+        const sw = sw2(src), sh = sh2(src);
+        if (!sw || !sh || Math.max(sw, sh) <= edge) continue;   // 本来就够小，直接用原图
+        list.push({ src, sw, sh });
+    }
+    // 分批发起：即使 createImageBitmap 自带一点同步开销（实测 72 张连着发起会出现
+    // 一个 800ms 的长任务），每批之间让出主线程后，界面每一段都能响应。
+    const BATCH = 8;
+    for (let i = 0; i < list.length; i += BATCH) {
+        const batch = list.slice(i, i + BATCH);
+        await Promise.all(batch.map(({ src, sw, sh }) => {
+            const tw = Math.max(1, Math.round(sw * edge / Math.max(sw, sh)));
+            const th = Math.max(1, Math.round(sh * edge / Math.max(sw, sh)));
+            const key = edge + '|' + (src._qfsGradeKey || '') + '|' + sw + 'x' + sh + '|' + (src.src || '');
+            return createImageBitmap(src, { resizeWidth: tw, resizeHeight: th, resizeQuality: 'low' })
+                .then((bmp) => {
+                    let slot = _puzzleProxyCache.get(src);
+                    if (!slot) { slot = new Map(); _puzzleProxyCache.set(src, slot); }
+                    const rec = slot.get(edge);
+                    if (rec) { if (rec.key === key) rec.bmp = bmp; }
+                    else slot.set(edge, { el: null, bmp, key });
+                    return 1;
+                })
+                .catch(() => null);
+        }));
+        if (i + BATCH < list.length) await new Promise((r) => setTimeout(r, 0));
+    }
+    return list.length;
+}
+
 
 function renderPuzzle(app, compare, noSelection) {
     const pk = (app.template && app.template.puzzle) || {};
@@ -2740,7 +2800,7 @@ function renderPuzzle(app, compare, noSelection) {
         // 预览吃代理（边长按槽位数分档，见 puzzleProxyEdgeOf），导出吃原图：
         // 这是 66ms/帧 降到可用区间的主要一步。代理定太大反而更慢（1024 会冻 4 秒）。
         const imSrc = noSelection ? photoSrc(im) : puzzleProxyOf(photoSrc(im), proxyEdge);
-        const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, imSrc.naturalWidth, imSrc.naturalHeight, fillMode, zoom, offX, offY);
+        const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, srcPxW(imSrc), srcPxH(imSrc), fillMode, zoom, offX, offY);
         // 格子内图片旋转(0/90/180/270)
         const rot = ((sc.rotate || 0) % 4 + 4) % 4;
         if (rot === 0) {
@@ -2751,9 +2811,9 @@ function renderPuzzle(app, compare, noSelection) {
             ctx.rotate(rot * Math.PI / 2);
             const rw = (rot % 2 === 1) ? chh : cw;
             const rh = (rot % 2 === 1) ? cw : chh;
-            const rscale = Math.max(rw / (imSrc.naturalWidth || 1), rh / (imSrc.naturalHeight || 1));
-            const rdw = (imSrc.naturalWidth || 1) * rscale;
-            const rdh = (imSrc.naturalHeight || 1) * rscale;
+            const rscale = Math.max(rw / srcPxW(imSrc), rh / srcPxH(imSrc));
+            const rdw = srcPxW(imSrc) * rscale;
+            const rdh = srcPxH(imSrc) * rscale;
             ctx.drawImage(imSrc, -rdw / 2, -rdh / 2, rdw, rdh);
             ctx.restore();
         }
@@ -2807,7 +2867,7 @@ function renderPuzzle(app, compare, noSelection) {
     if (pick && photoSrc(pick)) {
         ctx.save();
         const pickSrc = noSelection ? photoSrc(pick) : puzzleProxyOf(photoSrc(pick), proxyEdge);
-        const piw = pickSrc.naturalWidth || pick.iw, pih = pickSrc.naturalHeight || pick.ih;
+        const piw = srcPxW(pickSrc) || pick.iw, pih = srcPxH(pickSrc) || pick.ih;
         const targetRect = rectPx[pick.target] || null;
         if (pick.mode === 'target' && targetRect) {
             const r = targetRect;
@@ -2907,7 +2967,7 @@ function drawDetailBlurBackground(ctx, used, rawSlots, Wn, Hn, proxyEdge) {
         if (!im) return;
         const dx = r[0] * tw, dy = r[1] * th, dw = r[2] * tw, dh = r[3] * th;
         const imSrc2 = puzzleProxyOf(photoSrc(im), proxyEdge);
-        const iw = imSrc2.naturalWidth || imSrc2.width, ih = imSrc2.naturalHeight || imSrc2.height;
+        const iw = srcPxW(imSrc2), ih = srcPxH(imSrc2);
         if (!iw || !ih) return;
         const scale = Math.max(dw / iw, dh / ih);
         const cw = iw * scale, ch = ih * scale;
@@ -2956,6 +3016,10 @@ window.__puzzleGeometry = puzzleGeometry;
 window.__puzzleCapBandFrac = puzzleCapBandFrac;
 window.__clampPuzzleAxes = clampPuzzleAxes;
 window.__puzzleFit = puzzleFit;
+// 拼图代理预热（见 prewarmPuzzleProxies 的注释）：进拼图页前先跑一遍，
+// 把 72 个代理升级成 ImageBitmap，首帧才不会因为「每个 canvas 源首次都要
+// 拍快照」而同步冻住 1 秒多。
+window.__prewarmPuzzleProxies = prewarmPuzzleProxies;
 // photoSrc 显式导出：engine-styles.js 的相框/卡片管线（44 个预设）靠 window.photoSrc
 // 取「调色过就取烘焙画布、否则取原图」。以前能用是因为经典脚本的顶层函数会自动挂到
 // window —— 但哪天把 engine.js 包进 IIFE 或改成 ES module，这行就会静默失效：

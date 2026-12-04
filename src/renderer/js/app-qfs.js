@@ -178,7 +178,7 @@ window.App = Object.assign(window.App || {}, {
             // 可能还留着原始的 6/8，直接喂给 applyOrientation 会让老照片打开就横躺。
             const exif = Object.assign({},
                 (m.exif && typeof m.exif === 'object') ? m.exif : {}, { orientation: 1 });
-            const oriented = await this.applyOrientation(img, exif.orientation);
+            const oriented = await this.applyOrientation(img, exif);
             const useEl = oriented ? oriented.el : img;
             const im = {
                 el: useEl,

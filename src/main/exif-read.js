@@ -63,6 +63,31 @@ function parseBuf(buf) {
     return exifUtil.parseExif(ab);
 }
 
+// JPEG 的 SOF 段里记着**编码时的像素宽高**（未应用 EXIF 方向的那一对）。
+// 渲染层需要用它与 <img> 解码后的 naturalWidth/Height 比对：
+//   natural 与 SOF 相反 → 浏览器已经把 EXIF 方向应用了，不能再转第二次
+//   natural 与 SOF 相同 → 浏览器没转，才需要手动转
+// 这是唯一不依赖「浏览器版本/格式猜谜」的判据。
+function jpegPixelSize(buf) {
+    if (!buf || buf.byteLength < 4 || buf[0] !== 0xFF || buf[1] !== 0xD8) return null;
+    let off = 2;
+    while (off + 9 <= buf.byteLength) {
+        if (buf[off] !== 0xFF) { off++; continue; }
+        const marker = buf[off + 1];
+        if (marker === 0xD8 || marker === 0xD9 || (marker >= 0xD0 && marker <= 0xD7)) { off += 2; continue; }
+        if (marker === 0xDA) return null;              // 到扫描数据了，SOF 不可能在后面
+        const len = buf.readUInt16BE(off + 2);
+        if (len < 2) return null;
+        // SOF0–SOF15，排除 DHT(C4) / JPG(C8) / DAC(CC)
+        if (marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC) {
+            if (off + 8 > buf.byteLength) return null;
+            return { h: buf.readUInt16BE(off + 5), w: buf.readUInt16BE(off + 7) };
+        }
+        off += 2 + len;
+    }
+    return null;
+}
+
 async function readExif(filePath) {
     try {
         if (!filePath) return {};
@@ -70,27 +95,37 @@ async function readExif(filePath) {
         if (!st || !st.isFile() || !st.size) return {};
 
         let raw;
+        // 留着最后读到的那段字节，顺便取 SOF 里的原始像素尺寸（见 jpegPixelSize）
+        let headBuf = null;
         if (st.size <= EXIF_HEAD_BYTES) {
-            raw = parseBuf(await fs.promises.readFile(filePath));
+            headBuf = await fs.promises.readFile(filePath);
+            raw = parseBuf(headBuf);
         } else {
             const isJpeg = JPEG_EXTS.includes(path.extname(filePath).toLowerCase());
             try {
                 const head = await readHead(filePath, EXIF_HEAD_BYTES);
+                headBuf = head;
                 const state = exifSegmentState(head);
                 // 'no-exif' 已扫到 SOS，能确定没有 EXIF；只有「段尾超窗口」或
                 // 「窗口里没扫完（absent）」才需要整读兜底，避免无 EXIF 大图反复搬运整文件。
                 if (state === 'beyond' || (state === 'absent' && isJpeg)) {
-                    raw = parseBuf(await fs.promises.readFile(filePath));  // 头部没覆盖到 → 整读
+                    headBuf = await fs.promises.readFile(filePath);  // 头部没覆盖到 → 整读
+                    raw = parseBuf(headBuf);
                 } else {
                     raw = parseBuf(head);
                 }
             } catch (e) {
                 // 头部窗口里碰到越界偏移(畸形/异形 EXIF)会抛 RangeError —— 整读兜底,
                 // 宁可多读一次也不能丢字段(丢了 orientation 会让照片错误旋转)。
-                raw = parseBuf(await fs.promises.readFile(filePath));
+                headBuf = await fs.promises.readFile(filePath);
+                raw = parseBuf(headBuf);
             }
         }
-        return exifUtil.exifSummary(raw) || {};
+        const out = exifUtil.exifSummary(raw) || {};
+        // 文件编码时的原始像素尺寸。渲染层靠它判断「浏览器有没有自己转过」。
+        const sz = jpegPixelSize(headBuf);
+        if (sz && sz.w && sz.h) { out.pixelWidth = sz.w; out.pixelHeight = sz.h; }
+        return out;
     } catch (e) { return {}; }
 }
 
