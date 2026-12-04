@@ -175,6 +175,8 @@
         return parseDocState(await evalScript('qfGetDocState()'));
     }
     let exifInfo = null;
+    // 识别成功时记下文档 key，用来判断「这批 EXIF 是不是这张照片的」
+    let exifDocKey = '';
     let previewSource = null;
     let liveTemplate = null;
     let lastTemplate = null;
@@ -391,14 +393,17 @@
         try {
             const st = await getDocState();
             const r = await evalScript('qfGetDocPath()');
-            if (String(r).indexOf('ERR') === 0) { renderExifFields(r); return; }
+            // CSInterface 出错时给的是 E:xxx，不只是 ERR:，这里统一按失败处理，
+            // 否则会拿错误信息当路径去读文件，最后只报一句「识别失败」看不出原因。
+            if (String(r).indexOf('OK:') !== 0) { renderExifFields(r); return; }
             const parts = String(r).split('|');
             applyDocProfile(parts[1] || '');
             lastDocPath = parts[0].slice(3);
-            const bytes = await readBytes(parts[0].slice(3));
+            const bytes = await readBytes(lastDocPath);
             const raw = window.__parseExif(bytes.buffer);
             const info = window.__exifSummary(raw) || {};
             exifInfo = info;
+            exifDocKey = st ? st.key : '';
             lastExifKey = st ? st.key : ''; // 同一文档不再重复识别，避免冲掉手改参数
             if (liveTemplate) {
                 applyExif(liveTemplate);
@@ -408,7 +413,9 @@
                 if (window.QF_TextParams) window.QF_TextParams.setTemplate(liveTemplate);
                 renderPreviewLive();
             }
-            renderExifFields(info.focal35 ? `等效 ${info.focal35}mm · 可手动修改` : '可手动修改');
+            const gotAny = !!(info.make || info.model || info.focal || info.iso);
+            renderExifFields(!gotAny ? '源文件里没读到相机信息（PNG/PSD 常见），可手动填写'
+                : (info.focal35 ? `等效 ${info.focal35}mm · 可手动修改` : '可手动修改'));
             const autoPreset = document.getElementById('chkExifAutoPreset');
             if (autoPreset && autoPreset.checked && !busy) {
                 const guess = suggestPresetIndex(info);
@@ -422,17 +429,34 @@
     }
 
     function applyExif(t) {
-        const chk = document.getElementById('chkExifAuto');
-        if (!exifInfo || !chk || !chk.checked) return;
+        if (!t) return;
         const decor = t.decorConfig || (t.decorConfig = {});
-        // 自动识别只填空，用户在「参数文字」里手改过的型号/参数优先级更高，
-        // 否则每次套用都会把手改值冲掉，预览和成品也会对不上。
+        const chk = document.getElementById('chkExifAuto');
+        const on = !!(chk && chk.checked);
+        // 换了一张照片：上一张的 EXIF（自动填的和手改的都算）全部作废，
+        // 否则上一张的型号会盖住新照片的值，成品和原图对不上。
+        const newDoc = !!(t.__qfExifDocKey && exifDocKey && t.__qfExifDocKey !== exifDocKey);
+        if (newDoc) {
+            t.manualExif = {};
+            t.__qfManualExifKeys = [];
+            t.__qfAutoExif = [];
+            t.__qfExifDocKey = exifDocKey;
+        }
+        if (!exifInfo || !on) return;
         const auto = {
             brand: exifInfo.make || '', model: exifInfo.model || '',
             focal: exifInfo.focal || '', aperture: exifInfo.aperture || '',
             iso: exifInfo.iso || '', shutter: exifInfo.shutter || ''
         };
-        t.manualExif = Object.assign({}, auto, t.manualExif || {});
+        // 只有手改字段能盖住自动识别：旧模板里自动填过的字段先剔掉，
+        // 叠的顺序是「新识别值 ← 手改值」，保证新照片的 EXIF 立刻生效。
+        const autoKeys = (t.__qfAutoExif || []);
+        const keep = {};
+        Object.keys(t.manualExif || {}).forEach((k) => {
+            if (autoKeys.indexOf(k) < 0) keep[k] = t.manualExif[k];
+        });
+        t.manualExif = Object.assign({}, auto, keep);
+        t.__qfExifDocKey = exifDocKey;
         refreshAutoExifFlags(t);
         decor.exifAutoText = 1;
     }

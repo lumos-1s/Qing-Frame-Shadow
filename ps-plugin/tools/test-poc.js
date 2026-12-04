@@ -47,7 +47,9 @@ app.whenReady().then(async () => {
             read: (p, cb) => cb(window.qfMockFiles[p] || null),
             write: (p, b64, cb) => { window.qfMockFiles[p] = b64; cb(true); },
             eval: (src, cb) => {
-                const state = 'OK:' + window.qfMockDocId + '\\u0001' + mockKey + '\\u0001' + '1\\u0001sRGB IEC61966-2.1\\u00011\\u00018\\u0001800\\u00011000\\u00011';
+                // 每张照片的文档 key 不同：换照片 = 换 key，源图缓存/EXIF 都该跟着换
+                const docKey = mockKey + (window.qfMockKeySuffix || '');
+                const state = 'OK:' + window.qfMockDocId + '\\u0001' + docKey + '\\u0001' + '1\\u0001sRGB IEC61966-2.1\\u00011\\u00018\\u0001800\\u00011000\\u00011';
                 if (/qfGetDocState/.test(src)) { cb(state); return; }
                 if (/qfSelfTest/.test(src)) { cb('OK:doc,canvas,place,undo-group,jpeg,unit,dialog,replace,xmp,convert,docs,smart|800x1000'); return; }
                 if (/qfRestoreSource/.test(src)) { cb('OK:已恢复原图层'); return; }
@@ -115,8 +117,19 @@ app.whenReady().then(async () => {
         window.qfMockSourceB64 = c.toDataURL('image/jpeg').split(',')[1];
         window.qfMockFiles[prefix + 'qingframe-source.jpg'] = window.qfMockSourceB64;
         window.qfMockFiles[prefix + 'exif-source.jpg'] = window.qfMockSourceB64;
+        // TIFF 容器解析（ARW/DNG/NEF 这类相机原图，文件头是 TIFF 而不是 JPEG）
+        const tiff = new ArrayBuffer(38);
+        const dv = new DataView(tiff);
+        dv.setUint8(0, 0x49); dv.setUint8(1, 0x49); dv.setUint16(2, 42, true); dv.setUint32(4, 8, true);
+        dv.setUint16(8, 2, true);
+        dv.setUint16(10, 0x010F, true); dv.setUint16(12, 2, true); dv.setUint32(14, 4, true);
+        'SONY'.split('').forEach((ch, i) => dv.setUint8(18 + i, ch.charCodeAt(0)));
+        dv.setUint16(22, 0x0110, true); dv.setUint16(24, 2, true); dv.setUint32(26, 4, true);
+        dv.setUint8(30, 77); dv.setUint8(31, 49); dv.setUint8(32, 49); dv.setUint8(33, 0);
+        const tiffInfo = window.__exifSummary(window.__parseExif(tiff));
+
         window.__parseExif = () => ({
-            0x010F: 'SONY', 0x0110: 'ILCE-6000',
+            0x010F: window.qfMockExifMake || 'SONY', 0x0110: window.qfMockExifModel || 'ILCE-6000',
             0x829A: { num: 1, den: 125 }, 0x829D: { num: 56, den: 10 },
             0x8827: 100, 0x920A: { num: 35, den: 1 }, 0xA405: 52
         });
@@ -367,6 +380,26 @@ app.whenReady().then(async () => {
         window.QF_PS_POC.saveOutputSettings();
         const autoPresetSaved = JSON.parse(localStorage.getItem('qfs_output_v1') || '{}').autoPreset;
 
+        // 换照片会把上一张的手改 EXIF 一起清掉，手改优先级在换照片前取
+        const exifBrand = ((window.QF_TextParams.current() || {}).manualExif || {}).brand;
+
+        // 复现：手改型号后换一张不同 EXIF 的照片，成品必须用新照片的型号
+        const modelInput2 = document.querySelector('[data-exif="model"]');
+        if (modelInput2) { modelInput2.value = 'CUSTOMMODEL'; modelInput2.dispatchEvent(new Event('input', { bubbles: true })); }
+        window.qfMockExifModel = 'EOS R5';
+        window.qfMockDocId = '9';
+        window.qfMockKeySuffix = '|photo9';   // 换照片 → 文档 key 也变
+        await window.QF_PS_POC.detectExif();
+        document.getElementById('btnBorder').click();
+        for (let i = 0; i < 100 && window.QF_PS_POC.isBusy(); i++) await wait(50);
+        await wait(80);
+        const secondModel = ((window.QF_PS_POC.lastTemplate() || {}).manualExif || {}).model;
+        const secondExifText = Array.from(document.querySelectorAll('[data-exif]'))
+            .map((el) => el.value).join(' · ');
+        window.qfMockExifModel = '';
+        window.qfMockDocId = '1';
+        window.qfMockKeySuffix = '';
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
@@ -375,7 +408,7 @@ app.whenReady().then(async () => {
             afterResetColor, afterResetEdits, afterResetSignature, batchStatus, batchFiles,
             badgeText, recentCount, smallOn, smallOff, uiSmall, uiClosed, integration, integrationStatus,
             batchExifCalls, autoModel, autoMarked, switchModel, brandAfterManual, brandAutoMarked,
-            leicaIdx, guessLeica, autoPresetSaved,
+            leicaIdx, guessLeica, autoPresetSaved, secondModel, secondExifText, tiffInfo,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -383,7 +416,7 @@ app.whenReady().then(async () => {
             signHiddenOnPlain, blurHiddenOnPlain, signText, paramFontSize, paramModel, exifText, profileAuto, srgbAuto,
             glassSlider: !!glassSlider, glassDate: !!glassDate, glassSize, signHiddenOnGlass,
             brandSize, appleModelScale, xmTracking,
-            exifBrand: ((window.QF_PS_POC.lastTemplate() || {}).manualExif || {}).brand,
+            exifBrand,
             previewW: document.getElementById('previewCanvas').width,
             hasLive: typeof window.QF_PS_POC.renderPreviewLive === 'function',
             hasEmbedApi: typeof window.QF_IccEmbed === 'object' && typeof window.QF_IccEmbed.embed === 'function',
@@ -507,6 +540,23 @@ app.whenReady().then(async () => {
         '按 EXIF 品牌/机型推荐对应风格',
         JSON.stringify({ guess: r.guessLeica, leica: r.leicaIdx }));
     check(r.autoPresetSaved === true, '自动按 EXIF 选风格开关可持久化', String(r.autoPresetSaved));
+    check(r.secondModel === 'EOS R5' && /EOS R5/.test(r.secondExifText || ''),
+        '换照片后成品用新照片的 EXIF（旧型号不残留）',
+        JSON.stringify({ model: r.secondModel, exif: r.secondExifText }));
+    check(r.tiffInfo && r.tiffInfo.make === 'SONY' && r.tiffInfo.model === 'M11',
+        'TIFF 容器（相机原图）也能读到品牌/型号', JSON.stringify(r.tiffInfo));
+    // 静态守卫：面板 evalScript 调用的 qf* 必须在 host.jsx 里真有定义。
+    // 之前的 qfGetDocPath 被重构误删，mock 顶上了所以测试全绿、真机 EXIF 一直失败。
+    const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
+    const hostSrc = fs.readFileSync(path.join(__dirname, '..', 'jsx', 'host.jsx'), 'utf8');
+    const calledFns = Array.from(new Set(
+        Array.from(panelSrc.matchAll(/evalScript\(\s*'(qf\w+)\(/g)).map((m) => m[1])
+    ));
+    const missingFns = calledFns.filter((fn) => !new RegExp('function\\s+' + fn + '\\s*\\(').test(hostSrc));
+    check(calledFns.length >= 5 && missingFns.length === 0,
+        '面板调用的宿主函数都在 host.jsx 里有定义',
+        JSON.stringify({ called: calledFns.length, missing: missingFns }));
+
     check(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' / '));
 
     win.destroy();

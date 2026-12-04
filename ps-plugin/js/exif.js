@@ -31,7 +31,10 @@
                         if (b === 0) break;
                         bytes.push(b);
                     }
-                    tags[tag] = decodeURIComponent(escape(String.fromCharCode.apply(null, bytes))).trim();
+                    // 有些机型把品牌写成非 UTF-8 字节，解码失败就退回原始字符，别整段识别挂掉
+                    const raw2 = String.fromCharCode.apply(null, bytes);
+                    try { tags[tag] = decodeURIComponent(escape(raw2)).trim(); }
+                    catch (e2) { tags[tag] = raw2.trim(); }
                 } else if (type === 5) { // rational(两个 4 字节无符号)
                     const num = readUInt32(ab, dataStart), den = readUInt32(ab, dataStart + 4);
                     tags[tag] = { num, den };
@@ -57,6 +60,23 @@
         parseExif: function (arrayBuffer) {
             const ab = new DataView(arrayBuffer);
             let result = {};
+            // TIFF 容器（ARW/NEF/CR2/DNG/TIFF 等相机原图）：文件头就是 TIFF，
+            // 直接从 IFD0 读，不用去找 JPEG 的 APP1。不做这步的话，相机原图
+            // 一律读不到 EXIF，边框只能显示预设自带的示例机型。
+            if (arrayBuffer.byteLength > 8) {
+                const order = ab.getUint16(0);
+                if (order === 0x4949 || order === 0x4D4D) {
+                    ab.littleEndian = (order === 0x4949);
+                    if (readUInt16(ab, 2) === 42) {
+                        const ifd0 = readUInt32(ab, 4);
+                        if (ifd0 >= 8 && ifd0 < arrayBuffer.byteLength) {
+                            result.endianLittle = ab.littleEndian;
+                            parseIFD(ab, ifd0, result, 0);
+                            return result;
+                        }
+                    }
+                }
+            }
             // JPEG:FF xx FFD8,APP1 = FF E1,长度2字节, "Exif\0\0" 6字节, TIFF 头(8字节)
             let off = 2;
             while (off < arrayBuffer.byteLength - 4) {

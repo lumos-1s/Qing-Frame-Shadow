@@ -4,6 +4,8 @@
  *   qfSelfTest()                    自检关键 API 是否可用
  *   qfGetDocKey()                   轻量返回文档 key（尺寸/路径/历史/色彩配置）
  *   qfGetDocState()                 返回文档 id/key/活动图层/色域/模式/位深
+ *   qfGetDocPath()                  返回当前文档源文件路径与色彩配置（读 EXIF 用）
+ *   qfGetDocOutPath()               返回当前文档保存路径（批量导出落盘用）
  *   qfExportSource(path, maxEdge)   导出源图；maxEdge>0 时导出代理，原文档不动
  *   qfPrepareJpeg(src, dst, prof)   给 canvas JPEG 标记 sRGB，必要时原生转目标色域
  *   qfDuplicateDoc()                复制当前文档并在副本上继续
@@ -98,6 +100,22 @@ function qfGetDocState() {
         } catch (e6) {}
         try { saved = doc.saved ? '1' : '0'; } catch (e7) {}
         return 'OK:' + [id, qfDocKeyOf(doc), layerId, prof, mode, bits, w, h, saved].join(QF_SEP);
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+// 当前文档的源文件路径 + 色彩配置，面板用它读原图 EXIF。
+// 注意：这个函数被 P0 重构误删过一次，导致真实 PS 里 EXIF 一直识别失败，
+// 面板侧 tools/test-poc.js 有静态校验，改 host.jsx 时别再把 qf* 函数删掉。
+function qfGetDocPath() {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        if (!doc.fullName) return 'ERR:文档尚未保存，没有源文件可读取 EXIF';
+        var profile = '';
+        try { profile = String(doc.colorProfileName || ''); } catch (e) { profile = ''; }
+        return 'OK:' + doc.fullName.fsName + '|' + profile;
     } catch (e) {
         return 'ERR:' + (e.message || e);
     }
