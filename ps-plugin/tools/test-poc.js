@@ -34,25 +34,51 @@ app.whenReady().then(async () => {
         const initialColor = document.getElementById('selColorSpace').value;
         const prefix = ${JSON.stringify(TMP)};
         const source = prefix + 'ps-poc-source.png';
+        const mockKey = '800x1000|' + prefix + 'exif-source.jpg|1|Layer 1|sRGB IEC61966-2.1|1|8|1';
         window.qfMockPlaced = [];
+        window.qfMockPrepared = [];
+        window.qfMockExports = [];
         window.qfMockFiles = {};
+        window.qfMockDocId = '1';
+        window.qfMockSwitchTo = '';
         window.qfMockHost = {
             tempPath: (name) => prefix + name,
             read: (p, cb) => cb(window.qfMockFiles[p] || null),
             write: (p, b64, cb) => { window.qfMockFiles[p] = b64; cb(true); },
             eval: (src, cb) => {
-                const key = 'OK:800x1000|' + prefix + 'exif-source.jpg|1|Layer 1';
-                if (/qfSelfTest/.test(src)) { cb('OK:doc,canvas,place,undo-group,jpeg,unit,dialog|800x1000'); return; }
+                const state = 'OK:' + window.qfMockDocId + '\\u0001' + mockKey + '\\u0001' + '1\\u0001sRGB IEC61966-2.1\\u00011\\u00018\\u0001800\\u00011000\\u00011';
+                if (/qfGetDocState/.test(src)) { cb(state); return; }
+                if (/qfSelfTest/.test(src)) { cb('OK:doc,canvas,place,undo-group,jpeg,unit,dialog,replace,xmp,convert,docs,smart|800x1000'); return; }
                 if (/qfRestoreSource/.test(src)) { cb('OK:已恢复原图层'); return; }
-                if (/qfGetDocKey/.test(src)) { cb(key); return; }
-                const m = /qfGetLayerPng\\("([^"]+)"\\)/.exec(src);
-                if (m) {
-                    // 面板每次导出用新的临时文件名，mock 也要按实际路径回填
-                    window.qfMockFiles[m[1]] = window.qfMockSourceB64;
-                    cb(key); return;
+                if (/qfDuplicateDoc/.test(src)) { cb(state); return; }
+                if (/qfGetDocKey/.test(src)) { cb('OK:' + mockKey); return; }
+                const e = /qfExportSource\\("([^"]+)",(\\d+)\\)/.exec(src);
+                if (e) {
+                    window.qfMockExports.push({ path: e[1], maxEdge: Number(e[2]) });
+                    window.qfMockFiles[e[1]] = window.qfMockSourceB64;
+                    cb('OK:' + mockKey + '\\u0001800\\u00011000'); return;
                 }
-                const p = /qfPlacePng(?:Direct)?\\("([^"]+)","([^"]+)","([^"]+)","([^"]+)","([^"]+)",([^,]+),([^,]+),([^)]+)\\)/.exec(src);
-                if (p) { window.qfMockPlaced.push({ path: p[1], name: p[2], hide: p[3], smart: p[4], fit: p[5], out: p[6] + 'x' + p[7], canvasFit: p[8] }); cb('OK:' + p[2]); return; }
+                const c = /qfPrepareJpeg\\("([^"]+)","([^"]+)","([^"]+)"\\)/.exec(src);
+                if (c) {
+                    window.qfMockPrepared.push({ src: c[1], dst: c[2], profile: c[3] });
+                    window.qfMockFiles[c[2]] = window.qfMockFiles[c[1]] || window.qfMockSourceB64;
+                    cb('OK:' + c[3]); return;
+                }
+                const p = /qfPlacePng(?:Direct)?\\("([^"]+)","([^"]+)","([^"]+)","([^"]+)","([^"]+)",([^,]+),([^,]+),"([^"]*)","([^"]*)","([^"]*)"\\)/.exec(src);
+                if (p) {
+                    if (window.qfMockSwitchTo) {
+                        window.qfMockDocId = window.qfMockSwitchTo;
+                        window.qfMockSwitchTo = '';
+                    }
+                    if (p[8] !== window.qfMockDocId) {
+                        cb('ERR:文档已切换，已取消写回'); return;
+                    }
+                    window.qfMockPlaced.push({
+                        path: p[1], name: p[2], hide: p[3], smart: p[4], canvasFit: p[5],
+                        out: p[6] + 'x' + p[7], docId: p[8], key: p[9], layerId: p[10]
+                    });
+                    cb('OK:' + p[2]); return;
+                }
                 if (/qfGetDocPath/.test(src)) { cb('OK:' + prefix + 'exif-source.jpg|Adobe RGB (1998)'); return; }
                 cb('ERR:unknown script');
             }
@@ -245,10 +271,25 @@ app.whenReady().then(async () => {
         for (let i = 0; i < 100 && window.QF_PS_POC.isBusy(); i++) await wait(50);
         const cancelStatus = document.getElementById('status').textContent;
 
+        // 副本套用：勾一次就复制文档，之后自动取消勾选避免每次都新建标签
+        const dupChk = document.getElementById('chkDuplicateDoc');
+        dupChk.checked = true;
+        document.getElementById('btnBorder').click();
+        for (let i = 0; i < 100 && window.QF_PS_POC.isBusy(); i++) await wait(50);
+        const dupLog = document.getElementById('log').textContent;
+        const dupUnchecked = !dupChk.checked;
+
+        // 文档切换：渲染期间活动文档变了，必须拒绝写回
+        window.qfMockSwitchTo = '2';
+        document.getElementById('btnBorder').click();
+        for (let i = 0; i < 100 && window.QF_PS_POC.isBusy(); i++) await wait(50);
+        const switchedStatus = document.getElementById('status').textContent;
+        window.qfMockDocId = '1';
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
-            cancelLabel, cancelStatus, reloadStatus,
+            cancelLabel, cancelStatus, reloadStatus, dupLog, dupUnchecked, switchedStatus,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -261,6 +302,9 @@ app.whenReady().then(async () => {
             hasLive: typeof window.QF_PS_POC.renderPreviewLive === 'function',
             hasEmbedApi: typeof window.QF_IccEmbed === 'object' && typeof window.QF_IccEmbed.embed === 'function',
             iccLen: (window.QF_ICC_ADOBERGB || '').length,
+            prepared: window.qfMockPrepared,
+            exportCalls: window.qfMockExports,
+            mockKey,
             logText, placed: window.qfMockPlaced,
             outputs: window.qfMockPlaced.map((p) => {
                 const b64 = window.qfMockFiles[p.path] || '';
@@ -326,13 +370,24 @@ app.whenReady().then(async () => {
         JSON.stringify({ stroke: r.strokeAfterReset, saved: r.hasSavedEdit }));
     check(r.placed.every((p) => p.hide === 'true'), '隐藏原图层参数已传给 PS', JSON.stringify(r.placed.map((p) => p.hide)));
     check(r.placed.every((p) => p.smart === 'true'), '智能对象参数已传给 PS', JSON.stringify(r.placed.map((p) => p.smart)));
-    check(r.placed.every((p) => p.fit === 'false'), '默认不缩放铺满文档', JSON.stringify(r.placed.map((p) => p.fit)));
+    check(r.placed.every((p) => p.docId === '1' && p.layerId === '1' && p.key === r.mockKey),
+        '写回携带文档/图层身份校验参数',
+        JSON.stringify(r.placed.map((p) => ({ docId: p.docId, layerId: p.layerId, key: p.key }))));
+    check(r.exportCalls.some((x) => x.maxEdge === 1600) && r.exportCalls.some((x) => x.maxEdge === 0),
+        '预览用原生代理、套用才导全尺寸',
+        JSON.stringify(r.exportCalls.map((x) => x.maxEdge)));
+    check(r.prepared.length > 0 && r.prepared.every((x) => x.profile === 'Adobe RGB (1998)'),
+        '色彩标记/转换交给 PS 原生',
+        JSON.stringify(r.prepared.map((x) => x.profile)));
     check(r.cancelLabel === '取消当前操作' && r.cancelStatus === '已取消，未写回文档',
         '处理中可取消写回', JSON.stringify({ label: r.cancelLabel, status: r.cancelStatus }));
     check(r.placed[0].canvasFit === 'true' && r.placed[0].out === r.canvasAtApply,
         '画布按预设尺寸调整，成品不缩放不裁切',
         JSON.stringify({ out: r.placed[0].out, canvas: r.canvasAtApply, fit: r.placed[0].canvasFit }));
-    check(r.outputs.every((f) => f.len > 10000 && f.jpeg && f.hasIcc), '写回的是带 Adobe RGB ICC 的 JPEG', JSON.stringify(r.outputs));
+    check(r.outputs.every((f) => f.len > 10000 && f.jpeg), '写回为 JPEG（色彩标记由 PS 原生处理）', JSON.stringify(r.outputs));
+    check(/已复制文档，在副本上套用/.test(r.dupLog) && r.dupUnchecked,
+        '勾选后只在副本上套用一次，随后自动取消勾选', JSON.stringify({ log: r.dupLog.slice(0, 80), unchecked: r.dupUnchecked }));
+    check(/文档已切换/.test(r.switchedStatus), '渲染期间切换文档会拒绝写回', r.switchedStatus);
     check(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' / '));
 
     win.destroy();

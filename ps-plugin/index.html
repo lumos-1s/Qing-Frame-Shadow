@@ -15,7 +15,7 @@
     <div class="preview-box">
       <canvas id="previewCanvas" class="preview"></canvas>
       <div id="previewMeta" class="preview-meta">选择风格后显示预览</div>
-      <label class="exif-auto"><input id="chkPreviewColor" type="checkbox"> 预览按输出色域显示（默认 sRGB）</label>
+      <div class="preview-note">预览为 sRGB；放回图层自动匹配文档色彩</div>
     </div>
 
     <div class="wall-head">
@@ -42,7 +42,7 @@
 
     <details id="outputPanel" open>
       <summary>输出</summary>
-      <label for="selColorSpace">色彩空间</label>
+      <label for="selColorSpace">成品文件色域（放回图层自动跟随文档）</label>
       <select id="selColorSpace">
         <option value="srgb" selected>sRGB</option>
         <option value="adobergb">Adobe RGB (1998)</option>
@@ -54,9 +54,11 @@
       <select id="selCanvasMode">
         <option value="preset" selected>按预设调整画布（无白边、无裁切）</option>
         <option value="doc">适配原文档（可能留白）</option>
-        <option value="cover">铺满原文档（放大裁切，占暂存盘）</option>
+        <option value="cover">铺满原文档（放大裁切）</option>
       </select>
-      <label class="exif-auto"><input id="chkDocProfile" type="checkbox"> 自动跟随文档色彩配置（默认 sRGB）</label>
+      <p class="note">按预设调整会改变文档尺寸；勾选下方“在副本上套用”可保留原文档。</p>
+      <label class="exif-auto"><input id="chkDuplicateDoc" type="checkbox"> 在文档副本上套用（保留原文档）</label>
+      <label class="exif-auto"><input id="chkDocProfile" type="checkbox"> 成品文件跟随文档色彩配置（默认 sRGB）</label>
       <div class="text-acts"><button id="btnRestoreSrc" type="button">显示原图层</button></div>
       <div class="self-test">
         <span id="selfTestLight" class="dot"></span>
@@ -94,6 +96,7 @@
   <script src="js/qfs-img.js"></script>
   <script src="js/exif.js"></script>
   <script src="js/focal-eq.js"></script>
+  <script src="js/app-ai-layers.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/engine-styles.js"></script>
   <script src="js/main.js"></script>

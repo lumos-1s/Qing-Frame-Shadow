@@ -16,6 +16,7 @@
     let busy = false;
     let cancelRequested = false;
     let lastDocPath = '';
+    let lastExifKey = '';
 
     function log(s) {
         if (!logEl) return;
@@ -87,40 +88,102 @@
             else resolve({ error: 'cep.fs 不可用' });
         });
     }
+
+    function bytesToBase64(bytes) {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(bin);
+    }
+
+    // 大图不再走 toDataURL 的几十 MB base64：直接编码成 Blob，再交给 Node fs 写。
+    function writeBuffer(path, bytes) {
+        return new Promise((resolve) => {
+            if (window.qfMockHost) return window.qfMockHost.write(path, bytesToBase64(bytes), resolve);
+            try {
+                const nodeFs = require('fs');
+                nodeFs.writeFile(path, Buffer.from(bytes), (err) => {
+                    resolve(err ? { error: err.message || String(err) } : true);
+                });
+                return;
+            } catch (e) { /* 没有 require 时走 cep.fs */ }
+            if (cepFs) cepFs.writeFile(path, bytesToBase64(bytes), cep.encoding.Base64, (err) => {
+                resolve(err ? { error: String(err && err.message || err) } : true);
+            });
+            else resolve({ error: 'cep.fs 不可用' });
+        });
+    }
+
+    function canvasToJpeg(cv, quality) {
+        return new Promise((resolve, reject) => {
+            if (cv.toBlob) {
+                cv.toBlob((blob) => {
+                    if (!blob) return reject(new Error('JPEG 编码失败'));
+                    if (blob.arrayBuffer) {
+                        blob.arrayBuffer()
+                            .then((buf) => resolve(new Uint8Array(buf)))
+                            .catch(reject);
+                        return;
+                    }
+                    const fr = new FileReader();
+                    fr.onload = () => resolve(new Uint8Array(fr.result));
+                    fr.onerror = () => reject(new Error('JPEG 读取失败'));
+                    fr.readAsArrayBuffer(blob);
+                }, 'image/jpeg', quality);
+                return;
+            }
+            try {
+                const b64 = cv.toDataURL('image/jpeg', quality).split(',')[1] || '';
+                if (!b64) return reject(new Error('JPEG 编码为空'));
+                const bin = atob(b64);
+                const out = new Uint8Array(bin.length);
+                for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+                resolve(out);
+            } catch (e) {
+                reject(e);
+            }
+        });
+    }
+
+    function parseDocState(res) {
+        const s = String(res);
+        if (s.indexOf('OK:') !== 0) return null;
+        const p = s.slice(3).split('\u0001');
+        if (p.length < 9) return null;
+        return {
+            id: p[0], key: p[1], layerId: p[2], profile: p[3], mode: p[4], bits: p[5],
+            w: Number(p[6]) || 0, h: Number(p[7]) || 0, saved: p[8]
+        };
+    }
+
+    async function getDocState() {
+        return parseDocState(await evalScript('qfGetDocState()'));
+    }
     let exifInfo = null;
     let previewSource = null;
     let liveTemplate = null;
     let lastTemplate = null;
-    let sourceCache = { key: '', loaded: null, path: '' };
+    let lastDocId = '';
+    // 代理图给预览，全尺寸图给套用；两者分开缓存，打开面板时不再解码 5905px 全图。
+    let sourceCache = {
+        key: '',
+        proxy: { loaded: null, path: '' },
+        full: { loaded: null, path: '' }
+    };
     let previewTimer = 0;
     let lastPreviewAt = 0;
     const PREVIEW_GAP = 90;   // 拖动滑块时最多约 11 帧/秒，避免每个 input 都重渲染
     const PREVIEW_MAX = 700;  // 预览后备像素长边上限；排版逻辑仍按原图尺寸，和成品一致
+    const PROXY_MAX = 1600;   // PS 原生导出的预览代理长边，面板再按 PREVIEW_MAX 缩
     // 液态玻璃每帧要做逐像素折射，连续重绘非常贵；重风格改成停手后只渲一次
     const HEAVY_PREVIEW_STYLES = ['LIQUID_GLASS'];
 
     function updatePreviewMeta(pc, t) {
         const meta = document.getElementById('previewMeta');
         if (!meta) return;
-        const colorChk = document.getElementById('chkPreviewColor');
-        const csSel = document.getElementById('selColorSpace');
-        const colorNote = (colorChk && colorChk.checked && csSel && csSel.value !== 'srgb')
-            ? ' · 按输出色域' : '';
         meta.textContent = (t && t.templateName || '自定义风格')
-            + ' · 预览 ' + pc.width + '×' + pc.height + colorNote;
-    }
-
-    // 勾选后把 sRGB 预览像素转成所选输出色域，和成品口径一致（默认 sRGB 不转换）
-    function applyPreviewColor(pc) {
-        const chk = document.getElementById('chkPreviewColor');
-        const sel = document.getElementById('selColorSpace');
-        if (!chk || !chk.checked || !sel || sel.value === 'srgb' || !window.QfsColorSpace) return;
-        try {
-            const g = pc.getContext('2d', { willReadFrequently: true });
-            const img = g.getImageData(0, 0, pc.width, pc.height);
-            window.QfsColorSpace.convertRgbaInPlace(img.data, sel.value);
-            g.putImageData(img, 0, 0);
-        } catch (_) { /* 转换失败就保留 sRGB 预览 */ }
+            + ' · 预览 ' + pc.width + '×' + pc.height + ' · sRGB';
     }
 
     // 套用时已经全尺寸渲染过一遍，预览直接从成品缩小即可，
@@ -134,7 +197,6 @@
         const g = pc.getContext('2d');
         g.clearRect(0, 0, pc.width, pc.height);
         g.drawImage(canvas, 0, 0, pc.width, pc.height);
-        applyPreviewColor(pc);
         updatePreviewMeta(pc, t);
     }
 
@@ -156,7 +218,6 @@
             delete A.exportScale;
             syncImageExif(liveTemplate, previewSource);
             window.__render(A, false);
-            applyPreviewColor(pc);
             updatePreviewMeta(pc, liveTemplate);
         } catch (e) {
             log('预览失败：' + ((e && e.message) || e));
@@ -242,6 +303,7 @@
 
     async function detectExif() {
         try {
+            const st = await getDocState();
             const r = await evalScript('qfGetDocPath()');
             if (String(r).indexOf('ERR') === 0) { renderExifFields(r); return; }
             const parts = String(r).split('|');
@@ -251,6 +313,7 @@
             const raw = window.__parseExif(bytes.buffer);
             const info = window.__exifSummary(raw) || {};
             exifInfo = info;
+            lastExifKey = st ? st.key : ''; // 同一文档不再重复识别，避免冲掉手改参数
             if (liveTemplate) {
                 applyExif(liveTemplate);
                 syncImageExif(liveTemplate, previewSource);
@@ -313,14 +376,14 @@
             if (!dir) return;
             const nodeFs = require('fs');
             nodeFs.readdirSync(dir).forEach((name) => {
-                if (/^qingframe-source.*\.(jpg|png)$/i.test(name)) {
+                if (/^qingframe-(source|border).*\.(jpg|png)$/i.test(name)) {
                     try { nodeFs.unlinkSync(dir + name); } catch (_) { /* 可能被占用 */ }
                 }
             });
         } catch (_) { /* 忽略 */ }
     }
 
-    async function loadLayer(path) {
+    async function loadLayer(path, logicalW, logicalH, isProxy) {
         const img = new Image();
         await new Promise((res, rej) => {
             img.onload = res;
@@ -333,43 +396,74 @@
         });
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
-        const full = {
-            el: img, name: 'photoshop-layer.png', w: iw, h: ih,
-            srcW: iw, srcH: ih, grade: null
+        let el = img;
+        let w = iw;
+        let h = ih;
+        if (isProxy) {
+            // 代理图只提供像素，逻辑尺寸补回原图大小；引擎按原图尺寸排版，
+            // drawImage 会把代理拉伸到照片矩形，预览和成品不会错位。
+            let pw = iw;
+            let ph = ih;
+            if (Math.max(iw, ih) > PROXY_MAX) {
+                const k = PROXY_MAX / Math.max(iw, ih);
+                pw = Math.max(1, Math.round(iw * k));
+                ph = Math.max(1, Math.round(ih * k));
+            }
+            const cv = document.createElement('canvas');
+            cv.width = pw;
+            cv.height = ph;
+            cv.getContext('2d').drawImage(img, 0, 0, pw, ph);
+            // Canvas 没有 naturalWidth，这里补成原图逻辑尺寸（手机端同款做法）
+            cv.naturalWidth = logicalW || iw;
+            cv.naturalHeight = logicalH || ih;
+            cv.complete = true;
+            el = cv;
+            w = logicalW || iw;
+            h = logicalH || ih;
+        }
+        return {
+            el, name: 'photoshop-layer.png', w, h,
+            srcW: logicalW || w, srcH: logicalH || h, grade: null
         };
-        // 预览和成品共用同一张已解码 Image，只把 displayMax 压到 700 限制后备像素。
-        // 不再做缩略代理图：排版走完全相同的逻辑尺寸，预览与成品不会因代理缩放错位。
-        return { full, preview: full };
     }
 
     let sourceSeq = 0;
-    function nextSourcePath() {
+    function nextSourcePath(kind) {
         sourceSeq += 1;
-        return tempPath('qingframe-source-' + Date.now().toString(36) + '-' + sourceSeq + '.jpg');
+        return tempPath('qingframe-source-' + (kind || 'full') + '-'
+            + Date.now().toString(36) + '-' + sourceSeq + '.jpg');
     }
 
-    async function getSource() {
-        // 先问宿主拿一个轻量 key（文档路径 + 图层 + 历史步数）。
-        // 文档没改动时直接复用已解码的源图，连 PS 侧的复制/合成/存盘都省掉。
-        const keyRes = String(await evalScript('qfGetDocKey()'));
-        const cachedKey = keyRes.indexOf('OK:') === 0 ? keyRes.slice(3) : '';
-        if (cachedKey && sourceCache.key === cachedKey && sourceCache.loaded) {
-            return { got: 'OK:' + cachedKey, loaded: sourceCache.loaded, cached: true };
+    async function getSource(needFull) {
+        // 文档身份 + 历史 + 色域/模式/位深一起作为 key；变了就重新导出。
+        const state = await getDocState();
+        if (!state) return { got: 'ERR:无法读取文档状态', loaded: null, cached: false, state: null };
+        if (sourceCache.key !== state.key) invalidateSource();
+        sourceCache.key = state.key;
+
+        const slot = needFull ? sourceCache.full : sourceCache.proxy;
+        if (slot.loaded) {
+            return { got: 'OK:' + state.key, loaded: slot.loaded, cached: true, state };
         }
 
-        const src = nextSourcePath();
-        const got = await evalScript('qfGetLayerPng(' + JSON.stringify(src) + ')');
-        if (String(got).indexOf('ERR') === 0) return { got, loaded: null, cached: false };
-        const key = String(got).slice(3) || cachedKey; // 去掉 OK:，与 qfGetDocKey 的 key 同格式
-        const loaded = await loadLayer(src);
-        if (sourceCache.path && sourceCache.path !== src) removeTemp(sourceCache.path);
-        sourceCache = { key, loaded, path: src };
-        return { got, loaded, cached: false };
+        const src = nextSourcePath(needFull ? 'full' : 'proxy');
+        const got = await evalScript('qfExportSource(' + JSON.stringify(src) + ','
+            + (needFull ? 0 : PROXY_MAX) + ')');
+        if (String(got).indexOf('ERR') === 0) {
+            return { got, loaded: null, cached: false, state };
+        }
+        const loaded = await loadLayer(src, state.w, state.h, !needFull);
+        slot.loaded = loaded;
+        slot.path = src;
+        return { got, loaded, cached: false, state };
     }
 
     function invalidateSource() {
-        if (sourceCache.path) removeTemp(sourceCache.path);
-        sourceCache = { key: '', loaded: null, path: '' };
+        [sourceCache.proxy, sourceCache.full].forEach((slot) => {
+            if (slot && slot.path) removeTemp(slot.path);
+            if (slot) { slot.loaded = null; slot.path = ''; }
+        });
+        sourceCache.key = '';
     }
 
     // 手动兜底：历史步数达到上限后缓存可能不失效，这里强制重新导出源图
@@ -507,27 +601,37 @@
         if (wrap) wrap.classList.add('busy');
         setStatus('正在读取当前文档…', 'busy');
         try {
-            const { got, loaded, cached } = await getSource();
-            log('导出图层：' + got + (cached ? '（缓存）' : ''));
-            if (!loaded) {
+            // 可选：先在文档副本上套用，原文档尺寸/图层完全不动
+            const dupChk = document.getElementById('chkDuplicateDoc');
+            if (dupChk && dupChk.checked) {
+                setStatus('正在复制文档…', 'busy');
+                const dup = String(await evalScript('qfDuplicateDoc()'));
+                if (dup.indexOf('OK:') !== 0) {
+                    setStatus('复制文档失败：' + dup.replace(/^ERR:/, ''), 'err');
+                    return;
+                }
+                dupChk.checked = false; // 只复制一次，后续继续在当前副本上操作
+                log('已复制文档，在副本上套用');
+            }
+
+            const { got, loaded, cached, state } = await getSource(true);
+            log('导出源图：' + got + (cached ? '（缓存）' : ''));
+            if (!loaded || !state) {
                 setStatus(String(got).replace(/^ERR:/, '失败：'), 'err');
                 return;
             }
-            const dm = /OK:(\d+)x(\d+)/.exec(String(got));
-            const docW = dm ? Number(dm[1]) : 0;
-            const docH = dm ? Number(dm[2]) : 0;
-
-            const image = loaded.full;
-            previewSource = loaded.preview;
+            const docW = state.w || 0;
+            const docH = state.h || 0;
+            const image = loaded;
+            if (!previewSource) previewSource = image; // 预览还没加载时的兜底
             log('图层尺寸：' + image.w + '×' + image.h);
+            log('文档色彩：' + (state.profile || '未标记') + ' · 位深 ' + (state.bits || '?'));
 
-            // 换文档后重新识别 EXIF，避免把上一张照片的相机参数写进新图
-            const docPath = String(got).split('|')[1] || '';
-            const docPathOnly = docPath.split('#')[0]; // key 里可能带文档 id
-            if (docPathOnly && docPathOnly !== lastDocPath) {
+            // 同一文档不再重复识别 EXIF，避免把用户在面板里手改的型号/参数冲掉
+            if (!exifInfo || (lastExifKey && state.key !== lastExifKey)) {
                 await detectExif();
-                lastDocPath = docPathOnly; // 未保存文档读不到 EXIF 时也别每次都重试
             }
+            lastDocId = state.id;
 
             // 用面板里当前正在编辑的那份模板，而不是重新克隆预设——
             // 否则用户刚调好的边距/模糊/签名会被默认值覆盖，预览和成品对不上。
@@ -551,30 +655,13 @@
             setStatus('正在渲染边框…', 'busy');
             const A = setupApp(image, template, Math.max(docW || image.w, docH || image.h));
             window.__render(A, false);
-            paintPreviewFromFull(template); // 在色域转换前取图，保证预览仍是 sRGB
+            paintPreviewFromFull(template);
 
-            // 输出走 JPEG（质量 95）：带边框的成品不需要 alpha，体积比 PNG 小一个量级。
-            // 色域转换直接在输出画布上原地做，省掉一张与成品等大的临时 Canvas。
-            const csSel = document.getElementById('selColorSpace');
-            let cs = (csSel && csSel.value) || 'srgb';
-            if ((cs === 'adobergb' || cs === 'p3') && window.QfsColorSpace) {
-                try {
-                    const g = canvas.getContext('2d', { willReadFrequently: true });
-                    const img = g.getImageData(0, 0, canvas.width, canvas.height);
-                    window.QfsColorSpace.convertRgbaInPlace(img.data, cs);
-                    g.putImageData(img, 0, 0);
-                } catch (e) {
-                    log('色域转换失败，按 sRGB 输出：' + ((e && e.message) || e));
-                    cs = 'srgb';
-                }
-            }
-            // 在面板侧先把成品等比缩到文档内，PS 侧就可以 1:1 置入，
-            // 避免对 5905×3937 这种大图做自由变换把暂存盘撑满。
+            // 画布策略全部在面板侧算好，PS 端只做 1:1 置入，不再调用 layer.resize。
             let outCanvas = canvas;
             const modeSel = document.getElementById('selCanvasMode');
             const mode = (modeSel && modeSel.value) || 'preset';
             const canvasFit = mode === 'preset';
-            // 只有「适配原文档」模式才在面板侧预缩放；铺满模式交给 PS 端 cover
             if (mode === 'doc' && docW && docH && canvas.width && canvas.height) {
                 const fit = Math.min(1, docW / canvas.width, docH / canvas.height);
                 if (fit < 0.999) {
@@ -586,29 +673,58 @@
                     outCanvas = scaled;
                     log('适配文档：成品缩到 ' + tw + '×' + th + '（PS 侧不再缩放）');
                 }
+            } else if (mode === 'cover' && docW && docH && canvas.width && canvas.height) {
+                const tw = Math.max(1, Math.round(docW));
+                const th = Math.max(1, Math.round(docH));
+                const scaled = document.createElement('canvas');
+                scaled.width = tw; scaled.height = th;
+                const g = scaled.getContext('2d');
+                g.imageSmoothingEnabled = true;
+                g.imageSmoothingQuality = 'high';
+                const k = Math.max(tw / canvas.width, th / canvas.height);
+                const dw = canvas.width * k, dh = canvas.height * k;
+                g.drawImage(canvas, Math.round((tw - dw) / 2), Math.round((th - dh) / 2),
+                    Math.round(dw), Math.round(dh));
+                outCanvas = scaled;
+                log('铺满文档：成品裁切到 ' + tw + '×' + th + '（PS 侧不再缩放）');
             } else if (mode === 'preset') {
                 log('画布按预设调整：成品 ' + canvas.width + '×' + canvas.height);
             }
-            let data = outCanvas.toDataURL('image/jpeg', 0.95).split(',')[1] || '';
-            const profileB64 = cs === 'adobergb' ? window.QF_ICC_ADOBERGB
-                : (cs === 'p3' ? window.QF_ICC_P3 : null);
-            if (profileB64 && window.QF_IccEmbed) {
-                data = window.QF_IccEmbed.embed(data, profileB64);
-            }
-            if (!data || data.length < 128) throw new Error('渲染结果为空');
-            const csOpt = csSel && csSel.options[csSel.selectedIndex];
-            log('输出色域：' + (csOpt ? csOpt.text : cs));
 
             if (cancelRequested) { setStatus('已取消，未写回文档'); return; }
-            setStatus('正在写回 Photoshop…', 'busy');
-            const out = tempPath('qingframe-border.jpg');
-            const wr = await writeBase64(out, data);
-            const ok = wr === true;
-            log('写出结果：' + (ok ? out : ('失败：' + (wr && wr.error || '未知错误'))));
-            if (!ok) {
+
+            // 大图直接 toBlob + Node fs 写二进制，不再生成几十 MB 的 base64。
+            const bytes = await canvasToJpeg(outCanvas, 0.95);
+            if (!bytes || bytes.length < 128) throw new Error('渲染结果为空');
+            const raw = tempPath('qingframe-border-' + Date.now().toString(36) + '.jpg');
+            const wr = await writeBuffer(raw, bytes);
+            if (wr !== true) {
                 setStatus('写临时文件失败：' + (wr && wr.error || '未知错误'), 'err');
                 return;
             }
+            log('写出结果：' + raw);
+
+            // 色彩交给 PS 原生：先标记 sRGB，需要时再转成品色域并嵌入 ICC。
+            // 放回图层时 PS 会再按文档 profile 转换，避免双重/错误转换。
+            const csSel = document.getElementById('selColorSpace');
+            const cs = (csSel && csSel.value) || 'srgb';
+            const csName = cs === 'adobergb' ? 'Adobe RGB (1998)'
+                : (cs === 'p3' ? 'Display P3' : 'sRGB IEC61966-2.1');
+            let out = raw;
+            let preparedPath = '';
+            const prepared = tempPath('qingframe-border-' + Date.now().toString(36) + '-tagged.jpg');
+            const pr = String(await evalScript('qfPrepareJpeg(' + JSON.stringify(raw) + ','
+                + JSON.stringify(prepared) + ',' + JSON.stringify(csName) + ')'));
+            if (pr.indexOf('OK:') === 0) {
+                out = prepared;
+                preparedPath = prepared;
+                log('成品文件色域：' + pr.slice(3) + '（放回图层自动跟随文档）');
+                removeTemp(raw);
+            } else {
+                log('色彩标记失败，按原始 JPEG 写回：' + pr);
+                log('成品文件色域：sRGB（未标记）');
+            }
+
             const hideSrc = document.getElementById('chkHideSrc');
             const hide = hideSrc && hideSrc.checked ? 'true' : 'false';
             const smartEl = document.getElementById('chkSmart');
@@ -618,13 +734,16 @@
                 setStatus('已取消，未写回文档');
                 return;
             }
-            const fitDoc = mode === 'cover' ? 'true' : 'false';
+
             const stamp = new Date().toLocaleTimeString('zh-CN', { hour12: false });
             const layerName = '清框影边框 · ' + (template.templateName || '预设') + ' ' + stamp;
             const placeArgs = JSON.stringify(out) + ',' + JSON.stringify(layerName) + ','
-                + JSON.stringify(hide) + ',' + JSON.stringify(smart) + ',' + JSON.stringify(fitDoc) + ','
-                + JSON.stringify(outCanvas.width) + ',' + JSON.stringify(outCanvas.height) + ','
-                + JSON.stringify(canvasFit);
+                + JSON.stringify(hide) + ',' + JSON.stringify(smart) + ','
+                + JSON.stringify(String(canvasFit)) + ','
+                + outCanvas.width + ',' + outCanvas.height + ','
+                + JSON.stringify(state.id) + ',' + JSON.stringify(state.key) + ','
+                + JSON.stringify(state.layerId);
+            setStatus('正在写回 Photoshop…', 'busy');
             let placed = await evalScript('qfPlacePng(' + placeArgs + ')');
             // suspendHistory 在个别版本会让 EvalScript 解析失败，退回不走撤销分组的直接写回
             if (String(placed).indexOf('EvalScript error') >= 0) {
@@ -637,15 +756,15 @@
                 // 刚加进去的边框图层会改变历史步数。刷新缓存 key，
                 // 继续调参数再套用时仍复用同一张原始合成，不会把上一次的边框再套一层。
                 try {
-                    const fresh = String(await evalScript('qfGetDocKey()'));
-                    if (fresh.indexOf('OK:') === 0 && sourceCache.loaded) {
-                        sourceCache.key = fresh.slice(3);
-                    }
+                    const fresh = await getDocState();
+                    if (fresh) sourceCache.key = fresh.key;
                 } catch (_) { /* 刷新失败就下次重新导出 */ }
+                removeTemp(out); // 结果已经贴进文档，临时 JPEG 不再需要
             } else {
                 setStatus('写回失败：' + placed, 'err');
+                log('临时文件保留：' + out);
             }
-            removeTemp(out); // 结果已经贴进文档，临时 JPEG 不再需要
+            if (preparedPath && preparedPath !== out) removeTemp(preparedPath);
         } catch (e) {
             const msg = (e && e.message) || e;
             log('失败：' + msg);
@@ -662,17 +781,17 @@
 
     async function prepareSource() {
         if (!cs && !window.qfMockHost) return; // 本地回归不在这里预加载
-        const { got, loaded } = await getSource();
-        if (!loaded) {
+        const { got, loaded, state } = await getSource(false);
+        if (!loaded || !state) {
             setStatus('请先在 Photoshop 打开文档', '');
             return;
         }
-        previewSource = loaded.preview;
+        previewSource = loaded;
         liveTemplate = window.QF_BorderParams ? window.QF_BorderParams.current() : presetAt();
-        const dm = /OK:(\d+)x(\d+)/.exec(String(got));
-        if (dm && liveTemplate) {
-            liveTemplate.__qfDocW = Number(dm[1]);
-            liveTemplate.__qfDocH = Number(dm[2]);
+        if (state.id) lastDocId = state.id; // 打开面板时已识别过，套用时不要再覆盖手改的 EXIF
+        if (liveTemplate) {
+            liveTemplate.__qfDocW = state.w;
+            liveTemplate.__qfDocH = state.h;
         }
         renderPreviewLive();
         setStatus('就绪', 'ok');

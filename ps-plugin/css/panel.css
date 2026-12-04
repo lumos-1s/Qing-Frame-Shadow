@@ -81,6 +81,7 @@ button.primary:not(:disabled):hover { border-color:#6ff0cc; }
   background:#111; border:1px solid var(--line); border-radius:4px;
 }
 .preview-meta { color:var(--muted); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.preview-note { color:var(--muted); font-size:10px; opacity:.8; }
 
 .params { max-height:230px; overflow-y:auto; border:1px solid var(--line); border-radius:4px; padding:2px 6px; scrollbar-width:thin; }
 .params details { border-bottom:1px solid var(--line); }

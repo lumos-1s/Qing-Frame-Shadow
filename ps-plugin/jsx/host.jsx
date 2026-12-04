@@ -2,16 +2,24 @@
  * 清框影 PS 桥接 PoC — Photoshop ExtendScript 宿主端
  * 入口：
  *   qfSelfTest()                    自检关键 API 是否可用
- *   qfGetDocKey()                   轻量返回文档 key（尺寸/路径/历史步数）
- *   qfGetLayerPng(path)             把当前文档合成导出成高质量 JPEG 到 path
- *   qfGetDocPath()                  返回当前文档源文件路径与色彩配置
- *   qfPlacePng(path, ...)           把渲染结果作为新图层放回当前文档
+ *   qfGetDocKey()                   轻量返回文档 key（尺寸/路径/历史/色彩配置）
+ *   qfGetDocState()                 返回文档 id/key/活动图层/色域/模式/位深
+ *   qfExportSource(path, maxEdge)   导出源图；maxEdge>0 时导出代理，原文档不动
+ *   qfPrepareJpeg(src, dst, prof)   给 canvas JPEG 标记 sRGB，必要时原生转目标色域
+ *   qfDuplicateDoc()                复制当前文档并在副本上继续
+ *   qfPlacePng(path, ...)           把渲染结果 1:1 放回当前文档的插件组
+ *   qfRestoreSource()               移除插件组并恢复上次隐藏的原图层
  * 只用 Photoshop 自带 API，不依赖任何第三方库。
  */
 #target photoshop
 
+var QF_GROUP_NAME = '清框影边框（插件）';
+var QF_XMP_NS = 'http://ns.qingframe.local/1.0/';
+var QF_SRGB = 'sRGB IEC61966-2.1';
+var QF_SEP = String.fromCharCode(1);
+
 // 文档 key：面板用它判断「文档没改动就复用缓存的源图」。
-// 历史步数变化 = 用户改过图，必须重新导出；只看文档身份，不看选中图层。
+// 历史步数变化 = 用户改过图，必须重新导出；色彩配置/模式/位深变化也要失效。
 function qfDocKeyOf(doc) {
     var w = Math.max(1, Math.round(doc.width.as('px')));
     var h = Math.max(1, Math.round(doc.height.as('px')));
@@ -24,7 +32,16 @@ function qfDocKeyOf(doc) {
     try {
         if (hist > 0) histName = String(doc.historyStates[hist - 1].name || '');
     } catch (e) { histName = ''; }
-    return w + 'x' + h + '|' + ident + '|' + hist + '|' + histName;
+    var prof = '';
+    try { prof = String(doc.colorProfileName || ''); } catch (e) { prof = ''; }
+    var mode = '';
+    try { mode = String(doc.mode); } catch (e) { mode = ''; }
+    var bits = '';
+    try { bits = String(doc.bitsPerChannel); } catch (e) { bits = ''; }
+    var saved = '';
+    try { saved = doc.saved ? '1' : '0'; } catch (e) { saved = ''; }
+    return w + 'x' + h + '|' + ident + '|' + hist + '|' + histName
+        + '|' + prof + '|' + mode + '|' + bits + '|' + saved;
 }
 
 function qfSelfTest() {
@@ -38,6 +55,15 @@ function qfSelfTest() {
         c.push(typeof JPEGSaveOptions === 'function' ? 'jpeg' : 'no-jpeg');
         c.push(typeof UnitValue === 'function' ? 'unit' : 'no-unit');
         c.push(typeof DialogModes !== 'undefined' && typeof DialogModes.NO !== 'undefined' ? 'dialog' : 'no-dialog');
+        var hasReplace = false;
+        try { hasReplace = !!(doc && doc.activeLayer && typeof doc.activeLayer.replaceContents === 'function'); } catch (eR) {}
+        c.push(hasReplace ? 'replace' : 'no-replace');
+        var hasXmp = false;
+        try { hasXmp = !!(doc && doc.xmpMetadata); } catch (eX) {}
+        c.push(hasXmp ? 'xmp' : 'no-xmp');
+        c.push(doc && typeof doc.convertProfile === 'function' ? 'convert' : 'no-convert');
+        c.push(typeof app.documents !== 'undefined' ? 'docs' : 'no-docs');
+        c.push(typeof LayerKind !== 'undefined' && typeof LayerKind.SMARTOBJECT !== 'undefined' ? 'smart' : 'no-smart');
         var size = doc ? ('|' + Math.round(doc.width.as('px')) + 'x' + Math.round(doc.height.as('px'))) : '';
         return 'OK:' + c.join(',') + size;
     } catch (e) {
@@ -55,54 +81,226 @@ function qfGetDocKey() {
     }
 }
 
-function qfGetLayerPng(path) {
-    var oldDialogs = app.displayDialogs;
-    var tmp = null;
+// 文档身份：面板在渲染前记下来，写回时校验，避免渲染期间切文档/改图写错地方。
+function qfGetDocState() {
     try {
         var doc = app.activeDocument;
         if (!doc) return 'ERR:没有打开的文档';
-        var key = qfDocKeyOf(doc);
+        var id = '', layerId = '', prof = '', mode = '', bits = '', w = 0, h = 0, saved = '';
+        try { id = String(doc.id); } catch (e1) {}
+        try { layerId = String(doc.activeLayer.id); } catch (e2) {}
+        try { prof = String(doc.colorProfileName || ''); } catch (e3) {}
+        try { mode = String(doc.mode); } catch (e4) {}
+        try { bits = String(doc.bitsPerChannel); } catch (e5) {}
+        try {
+            w = Math.round(doc.width.as('px'));
+            h = Math.round(doc.height.as('px'));
+        } catch (e6) {}
+        try { saved = doc.saved ? '1' : '0'; } catch (e7) {}
+        return 'OK:' + [id, qfDocKeyOf(doc), layerId, prof, mode, bits, w, h, saved].join(QF_SEP);
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
 
+// ── 文档 XMP 标记：插件组 ID / 被隐藏的原图层 ID，保存过的文档重启 PS 后仍可恢复 ──
+function qfXmpGet(doc, key) {
+    try {
+        var x = doc && doc.xmpMetadata;
+        if (!x) return '';
+        var v = x.getProperty(QF_XMP_NS, key);
+        return v == null ? '' : String(v);
+    } catch (e) {
+        return '';
+    }
+}
+
+function qfXmpSet(doc, key, val) {
+    try {
+        var x = doc && doc.xmpMetadata;
+        if (!x) return false;
+        x.setProperty(QF_XMP_NS, key, String(val == null ? '' : val));
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+// ── 图层递归查找：支持图层组内的原图层/插件组 ──
+function qfFindLayerById(container, id) {
+    if (!container || !container.layers || id == null || id === '') return null;
+    for (var i = 0; i < container.layers.length; i++) {
+        var l = container.layers[i];
+        try { if (String(l.id) === String(id)) return l; } catch (e) {}
+        if (l.typename === 'LayerSet') {
+            var r = qfFindLayerById(l, id);
+            if (r) return r;
+        }
+    }
+    return null;
+}
+
+function qfFindGroupByName(doc, name) {
+    try {
+        for (var i = 0; i < doc.layerSets.length; i++) {
+            var g = doc.layerSets[i];
+            if (g && String(g.name) === name) return g;
+        }
+    } catch (e) {}
+    return null;
+}
+
+function qfFindPluginGroup(doc) {
+    var id = qfXmpGet(doc, 'borderGroupId');
+    if (id) {
+        var l = qfFindLayerById(doc, id);
+        if (l && l.typename === 'LayerSet') return l;
+    }
+    return qfFindGroupByName(doc, QF_GROUP_NAME);
+}
+
+// 只删插件自己建的组：组里一旦出现用户图层/嵌套组就停下，避免误删。
+function qfGroupSafeToRemove(group) {
+    if (!group || group.typename !== 'LayerSet') return false;
+    try {
+        for (var i = 0; i < group.layers.length; i++) {
+            var l = group.layers[i];
+            if (l.typename === 'LayerSet') return false;
+            if (String(l.name).indexOf('清框影边框') !== 0) return false;
+        }
+    } catch (e) {
+        return false;
+    }
+    return true;
+}
+
+// 没有 XMP 记录时的兜底：只有「恰好一个隐藏图层」才敢恢复，避免猜错。
+function qfFindSoleHiddenLayer(doc, skipGroup) {
+    var found = [];
+    function walk(container) {
+        for (var i = 0; i < container.layers.length; i++) {
+            var l = container.layers[i];
+            if (l === skipGroup) continue;
+            if (l.typename === 'LayerSet') { walk(l); continue; }
+            try { if (l.visible === false) found.push(l); } catch (e) {}
+        }
+    }
+    try { walk(doc); } catch (e) { return null; }
+    return found.length === 1 ? found[0] : null;
+}
+
+// ── 源图导出：maxEdge>0 导出预览代理；maxEdge<=0 导出全尺寸 ──
+// 非 sRGB 文档先转 sRGB，保证面板 Canvas 的工作色域始终一致。
+function qfExportSource(path, maxEdge) {
+    var oldDialogs = app.displayDialogs;
+    var tmp = null;
+    var doc = null;
+    try {
+        doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        var key = qfDocKeyOf(doc);
+        var w = Math.round(doc.width.as('px'));
+        var h = Math.round(doc.height.as('px'));
+        var limit = Number(maxEdge) || 0;
         app.displayDialogs = DialogModes.NO;
         var file = new File(path);
         if (file.exists) file.remove();
         var opts = new JPEGSaveOptions();
-        opts.quality = 12;
+        opts.quality = limit > 0 ? 10 : 12;
+        try { opts.embedColorProfile = true; } catch (e0) {}
 
-        // 优先直接存副本：JPEG 会自己合成可见图层，不必先 duplicate + flatten，
-        // 对 5905x3937 这类大文档能省掉一整份内存拷贝。
-        try {
+        var prof = '';
+        try { prof = String(doc.colorProfileName || ''); } catch (e1) {}
+        var needConvert = !/^sRGB/i.test(prof);
+
+        // 全尺寸 + 已是 sRGB：直接存副本，最快，不复制整份文档
+        if (limit <= 0 && !needConvert) {
             doc.saveAs(file, opts, true); // asCopy = true，不改变当前文档
-        } catch (e1) {
-            tmp = doc.duplicate();
-            tmp.flatten();
-            var f2 = new File(path);
-            if (f2.exists) f2.remove();
-            tmp.saveAs(f2, opts, true);
-            tmp.close(SaveOptions.DONOTSAVECHANGES);
-            tmp = null;
-            app.activeDocument = doc;
+            return 'OK:' + key + QF_SEP + w + QF_SEP + h;
         }
-        return 'OK:' + key;
+
+        // 代理 / 非 sRGB：复制合并层后缩放、转 sRGB，原文档完全不动
+        try { tmp = doc.duplicate('qf-source', true); }
+        catch (eDup) { tmp = doc.duplicate(); }
+        if (!tmp) return 'ERR:复制文档失败';
+        if (limit > 0 && Math.max(w, h) > limit) {
+            var k = limit / Math.max(w, h);
+            var tw = Math.max(1, Math.round(w * k));
+            var th = Math.max(1, Math.round(h * k));
+            var method = ResampleMethod.BICUBIC;
+            try { method = ResampleMethod.BICUBICSHARPER; } catch (eM) {}
+            tmp.resizeImage(new UnitValue(tw, 'px'), new UnitValue(th, 'px'), tmp.resolution, method);
+        }
+        if (needConvert) {
+            try {
+                tmp.convertProfile(QF_SRGB, Intent.RELATIVECOLORIMETRIC, true, true);
+            } catch (eC) {
+                // 转换失败就保留原 profile；面板仍可显示，只是色域口径不保证
+            }
+        }
+        var f2 = new File(path);
+        if (f2.exists) f2.remove();
+        tmp.saveAs(f2, opts, true);
+        return 'OK:' + key + QF_SEP + w + QF_SEP + h;
     } catch (e) {
-        if (tmp) {
-            try { tmp.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) { /* 忽略 */ }
-        }
         return 'ERR:' + (e.message || e);
     } finally {
-        try { app.displayDialogs = oldDialogs; } catch (e3) { /* 忽略 */ }
+        if (tmp) {
+            try { tmp.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+        }
+        try { if (doc) app.activeDocument = doc; } catch (e3) {}
+        try { app.displayDialogs = oldDialogs; } catch (e4) {}
     }
 }
 
-// 返回当前文档的源文件路径，面板侧用 Node fs + exif.js 读 EXIF
-function qfGetDocPath() {
+// canvas 生成的 JPEG 没有 ICC。先标记成 sRGB，再按需要原生转目标色域，
+// 避免 PS 把未标记的 sRGB 像素按工作空间（可能是 Adobe RGB）误解一次。
+function qfPrepareJpeg(srcPath, dstPath, profileName) {
+    var oldDialogs = app.displayDialogs;
+    var tmp = null;
+    try {
+        app.displayDialogs = DialogModes.NO;
+        var src = new File(srcPath);
+        if (!src.exists) return 'ERR:源文件不存在';
+        var dst = new File(dstPath);
+        if (dst.exists) dst.remove();
+        tmp = app.open(src);
+        try { tmp.assignProfile(QF_SRGB); }
+        catch (eA) { try { tmp.assignProfile(QF_SRGB, true); } catch (eA2) {} }
+        var target = String(profileName || QF_SRGB);
+        if (target && !/^sRGB/i.test(target)) {
+            try {
+                tmp.convertProfile(target, Intent.RELATIVECOLORIMETRIC, true, true);
+            } catch (eC) {
+                // 目标 profile 不可用（例如系统没装 Display P3）就保留 sRGB，
+                // 放回文档时 PS 仍会按文档 profile 转换。
+                target = QF_SRGB;
+            }
+        }
+        var opts = new JPEGSaveOptions();
+        opts.quality = 12;
+        try { opts.embedColorProfile = true; } catch (e0) {}
+        tmp.saveAs(dst, opts, true);
+        return 'OK:' + target;
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    } finally {
+        if (tmp) {
+            try { tmp.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
+        }
+        try { app.displayDialogs = oldDialogs; } catch (e3) {}
+    }
+}
+
+// 在文档副本上套用：原文档完全不动，适合「按预设调整画布」会改尺寸的场景。
+function qfDuplicateDoc() {
     try {
         var doc = app.activeDocument;
         if (!doc) return 'ERR:没有打开的文档';
-        if (!doc.fullName) return 'ERR:文档尚未保存，没有源文件可读取 EXIF';
-        var profile = '';
-        try { profile = String(doc.colorProfileName || ''); } catch (e) { profile = ''; }
-        return 'OK:' + doc.fullName.fsName + '|' + profile;
+        var name = String(doc.name || '未命名') + ' · 清框影';
+        var dup = doc.duplicate(name, false);
+        app.activeDocument = dup;
+        return qfGetDocState();
     } catch (e) {
         return 'ERR:' + (e.message || e);
     }
@@ -113,51 +311,78 @@ var qfPlaceArgs = null;
 var qfPlaceDidRun = false;
 var qfHiddenLayerId = 0;
 
-// 恢复上一次被隐藏的原图层（只在本会话有效，JSX 全局变量重启 PS 后清空）
+// 恢复上一次被隐藏的原图层，并移除插件组。
+// 优先读文档 XMP（保存过的文档重启 PS 后仍有效），再退回本会话变量/唯一隐藏层。
 function qfRestoreSource() {
     try {
         var doc = app.activeDocument;
         if (!doc) return 'ERR:没有打开的文档';
-        for (var i = doc.layers.length - 1; i >= 0; i--) {
-            var old = doc.layers[i];
-            if (old && old.name && String(old.name).indexOf('清框影边框') === 0) old.remove();
+        var hiddenId = qfXmpGet(doc, 'hiddenLayerId') || qfHiddenLayerId;
+        var src = hiddenId ? qfFindLayerById(doc, hiddenId) : null;
+        var group = qfFindPluginGroup(doc);
+        if (!src) src = qfFindSoleHiddenLayer(doc, group);
+        if (!src) return 'ERR:没有记录原图层，请重新套用后再恢复';
+        if (group) {
+            if (!qfGroupSafeToRemove(group)) return 'ERR:插件组内有用户图层，请先移出后再恢复';
+            group.remove();
         }
-        var found = null;
-        for (var j = 0; j < doc.layers.length; j++) {
-            try {
-                if (qfHiddenLayerId && doc.layers[j].id === qfHiddenLayerId) { found = doc.layers[j]; break; }
-            } catch (e) { /* 旧版没有 id */ }
-        }
-        if (!found) return 'ERR:本次会话没有记录原图层，请重新套用后再恢复';
-        found.visible = true;
-        doc.activeLayer = found;
+        src.visible = true;
+        // 原图层可能被放在隐藏的组里，把祖先组也显示出来
+        try {
+            var p = src.parent;
+            while (p && p.typename === 'LayerSet') { p.visible = true; p = p.parent; }
+        } catch (eP) {}
+        doc.activeLayer = src;
+        qfXmpSet(doc, 'hiddenLayerId', '');
+        qfHiddenLayerId = 0;
         return 'OK:已恢复原图层';
     } catch (e) {
         return 'ERR:' + (e.message || e);
     }
 }
 
-// 真正的写回实现
-function qfPlacePngImpl(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit) {
+// 真正的写回实现：所有画布策略都在面板侧算好，这里只做 1:1 置入。
+function qfPlacePngImpl(path, name, hideSrc, asSmart, canvasFit, outW, outH, docId, expectedKey, srcLayerId) {
     qfPlaceDidRun = true;
     var oldDialogs = app.displayDialogs;
     var result = '';
     app.displayDialogs = DialogModes.NO;
     try {
         var doc = app.activeDocument;
-        if (!doc) return 'ERR:没有打开的文档';
-
-        // 反复套用时替换掉上一次的边框图层，不再一直往上叠
-        for (var i = doc.layers.length - 1; i >= 0; i--) {
-            var old = doc.layers[i];
-            if (old && old.name && String(old.name).indexOf('清框影边框') === 0) old.remove();
+        if (!doc) { result = 'ERR:没有打开的文档'; return result; }
+        // 渲染期间用户切了文档 / 改了图：宁可不写，也不能写错。
+        if (docId && String(doc.id) !== String(docId)) {
+            result = 'ERR:当前文档已切换，已取消写回';
+            return result;
         }
-        var srcLayer = doc.activeLayer;
+        if (expectedKey && qfDocKeyOf(doc) !== expectedKey) {
+            result = 'ERR:文档已修改，请重新套用';
+            return result;
+        }
+
+        var srcLayer = null;
+        if (srcLayerId) srcLayer = qfFindLayerById(doc, srcLayerId);
+        if (String(hideSrc) === 'true' && !srcLayer) {
+            result = 'ERR:原图层已不存在，已取消写回';
+            return result;
+        }
+
+        // 反复套用只替换插件自己的组；组里有用户图层就停下。
+        // 真正删除放在成功置入之后，避免中途失败把上一次的边框弄丢。
+        var oldGroup = qfFindPluginGroup(doc);
+        if (oldGroup && srcLayer && srcLayer.parent === oldGroup) {
+            result = 'ERR:原图层在插件组内，已取消写回';
+            return result;
+        }
+        if (oldGroup && !qfGroupSafeToRemove(oldGroup)) {
+            result = 'ERR:插件组内有用户图层，请先移出后再套用';
+            return result;
+        }
 
         var png = new File(path);
-        if (!png.exists) return 'ERR:渲染结果不存在';
+        if (!png.exists) { result = 'ERR:渲染结果不存在'; return result; }
 
-        // 按预设尺寸调整文档画布：只改画布边界，不重采样，不需要自由变换。
+        // 按预设尺寸调整文档画布：只改画布边界，不重采样，不做自由变换。
         var dw = doc.width.as('px'), dh = doc.height.as('px');
         if (String(canvasFit) === 'true' && Number(outW) > 0 && Number(outH) > 0) {
             try {
@@ -165,7 +390,8 @@ function qfPlacePngImpl(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvas
                     new UnitValue(Number(outH), 'px'), AnchorPosition.MIDDLECENTER);
                 dw = doc.width.as('px'); dh = doc.height.as('px');
             } catch (e0) {
-                return 'ERR:调整文档画布失败：' + (e0.message || e0);
+                result = 'ERR:调整文档画布失败：' + (e0.message || e0);
+                return result;
             }
         }
 
@@ -180,65 +406,69 @@ function qfPlacePngImpl(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvas
             app.activeDocument = doc;
             layer = doc.paste();
         }
-        if (!layer) return 'ERR:粘贴失败，没有生成新图层';
+        if (!layer) { result = 'ERR:粘贴失败，没有生成新图层'; return result; }
         layer.name = name || '清框影边框';
         layer.visible = true;
         layer.opacity = 100;
 
-        var b = layer.bounds;
-        var srcW = Math.max(1, Number(outW) || Math.max(1, b[2].as('px') - b[0].as('px')));
-        var srcH = Math.max(1, Number(outH) || Math.max(1, b[3].as('px') - b[1].as('px')));
-        var s = 1;
-        // 默认路径：成品已在面板侧处理，这里只 1:1 置入，绝不调用 resize。
-        // 只有显式勾选「缩放铺满文档」才在这里做一次 cover 变换。
-        if (String(fitDoc) === 'true') {
-            var lw = Math.max(1, b[2].as('px') - b[0].as('px'));
-            var lh = Math.max(1, b[3].as('px') - b[1].as('px'));
-            s = Math.max(dw / lw, dh / lh);
-            layer.resize(Math.max(1, Math.round(lw * s)), Math.max(1, Math.round(lh * s)),
-                AnchorPosition.MIDDLECENTER);
+        // 置入成功后才删旧组、建新组：中途失败不会弄丢上一次的边框
+        if (oldGroup) {
+            try { oldGroup.remove(); } catch (eOld) {}
         }
-        // 居中微调（不缩放，move 不占大量暂存盘）
-        b = layer.bounds;
-        var curW = b[2].as('px') - b[0].as('px'), curH = b[3].as('px') - b[1].as('px');
+        var group = null;
+        try {
+            group = doc.layerSets.add();
+            group.name = QF_GROUP_NAME;
+        } catch (eG) { group = null; }
+        if (group) {
+            try { layer.move(group, ElementPlacement.INSIDE); } catch (eMove) {}
+        }
+
+        // 1:1 居中。成品尺寸已经在面板侧按 preset/doc/cover 算好，这里不再 resize。
+        var b = layer.bounds;
+        var curW = b[2].as('px') - b[0].as('px');
+        var curH = b[3].as('px') - b[1].as('px');
         var dx = Math.round((dw - curW) / 2) - b[0].as('px');
         var dy = Math.round((dh - curH) / 2) - b[1].as('px');
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) layer.translate(dx, dy);
 
         if (String(hideSrc) === 'true' && srcLayer && srcLayer !== layer) {
             srcLayer.visible = false;
-            try { qfHiddenLayerId = srcLayer.id; } catch (e) { qfHiddenLayerId = 0; }
+            qfHiddenLayerId = srcLayer.id;
+            qfXmpSet(doc, 'hiddenLayerId', srcLayer.id);
         }
+        if (group) qfXmpSet(doc, 'borderGroupId', group.id);
+
         doc.activeLayer = layer;
         b = layer.bounds;
         result = 'OK:' + layer.name + ' ' + Math.round(b[2].as('px') - b[0].as('px'))
-            + 'x' + Math.round(b[3].as('px') - b[1].as('px'))
-            + ' (从 ' + srcW + 'x' + srcH + ' 缩放 ' + s.toFixed(2) + ')';
+            + 'x' + Math.round(b[3].as('px') - b[1].as('px'));
     } catch (e) {
         result = 'ERR:' + (e.message || e);
     } finally {
-        try { app.displayDialogs = oldDialogs; } catch (e4) { /* 忽略 */ }
+        try { app.displayDialogs = oldDialogs; } catch (e4) {}
         qfLastPlaceResult = result;
     }
     return result;
 }
 
-// 不使用 suspendHistory 的直接入口，供 panel 在 EvalScript 报错时兜底
-function qfPlacePngDirect(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit) {
+// 不使用 suspendHistory 的直接入口，供面板在 EvalScript 报错时兜底
+function qfPlacePngDirect(path, name, hideSrc, asSmart, canvasFit, outW, outH, docId, expectedKey, srcLayerId) {
     qfLastPlaceResult = '';
     qfPlaceDidRun = false;
-    return qfPlacePngImpl(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit);
+    return qfPlacePngImpl(path, name, hideSrc, asSmart, canvasFit, outW, outH,
+        docId, expectedKey, srcLayerId);
 }
 
-// 把「替换旧图层 + 调画布 + 置入 + 隐藏原图层」合成一次历史，Ctrl+Z 一步撤销
-function qfPlacePng(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit) {
+// 把「替换插件组 + 调画布 + 置入 + 隐藏原图层」合成一次历史，Ctrl+Z 一步撤销
+function qfPlacePng(path, name, hideSrc, asSmart, canvasFit, outW, outH, docId, expectedKey, srcLayerId) {
     qfLastPlaceResult = '';
     qfPlaceDidRun = false;
     // 用全局变量传参：ExtendScript 的 suspendHistory 只能吃代码字符串，
     // 把中文图层名/路径 JSON 序列化进去在某些版本会解析失败（EvalScript error）。
-    qfPlaceArgs = [path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit];
+    qfPlaceArgs = [path, name, hideSrc, asSmart, canvasFit, outW, outH, docId, expectedKey, srcLayerId];
     var code = 'qfPlacePngImpl(qfPlaceArgs[0],qfPlaceArgs[1],qfPlaceArgs[2],qfPlaceArgs[3],'
-        + 'qfPlaceArgs[4],qfPlaceArgs[5],qfPlaceArgs[6],qfPlaceArgs[7])';
+        + 'qfPlaceArgs[4],qfPlaceArgs[5],qfPlaceArgs[6],qfPlaceArgs[7],qfPlaceArgs[8],qfPlaceArgs[9])';
     try {
         var doc = app.activeDocument;
         if (doc && typeof doc.suspendHistory === 'function') {
@@ -249,5 +479,5 @@ function qfPlacePng(path, name, hideSrc, asSmart, fitDoc, outW, outH, canvasFit)
     // 已经执行过就绝不重复执行，避免贴两层
     if (qfPlaceDidRun) return qfLastPlaceResult;
     return qfPlacePngImpl(qfPlaceArgs[0], qfPlaceArgs[1], qfPlaceArgs[2], qfPlaceArgs[3],
-        qfPlaceArgs[4], qfPlaceArgs[5], qfPlaceArgs[6], qfPlaceArgs[7]);
+        qfPlaceArgs[4], qfPlaceArgs[5], qfPlaceArgs[6], qfPlaceArgs[7], qfPlaceArgs[8], qfPlaceArgs[9]);
 }
