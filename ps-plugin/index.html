@@ -2,109 +2,115 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>清框影 · PS 桥接 PoC</title>
+  <title>清框影 · PS 桥接</title>
   <link rel="stylesheet" href="css/panel.css">
 </head>
 <body>
   <div class="wrap">
-    <div class="head">
-      <h3>清框影 · 加边框 <span>PoC</span> <em id="appVersion" class="ver"></em></h3>
-      <p class="note">取当前文档合成，套边框后作为新图层放回。</p>
+    <header class="head">
+      <h3>清框影 <em id="appVersion" class="ver"></em></h3>
       <div id="docBadge" class="doc-badge">未连接 Photoshop</div>
-    </div>
+    </header>
 
     <div class="preview-box" id="previewBox">
       <canvas id="previewCanvas" class="preview"></canvas>
-      <div id="previewMeta" class="preview-meta">选择风格后显示预览</div>
-      <div class="preview-note">
-        <span>预览为 sRGB；放回图层自动匹配文档色彩</span>
-        <button id="btnPreviewSize" type="button">大图</button>
+      <div class="preview-bar">
+        <span id="previewMeta" class="preview-meta">选择风格后显示预览</span>
+        <button id="btnPreviewSize" type="button" class="ghost">小图</button>
       </div>
     </div>
 
-    <div class="wall-head">
+    <div class="style-head">
       <label for="presetSearch">风格</label>
       <span id="presetCount" class="count">0</span>
+      <input id="presetSearch" type="search" placeholder="搜索风格" autocomplete="off">
     </div>
-    <input id="presetSearch" type="search" placeholder="搜索风格，如「拍立得」「背景模糊」" autocomplete="off">
     <div id="recentWall" class="recent" hidden></div>
     <div id="presetWall" class="wall"></div>
     <p id="wallEmpty" class="note" hidden>没有匹配的风格</p>
     <select id="preset" hidden></select>
 
-    <details id="grpBorder" open>
+    <details id="grpBorder" class="sec" open>
       <summary>边框参数</summary>
       <div id="borderParams" class="params"></div>
     </details>
-    <details id="grpText">
+
+    <details id="grpText" class="sec">
       <summary>文字与签名</summary>
       <div id="textParams" class="params"></div>
     </details>
 
-    <details id="exifPanel">
-      <summary>相机参数（自动识别，可修改）</summary>
+    <details id="exifPanel" class="sec">
+      <summary>相机参数<span id="exifHint" class="hint"></span></summary>
       <div id="exifFields" class="exif-fields"></div>
-      <label class="exif-auto"><input id="chkExifAuto" type="checkbox" checked> 写入参数条</label>
-      <label class="exif-auto"><input id="chkExifAutoPreset" type="checkbox"> 打开文档时自动按 EXIF 选风格</label>
-      <div class="text-acts">
+      <div class="exif-opts">
+        <label><input id="chkExifAuto" type="checkbox" checked> 写入参数条</label>
+        <label><input id="chkExifAutoPreset" type="checkbox"> 自动选风格</label>
+      </div>
+      <div class="btn-row">
         <button id="btnExifDetect" type="button">重新识别</button>
-        <button id="btnExifSuggest" type="button">按 EXIF 推荐风格</button>
-        <button id="btnReloadDoc" type="button">重新读取文档</button>
+        <button id="btnExifSuggest" type="button">推荐风格</button>
+        <button id="btnReloadDoc" type="button">重读文档</button>
       </div>
     </details>
 
-    <details id="outputPanel" open>
+    <details id="outputPanel" class="sec">
       <summary>输出</summary>
-      <label for="selColorSpace">成品文件色域（放回图层自动跟随文档）</label>
-      <select id="selColorSpace">
-        <option value="srgb" selected>sRGB</option>
-        <option value="adobergb">Adobe RGB (1998)</option>
-        <option value="p3">Display P3</option>
-      </select>
-      <label class="exif-auto"><input id="chkSmart" type="checkbox" checked> 作为智能对象放入</label>
-      <label class="exif-auto"><input id="chkHideSrc" type="checkbox" checked> 套用后隐藏原图层</label>
-      <label for="selCanvasMode">画布策略</label>
-      <select id="selCanvasMode">
-        <option value="preset" selected>按预设调整画布（无白边、无裁切）</option>
-        <option value="doc">适配原文档（可能留白）</option>
-        <option value="cover">铺满原文档（放大裁切）</option>
-      </select>
-      <p class="note">按预设调整会改变文档尺寸；勾选下方“在副本上套用”可保留原文档。</p>
-      <label class="exif-auto"><input id="chkDuplicateDoc" type="checkbox"> 在文档副本上套用（保留原文档）</label>
-      <label class="exif-auto"><input id="chkDocProfile" type="checkbox"> 成品文件跟随文档色彩配置（默认 sRGB）</label>
-      <div class="text-acts"><button id="btnRestoreSrc" type="button">显示原图层</button></div>
+      <div class="field-row">
+        <label for="selColorSpace">色域</label>
+        <select id="selColorSpace">
+          <option value="srgb" selected>sRGB</option>
+          <option value="adobergb">Adobe RGB (1998)</option>
+          <option value="p3">Display P3</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label for="selCanvasMode">画布</label>
+        <select id="selCanvasMode">
+          <option value="preset" selected>按预设调整</option>
+          <option value="doc">适配原文档</option>
+          <option value="cover">铺满原文档</option>
+        </select>
+      </div>
+      <div class="check-list">
+        <label><input id="chkSmart" type="checkbox" checked> 作为智能对象</label>
+        <label><input id="chkHideSrc" type="checkbox" checked> 隐藏原图层</label>
+        <label><input id="chkDuplicateDoc" type="checkbox"> 在副本上套用</label>
+        <label><input id="chkDocProfile" type="checkbox"> 跟随文档色域</label>
+      </div>
+      <div class="btn-row">
+        <button id="btnRestoreSrc" type="button">显示原图层</button>
+        <button id="btnFullTest" type="button">完整自检</button>
+      </div>
       <div class="self-test">
         <span id="selfTestLight" class="dot"></span>
         <span id="selfTestText">未自检</span>
-        <button id="btnSelfTest" type="button">运行自检</button>
-        <button id="btnFullTest" type="button">完整自检</button>
+        <button id="btnSelfTest" type="button">自检</button>
       </div>
     </details>
 
-    <details id="settingsPanel">
+    <details id="settingsPanel" class="sec">
       <summary>设置与备份</summary>
-      <div class="text-acts">
+      <div class="btn-row">
         <button id="btnExportSettings" type="button">导出设置</button>
         <button id="btnImportSettings" type="button">导入设置</button>
-      </div>
-      <div class="text-acts">
-        <button id="btnBatchExport" type="button">批量导出成品（所有打开的文档）</button>
+        <button id="btnBatchExport" type="button">批量导出</button>
       </div>
       <div id="batchBar" class="batch-bar" hidden><span id="batchFill"></span></div>
-      <div class="text-acts">
-        <button id="btnResetAll" type="button" class="secondary">恢复所有默认设置</button>
-        <button id="btnDiagnostics" type="button" class="secondary">复制诊断信息</button>
+      <div class="btn-row">
+        <button id="btnDiagnostics" type="button">复制诊断</button>
+        <button id="btnResetAll" type="button" class="danger">恢复默认</button>
       </div>
       <input id="fileImportSettings" type="file" accept=".json,application/json" hidden>
     </details>
 
     <div class="acts sticky">
-      <button id="btnReset" type="button" class="secondary">重置参数</button>
-      <button id="btnBorder" class="primary">套用边框 → 新图层</button>
+      <button id="btnReset" type="button" class="secondary">重置</button>
+      <button id="btnBorder" class="primary">套用边框</button>
     </div>
     <div id="status" class="status"></div>
 
-    <details id="logPanel">
+    <details id="logPanel" class="sec">
       <summary>运行日志</summary>
       <pre id="log"></pre>
     </details>
@@ -123,7 +129,7 @@
   <script src="js/color-space.js"></script>
 <script src="lib/icc-adobergb.js"></script>
 <script src="lib/icc-p3.js"></script>
-<script src="js/icc-embed.js"></script>
+  <script src="js/icc-embed.js"></script>
   <script src="js/qfs-img.js"></script>
   <script src="js/exif.js"></script>
   <script src="js/focal-eq.js"></script>

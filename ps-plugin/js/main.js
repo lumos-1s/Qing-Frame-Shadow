@@ -373,9 +373,15 @@
     function renderExifFields(msg) {
         const host = document.getElementById('exifFields');
         if (!host) return;
+        // 折叠状态下也能一眼看到当前机型，不用为了确认而展开面板
+        const hint = document.getElementById('exifHint');
+        if (hint) {
+            const m = [exifInfo && exifInfo.make, exifInfo && exifInfo.model].filter(Boolean).join(' ');
+            hint.textContent = m;
+        }
         host.innerHTML = EXIF_FIELDS.map(([k, l]) =>
             `<div class="exif-row"><label>${l}</label>`
-            + `<input data-exif="${k}" value="${esc(exifInfo && exifInfo[k] || '')}"></div>`
+            + `<input type="text" data-exif="${k}" value="${esc(exifInfo && exifInfo[k] || '')}"></div>`
         ).join('') + (msg ? `<div class="exif-text">${esc(msg)}</div>` : '');
         host.querySelectorAll('[data-exif]').forEach((el) => {
             el.addEventListener('input', () => {
@@ -827,12 +833,13 @@
         if (!host) return;
         const list = readJson('qfs_recent_v1', []).filter((i) =>
             Number.isInteger(i) && i >= 0 && i < (window.QF_PRESETS || []).length).slice(0, 5);
-        host.hidden = !list.length;
+        // 只有一条「最近使用」时它就是当前风格，和下面墙上的高亮重复，白占一行
+        const cur = presetSel ? String(presetSel.value) : '';
+        host.hidden = !list.length || (list.length === 1 && String(list[0]) === cur);
         host.innerHTML = list.map((i) => {
             const p = (window.QF_PRESETS || [])[i] || {};
             return `<button type="button" data-recent="${i}" title="${esc(p.templateName || p._fileName || '')}">${esc(p.templateName || p._fileName || ('风格 ' + (i + 1)))}</button>`;
         }).join('');
-        const cur = presetSel ? String(presetSel.value) : '';
         host.querySelectorAll('[data-recent]').forEach((b) => {
             b.classList.toggle('active', b.dataset.recent === cur);
         });
@@ -1267,7 +1274,7 @@
             log('放回文档：' + placed);
             markTiming('写回');
             if (String(placed).indexOf('OK') === 0) {
-                setStatus('已放回文档：' + placed, 'ok');
+                setStatus('已放回文档：' + String(placed).replace(/^OK:/, ''), 'ok');
                 // 刚加进去的边框图层会改变历史步数。刷新缓存 key，
                 // 继续调参数再套用时仍复用同一张原始合成，不会把上一次的边框再套一层。
                 try {
@@ -1289,7 +1296,7 @@
             busy = false;
             btnBorder.disabled = false;
             btnReset.disabled = false;
-            btnBorder.textContent = '套用边框 → 新图层';
+            btnBorder.textContent = '套用边框';
             const wrapDone = document.querySelector('.wrap');
             if (wrapDone) wrapDone.classList.remove('busy');
         }
@@ -1500,7 +1507,7 @@
             if (bar) bar.hidden = true;
             busy = false;
             btnBorder.disabled = false;
-            btnBorder.textContent = '套用边框 → 新图层';
+            btnBorder.textContent = '套用边框';
             const msg = '批量完成 ' + done + '/' + docs.length
                 + (cancelRequested ? '（已取消）' : '') + (failed.length ? '，失败 ' + failed.length : '');
             setStatus(msg, failed.length || cancelRequested ? 'err' : 'ok');
@@ -1569,7 +1576,7 @@
             invalidateSource();
             busy = false;
             btnBorder.disabled = false;
-            btnBorder.textContent = '套用边框 → 新图层';
+            btnBorder.textContent = '套用边框';
         }
     }
 

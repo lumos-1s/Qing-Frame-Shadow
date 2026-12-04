@@ -166,10 +166,6 @@
             out += `<details${gi === 0 ? ' open' : ''}><summary>${title}</summary>${body}</details>`;
         });
 
-        if (framed) {
-            out += '<p class="note">当前风格由引擎独立绘制；填充/描边/阴影只对无相框风格生效。</p>';
-        }
-
         // 风格私有参数：缺省不写字段，改了才写进 styleParams
         const P = window.StyleParams;
         const allParams = P && P.forStyle ? P.forStyle(style) : [];
@@ -189,6 +185,8 @@
             body += row({ type: 'check', label: '玻璃条显示日期', value: t.liquidGlassDate !== 0 }, id);
         }
         if (body) out += `<details><summary>样式参数</summary>${body}</details>`;
+        // 说明放在最后当脚注：夹在「基础」和「样式参数」中间会被误读成后者的说明
+        if (framed) out += '<p class="note">填充/描边/阴影仅对无相框风格生效。</p>';
 
         host.innerHTML = out;
         const byId = new Map(list.map((c) => [c._id, c]));
