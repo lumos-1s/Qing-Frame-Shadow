@@ -103,7 +103,50 @@ function qfGetDocState() {
     }
 }
 
-// ── 文档 XMP 标记：插件组 ID / 被隐藏的原图层 ID，保存过的文档重启 PS 后仍可恢复 ──
+// 返回所有打开的文档，供面板批量导出逐张激活。
+function qfListDocs() {
+    try {
+        var out = [];
+        for (var i = 0; i < app.documents.length; i++) {
+            try {
+                var d = app.documents[i];
+                out.push(String(d.id) + '\t' + String(d.name || ''));
+            } catch (e) {}
+        }
+        return 'OK:' + out.join('\n');
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+function qfActivateDoc(docId) {
+    try {
+        for (var i = 0; i < app.documents.length; i++) {
+            var d = app.documents[i];
+            if (String(d.id) === String(docId)) {
+                app.activeDocument = d;
+                return qfGetDocState();
+            }
+        }
+        return 'ERR:文档不存在';
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+// 批量导出默认存到原图旁边；未保存的文档没有路径时面板会退回临时目录。
+function qfGetDocOutPath() {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        if (doc.fullName) return 'OK:' + doc.fullName.fsName;
+        return 'ERR:文档尚未保存';
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+// 文档 XMP 标记：插件组 ID / 被隐藏的原图层 ID，保存过的文档重启 PS 后仍可恢复
 function qfXmpGet(doc, key) {
     try {
         var x = doc && doc.xmpMetadata;
@@ -360,20 +403,22 @@ function qfPlacePngImpl(path, name, hideSrc, asSmart, canvasFit, outW, outH, doc
             return result;
         }
 
-        var srcLayer = null;
-        if (srcLayerId) srcLayer = qfFindLayerById(doc, srcLayerId);
-        if (String(hideSrc) === 'true' && !srcLayer) {
+        var hideWanted = String(hideSrc) === 'true';
+        var srcLayer = srcLayerId ? qfFindLayerById(doc, srcLayerId) : null;
+        var oldGroup = qfFindPluginGroup(doc);
+        // 用户可能正选中上一次的边框层；这时不能隐藏它，改用 XMP 里记的原图层。
+        if (srcLayer && oldGroup && srcLayer.parent === oldGroup) {
+            var hiddenFromXmp = qfXmpGet(doc, 'hiddenLayerId');
+            srcLayer = hiddenFromXmp ? qfFindLayerById(doc, hiddenFromXmp) : null;
+            if (!srcLayer) hideWanted = false;
+        }
+        if (hideWanted && !srcLayer) {
             result = 'ERR:原图层已不存在，已取消写回';
             return result;
         }
 
         // 反复套用只替换插件自己的组；组里有用户图层就停下。
         // 真正删除放在成功置入之后，避免中途失败把上一次的边框弄丢。
-        var oldGroup = qfFindPluginGroup(doc);
-        if (oldGroup && srcLayer && srcLayer.parent === oldGroup) {
-            result = 'ERR:原图层在插件组内，已取消写回';
-            return result;
-        }
         if (oldGroup && !qfGroupSafeToRemove(oldGroup)) {
             result = 'ERR:插件组内有用户图层，请先移出后再套用';
             return result;
@@ -415,6 +460,47 @@ function qfPlacePngImpl(path, name, hideSrc, asSmart, canvasFit, outW, outH, doc
         if (oldGroup) {
             try { oldGroup.remove(); } catch (eOld) {}
         }
+        // 同尺寸重复套用：直接替换插件组里的智能对象内容，保留位置/蒙版/效果和图层名
+        var reusable = null;
+        if (String(asSmart) === 'true' && oldGroup && typeof LayerKind !== 'undefined') {
+            for (var k = 0; k < oldGroup.layers.length; k++) {
+                var cand = oldGroup.layers[k];
+                try {
+                    if (cand.typename !== 'ArtLayer' || cand.kind !== LayerKind.SMARTOBJECT) continue;
+                    if (String(cand.name).indexOf('清框影边框') !== 0) continue;
+                    var cb = cand.bounds;
+                    var cw = cb[2].as('px') - cb[0].as('px');
+                    var ch = cb[3].as('px') - cb[1].as('px');
+                    if (Math.abs(cw - Number(outW)) <= 1 && Math.abs(ch - Number(outH)) <= 1) {
+                        reusable = cand;
+                        break;
+                    }
+                } catch (eC) { /* 忽略读不到的图层 */ }
+            }
+        }
+        if (reusable && typeof reusable.replaceContents === 'function') {
+            try {
+                reusable.replaceContents(png);
+                var rb = reusable.bounds;
+                var rdx = Math.round((dw - (rb[2].as('px') - rb[0].as('px'))) / 2) - rb[0].as('px');
+                var rdy = Math.round((dh - (rb[3].as('px') - rb[1].as('px'))) / 2) - rb[1].as('px');
+                if (Math.abs(rdx) > 0.5 || Math.abs(rdy) > 0.5) reusable.translate(rdx, rdy);
+                if (hideWanted && srcLayer && srcLayer !== reusable) {
+                    srcLayer.visible = false;
+                    qfHiddenLayerId = srcLayer.id;
+                    qfXmpSet(doc, 'hiddenLayerId', srcLayer.id);
+                }
+                qfXmpSet(doc, 'borderGroupId', oldGroup.id);
+                doc.activeLayer = reusable;
+                rb = reusable.bounds;
+                result = 'OK:' + reusable.name + ' ' + Math.round(rb[2].as('px') - rb[0].as('px'))
+                    + 'x' + Math.round(rb[3].as('px') - rb[1].as('px')) + '（替换内容）';
+                return result;
+            } catch (eRep) {
+                reusable = null; // 替换失败退回删除旧组 + 重新置入
+            }
+        }
+
         var group = null;
         try {
             group = doc.layerSets.add();
@@ -432,7 +518,7 @@ function qfPlacePngImpl(path, name, hideSrc, asSmart, canvasFit, outW, outH, doc
         var dy = Math.round((dh - curH) / 2) - b[1].as('px');
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) layer.translate(dx, dy);
 
-        if (String(hideSrc) === 'true' && srcLayer && srcLayer !== layer) {
+        if (hideWanted && srcLayer && srcLayer !== layer) {
             srcLayer.visible = false;
             qfHiddenLayerId = srcLayer.id;
             qfXmpSet(doc, 'hiddenLayerId', srcLayer.id);

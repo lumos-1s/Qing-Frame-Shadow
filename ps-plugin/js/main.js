@@ -15,6 +15,15 @@
 
     let busy = false;
     let cancelRequested = false;
+    let timingStart = 0;
+    let timingLast = 0;
+
+    function markTiming(label) {
+        if (!timingStart) return;
+        const now = performance.now();
+        log('[计时] ' + label + ' +' + Math.round(now - timingLast) + 'ms · 总 ' + Math.round(now - timingStart) + 'ms');
+        timingLast = now;
+    }
     let lastDocPath = '';
     let lastExifKey = '';
 
@@ -50,13 +59,18 @@
 
     function evalScript(src) {
         return new Promise((resolve) => {
+            let done = false;
+            const finish = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+            const timer = setTimeout(() => {
+                finish('ERR:PS 无响应（30 秒），可能正在处理大图，请稍后重试');
+            }, 30000);
             try {
-                if (window.qfMockHost) return window.qfMockHost.eval(src, resolve);
-                if (cs && typeof cs.evalScript === 'function') return cs.evalScript(src, resolve);
+                if (window.qfMockHost) return window.qfMockHost.eval(src, finish);
+                if (cs && typeof cs.evalScript === 'function') return cs.evalScript(src, finish);
             } catch (e) {
-                return resolve('ERR:' + ((e && e.message) || e));
+                return finish('ERR:' + ((e && e.message) || e));
             }
-            resolve('ERR:没有 Photoshop 宿主');
+            finish('ERR:没有 Photoshop 宿主');
         });
     }
     function readBase64(path) {
@@ -510,6 +524,150 @@
         try { localStorage.setItem(EDIT_KEY, JSON.stringify(all)); }
         catch (_) { /* 配额不足就先不记，不影响使用 */ }
     }
+
+    // ── 设置持久化 / 导入导出 / 恢复默认 ──
+    const OUTPUT_KEY = 'qfs_output_v1';
+    const SETTINGS_KEYS = [
+        'qfs_preset_edits_v2', 'qfs_preset_edits_v1', OUTPUT_KEY,
+        'qfs_user_signature', 'qfs_user_avatar', 'qfs_last_preset',
+        'qfs_ui_v1', 'qfs_fav_v1', 'qfs_recent_v1'
+    ];
+    const OUTPUT_DEFAULTS = {
+        colorSpace: 'srgb', canvasMode: 'preset', smart: true, hideSrc: true, docProfile: false
+    };
+
+    function readJson(key, fallback) {
+        try { return JSON.parse(localStorage.getItem(key) || '') || fallback; }
+        catch (_) { return fallback; }
+    }
+    function currentOutputSettings() {
+        const get = (id) => document.getElementById(id);
+        const csEl = get('selColorSpace'), modeEl = get('selCanvasMode');
+        return {
+            colorSpace: csEl ? csEl.value : 'srgb',
+            canvasMode: modeEl ? modeEl.value : 'preset',
+            smart: !!(get('chkSmart') && get('chkSmart').checked),
+            hideSrc: !!(get('chkHideSrc') && get('chkHideSrc').checked),
+            docProfile: !!(get('chkDocProfile') && get('chkDocProfile').checked)
+        };
+    }
+    function applyOutputSettings(s) {
+        const v = Object.assign({}, OUTPUT_DEFAULTS, s || {});
+        const set = (id, val, chk) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            if (chk) el.checked = !!val;
+            else el.value = val;
+        };
+        set('selColorSpace', v.colorSpace, false);
+        set('selCanvasMode', v.canvasMode, false);
+        set('chkSmart', v.smart, true);
+        set('chkHideSrc', v.hideSrc, true);
+        set('chkDocProfile', v.docProfile, true);
+    }
+    function saveOutputSettings() {
+        try { localStorage.setItem(OUTPUT_KEY, JSON.stringify(currentOutputSettings())); }
+        catch (_) { /* 忽略配额不足 */ }
+    }
+    function buildSettingsProfile() {
+        return {
+            app: 'qingframe-ps',
+            schema: 1,
+            exportedAt: new Date().toISOString(),
+            settings: currentOutputSettings(),
+            presetEdits: readPresetEdits(),
+            signature: (() => { try { return localStorage.getItem('qfs_user_signature') || ''; } catch (_) { return ''; } })(),
+            avatar: (() => { try { return localStorage.getItem('qfs_user_avatar') || ''; } catch (_) { return ''; } })(),
+            favorites: readJson('qfs_fav_v1', [])
+        };
+    }
+    function loadSettingsProfile(obj) {
+        if (!obj || obj.app !== 'qingframe-ps' || obj.schema !== 1) {
+            throw new Error('不是清框影 PS 设置文件（schema 1）');
+        }
+        if (obj.settings) applyOutputSettings(obj.settings);
+        if (obj.presetEdits && typeof obj.presetEdits === 'object') {
+            const all = readPresetEdits();
+            Object.assign(all, obj.presetEdits);
+            writePresetEdits(all);
+        }
+        try {
+            if (obj.signature != null) localStorage.setItem('qfs_user_signature', String(obj.signature));
+            if (obj.avatar != null) localStorage.setItem('qfs_user_avatar', String(obj.avatar));
+            if (Array.isArray(obj.favorites)) localStorage.setItem('qfs_fav_v1', JSON.stringify(obj.favorites));
+        } catch (_) { /* 存储不可用就跳过 */ }
+        saveOutputSettings();
+        const tpl = presetAt();
+        if (window.QF_BorderParams) window.QF_BorderParams.setTemplate(tpl);
+        if (window.QF_TextParams) window.QF_TextParams.setTemplate(tpl);
+        liveTemplate = tpl;
+        if (obj.avatar) {
+            try {
+                const im = new Image();
+                im.onload = () => { window.__qfsAvatarImg = im; renderPreviewLive(); };
+                im.src = obj.avatar;
+            } catch (_) { /* 忽略坏头像 */ }
+        }
+        renderPreviewLive();
+        setStatus('设置已导入', 'ok');
+    }
+    function exportSettings() {
+        const json = JSON.stringify(buildSettingsProfile(), null, 2);
+        const blob = new Blob([json], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'qingframe-ps-settings.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        log('设置已导出：' + json.length + ' 字节');
+        setStatus('设置已导出', 'ok');
+        return json;
+    }
+    function resetAllSettings() {
+        SETTINGS_KEYS.forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
+        window.__qfsAvatarImg = null;
+        applyOutputSettings(OUTPUT_DEFAULTS);
+        if (presetSel) presetSel.value = '0';
+        currentPresetIndex = 0;
+        const tpl = freshPreset(0);
+        if (window.QF_BorderParams) window.QF_BorderParams.setTemplate(tpl);
+        if (window.QF_TextParams) window.QF_TextParams.setTemplate(tpl);
+        liveTemplate = tpl;
+        renderPreviewLive();
+        log('已恢复所有默认设置');
+        setStatus('已恢复所有默认设置', 'ok');
+    }
+    async function copyDiagnostics() {
+        const st = String(await evalScript('qfSelfTest()'));
+        const ds = String(await evalScript('qfGetDocState()'));
+        const text = [
+            '清框影 PS 插件诊断',
+            '自检：' + st,
+            '文档：' + ds.replace(/\u0001/g, ' | '),
+            '预设数：' + (window.QF_PRESETS || []).length,
+            '日志：',
+            (logEl ? logEl.textContent : '').slice(-4000)
+        ].join('\n');
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+            }
+            setStatus('诊断信息已复制', 'ok');
+        } catch (e) {
+            log('诊断信息：\n' + text);
+            setStatus('无法写入剪贴板，已写入日志', 'err');
+        }
+        return text;
+    }
     function presetKeyOf(i) {
         const p = (window.QF_PRESETS || [])[i] || {};
         return (p.templateName || p._fileName || ('风格 ' + i))
@@ -594,6 +752,8 @@
         busy = true;
         cancelRequested = false;
         clearLog();
+        timingStart = performance.now();
+        timingLast = timingStart;
         btnReset.disabled = true;
         btnBorder.disabled = false; // 处理中点它 = 取消
         btnBorder.textContent = '取消当前操作';
@@ -615,6 +775,7 @@
             }
 
             const { got, loaded, cached, state } = await getSource(true);
+            markTiming('读取源图');
             log('导出源图：' + got + (cached ? '（缓存）' : ''));
             if (!loaded || !state) {
                 setStatus(String(got).replace(/^ERR:/, '失败：'), 'err');
@@ -656,6 +817,7 @@
             const A = setupApp(image, template, Math.max(docW || image.w, docH || image.h));
             window.__render(A, false);
             paintPreviewFromFull(template);
+            markTiming('渲染');
 
             // 画布策略全部在面板侧算好，PS 端只做 1:1 置入，不再调用 layer.resize。
             let outCanvas = canvas;
@@ -703,6 +865,7 @@
                 return;
             }
             log('写出结果：' + raw);
+            markTiming('编码与写盘');
 
             // 色彩交给 PS 原生：先标记 sRGB，需要时再转成品色域并嵌入 ICC。
             // 放回图层时 PS 会再按文档 profile 转换，避免双重/错误转换。
@@ -724,6 +887,7 @@
                 log('色彩标记失败，按原始 JPEG 写回：' + pr);
                 log('成品文件色域：sRGB（未标记）');
             }
+            markTiming('色彩转换');
 
             const hideSrc = document.getElementById('chkHideSrc');
             const hide = hideSrc && hideSrc.checked ? 'true' : 'false';
@@ -751,6 +915,7 @@
                 placed = await evalScript('qfPlacePngDirect(' + placeArgs + ')');
             }
             log('放回文档：' + placed);
+            markTiming('写回');
             if (String(placed).indexOf('OK') === 0) {
                 setStatus('已放回文档：' + placed, 'ok');
                 // 刚加进去的边框图层会改变历史步数。刷新缓存 key，
@@ -770,6 +935,7 @@
             log('失败：' + msg);
             setStatus('失败：' + msg, 'err');
         } finally {
+            timingStart = 0;
             busy = false;
             btnBorder.disabled = false;
             btnReset.disabled = false;
@@ -885,8 +1051,124 @@
         setStatus('已重置为预设默认参数（清除该风格的记忆）', 'ok');
     }
 
+    function parseDocList(res) {
+        const s = String(res);
+        if (s.indexOf('OK:') !== 0) return [];
+        return s.slice(3).split('\n').filter(Boolean).map((line) => {
+            const p = line.split('\t');
+            return { id: p[0] || '', name: p[1] || ('文档 ' + p[0]) };
+        });
+    }
+
+    function batchOutputPath(name, docPath) {
+        const safe = String(name || '未命名').replace(/[\\/:*?"<>|]+/g, '_');
+        if (docPath && docPath.indexOf('ERR:') !== 0) {
+            const p = String(docPath).replace(/\\/g, '/');
+            const slash = p.lastIndexOf('/');
+            const dir = slash >= 0 ? p.slice(0, slash + 1) : '';
+            const base = p.slice(slash + 1).replace(/\.[^.]+$/, '');
+            return dir + base + '_清框影.jpg';
+        }
+        return tempPath('qingframe-batch-' + safe + '-' + Date.now().toString(36) + '.jpg');
+    }
+
+    // 批量导出成品文件：不改动原文档（不置入图层、不改画布），只逐张渲染并保存 JPEG。
+    async function batchExport() {
+        if (busy) { cancelRequested = true; return; }
+        busy = true;
+        cancelRequested = false;
+        clearLog();
+        setStatus('正在读取文档列表…', 'busy');
+        btnBorder.disabled = false;
+        btnBorder.textContent = '取消批量导出';
+        const bar = document.getElementById('batchBar');
+        const fill = document.getElementById('batchFill');
+        if (bar) bar.hidden = false;
+        if (fill) fill.style.width = '0%';
+        const failed = [];
+        let done = 0;
+        let originalId = '';
+        const docs = parseDocList(await evalScript('qfListDocs()'));
+        try {
+            const st0 = await getDocState();
+            if (st0) originalId = st0.id;
+            if (!docs.length) {
+                setStatus('没有打开的文档', 'err');
+                return;
+            }
+            for (let i = 0; i < docs.length; i++) {
+                if (cancelRequested) break;
+                const d = docs[i];
+                try {
+                    setStatus('批量导出 ' + (i + 1) + '/' + docs.length + ' · ' + d.name, 'busy');
+                    const active = parseDocState(await evalScript('qfActivateDoc(' + JSON.stringify(d.id) + ')'));
+                    if (!active) throw new Error('无法激活文档');
+                    invalidateSource();
+                    const { got, loaded, state } = await getSource(true);
+                    if (!loaded || !state) throw new Error(String(got).replace(/^ERR:/, ''));
+                    const template = (window.QF_BorderParams && window.QF_BorderParams.current())
+                        || liveTemplate || presetAt();
+                    applyExif(template);
+                    syncImageExif(template, loaded.el);
+                    if (previewSource) syncImageExif(template, previewSource);
+                    template.__qfDocW = state.w;
+                    template.__qfDocH = state.h;
+                    const A = setupApp(loaded, template, Math.max(state.w || loaded.w, state.h || loaded.h));
+                    window.__render(A, false);
+
+                    const bytes = await canvasToJpeg(canvas, 0.95);
+                    const raw = tempPath('qingframe-batch-' + Date.now().toString(36) + '-' + i + '.jpg');
+                    const wr = await writeBuffer(raw, bytes);
+                    if (wr !== true) throw new Error('写临时文件失败');
+                    const csSel = document.getElementById('selColorSpace');
+                    const cs = (csSel && csSel.value) || 'srgb';
+                    const csName = cs === 'adobergb' ? 'Adobe RGB (1998)'
+                        : (cs === 'p3' ? 'Display P3' : 'sRGB IEC61966-2.1');
+                    const prepared = tempPath('qingframe-batch-' + Date.now().toString(36) + '-' + i + '-tagged.jpg');
+                    const pr = String(await evalScript('qfPrepareJpeg(' + JSON.stringify(raw) + ','
+                        + JSON.stringify(prepared) + ',' + JSON.stringify(csName) + ')'));
+                    const srcFile = pr.indexOf('OK:') === 0 ? prepared : raw;
+                    const docPathRes = String(await evalScript('qfGetDocOutPath()'));
+                    const dest = batchOutputPath(d.name,
+                        docPathRes.indexOf('OK:') === 0 ? docPathRes.slice(3) : '');
+                    const copy = await writeBuffer(dest, await readBytes(srcFile));
+                    removeTemp(raw);
+                    if (prepared !== srcFile) removeTemp(prepared);
+                    if (copy !== true) throw new Error('保存失败：' + (copy && copy.error || ''));
+                    done += 1;
+                    log('批量 ' + done + '/' + docs.length + ' · ' + d.name + ' → ' + dest);
+                    if (fill) fill.style.width = Math.round(done / docs.length * 100) + '%';
+                } catch (e) {
+                    failed.push(d.name + '：' + ((e && e.message) || e));
+                    log('批量失败 · ' + d.name + '：' + ((e && e.message) || e));
+                }
+            }
+        } catch (e) {
+            log('批量失败：' + ((e && e.message) || e));
+        } finally {
+            if (originalId) {
+                try { await evalScript('qfActivateDoc(' + JSON.stringify(originalId) + ')'); } catch (_) {}
+            }
+            invalidateSource();
+            if (bar) bar.hidden = true;
+            busy = false;
+            btnBorder.disabled = false;
+            btnBorder.textContent = '套用边框 → 新图层';
+            const msg = '批量完成 ' + done + '/' + docs.length
+                + (cancelRequested ? '（已取消）' : '') + (failed.length ? '，失败 ' + failed.length : '');
+            setStatus(msg, failed.length || cancelRequested ? 'err' : 'ok');
+            log(msg + (failed.length ? '\n' + failed.join('\n') : ''));
+        }
+    }
+
     function init() {
         const list = window.QF_PRESETS || [];
+        applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));
+        ['selColorSpace', 'selCanvasMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile']
+            .forEach((id) => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener('change', saveOutputSettings);
+            });
         if (presetSel) {
             presetSel.innerHTML = list.map((p, i) =>
                 `<option value="${i}">${String(p.templateName || p._fileName || ('风格 ' + (i + 1))).replace(/</g, '&lt;')}</option>`
@@ -910,6 +1192,34 @@
         if (exifBtn) exifBtn.addEventListener('click', () => detectExif().catch(() => {}));
         const reloadBtn = document.getElementById('btnReloadDoc');
         if (reloadBtn) reloadBtn.addEventListener('click', () => reloadSource().catch(() => {}));
+        const expBtn = document.getElementById('btnExportSettings');
+        if (expBtn) expBtn.addEventListener('click', exportSettings);
+        const impBtn = document.getElementById('btnImportSettings');
+        const fileImp = document.getElementById('fileImportSettings');
+        if (impBtn && fileImp) {
+            impBtn.addEventListener('click', () => fileImp.click());
+            fileImp.addEventListener('change', async () => {
+                const f = fileImp.files && fileImp.files[0];
+                if (!f) return;
+                try {
+                    const buf = await f.arrayBuffer();
+                    loadSettingsProfile(JSON.parse(new TextDecoder().decode(buf)));
+                } catch (e) {
+                    setStatus('导入失败：' + ((e && e.message) || e), 'err');
+                }
+                fileImp.value = '';
+            });
+        }
+        const resetAllBtn = document.getElementById('btnResetAll');
+        if (resetAllBtn) resetAllBtn.addEventListener('click', () => {
+            if (window.confirm('确定清除所有预设编辑、签名、头像和输出设置？此操作不可撤销。')) {
+                resetAllSettings();
+            }
+        });
+        const diagBtn = document.getElementById('btnDiagnostics');
+        if (diagBtn) diagBtn.addEventListener('click', () => copyDiagnostics().catch(() => {}));
+        const batchBtn = document.getElementById('btnBatchExport');
+        if (batchBtn) batchBtn.addEventListener('click', () => batchExport().catch(() => {}));
         if (presetSel) presetSel.addEventListener('change', () => {
             // 先把当前预设的编辑存好，再切走（presetAt 会读新索引）
             // 取消尚未落盘的延迟写入，否则它会用新的索引把旧模板写错地方
@@ -977,6 +1287,8 @@
         lastTemplate: () => lastTemplate,
         buildPresetWall, paintWall, applyDocProfile,
         ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,
+        exportSettings, importSettings: loadSettingsProfile, resetAllSettings,
+        buildSettingsProfile, currentOutputSettings, copyDiagnostics, batchExport,
         searchPresets: (q) => filterWall(q),
         isBusy: () => busy
     };

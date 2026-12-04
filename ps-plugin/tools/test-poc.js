@@ -24,6 +24,7 @@ app.whenReady().then(async () => {
     win.webContents.on('console-message', (_e, level, message) => {
         if (level >= 2 && !/Electron Security Warning|Content Security Policy|willReadFrequently/.test(message)) {
             errors.push(message);
+            console.log('PAGE ERROR:', message);
         }
     });
     await win.loadURL(PAGE);
@@ -52,6 +53,13 @@ app.whenReady().then(async () => {
                 if (/qfRestoreSource/.test(src)) { cb('OK:已恢复原图层'); return; }
                 if (/qfDuplicateDoc/.test(src)) { cb(state); return; }
                 if (/qfGetDocKey/.test(src)) { cb('OK:' + mockKey); return; }
+                if (/qfListDocs/.test(src)) { cb('OK:1\\tDSC09381.jpg\\n2\\tDSC09382.jpg'); return; }
+                const act = /qfActivateDoc\\("([^"]+)"\\)/.exec(src);
+                if (act) { window.qfMockActiveDocId = act[1]; cb(state); return; }
+                if (/qfGetDocOutPath/.test(src)) {
+                    cb('OK:' + prefix + 'DSC0938' + (window.qfMockActiveDocId === '2' ? '2' : '1') + '.jpg');
+                    return;
+                }
                 const e = /qfExportSource\\("([^"]+)",(\\d+)\\)/.exec(src);
                 if (e) {
                     window.qfMockExports.push({ path: e[1], maxEdge: Number(e[2]) });
@@ -286,10 +294,31 @@ app.whenReady().then(async () => {
         const switchedStatus = document.getElementById('status').textContent;
         window.qfMockDocId = '1';
 
+        // 设置导出/导入/恢复默认
+        const profileBefore = window.QF_PS_POC.buildSettingsProfile();
+        const probe = JSON.parse(JSON.stringify(profileBefore));
+        probe.settings.colorSpace = 'p3';
+        probe.presetEdits = Object.assign({}, probe.presetEdits, { '导入测试': { stroke: 99 } });
+        window.QF_PS_POC.importSettings(probe);
+        const importedColor = document.getElementById('selColorSpace').value;
+        const importedEdit = JSON.parse(localStorage.getItem('qfs_preset_edits_v2') || '{}')['导入测试'];
+        const exportedJson = window.QF_PS_POC.exportSettings();
+        window.QF_PS_POC.resetAllSettings();
+        const afterResetColor = document.getElementById('selColorSpace').value;
+        const afterResetEdits = Object.keys(JSON.parse(localStorage.getItem('qfs_preset_edits_v2') || '{}')).length;
+        const afterResetSignature = localStorage.getItem('qfs_user_signature');
+
+        await window.QF_PS_POC.batchExport();
+        const batchStatus = document.getElementById('status').textContent;
+        const batchFiles = Object.keys(window.qfMockFiles)
+            .filter((p) => /DSC0938[12]_清框影\\.jpg$/.test(p));
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
             cancelLabel, cancelStatus, reloadStatus, dupLog, dupUnchecked, switchedStatus,
+            profileBefore, importedColor, importedEdit, exportedJson,
+            afterResetColor, afterResetEdits, afterResetSignature, batchStatus, batchFiles,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -376,7 +405,8 @@ app.whenReady().then(async () => {
     check(r.exportCalls.some((x) => x.maxEdge === 1600) && r.exportCalls.some((x) => x.maxEdge === 0),
         '预览用原生代理、套用才导全尺寸',
         JSON.stringify(r.exportCalls.map((x) => x.maxEdge)));
-    check(r.prepared.length > 0 && r.prepared.every((x) => x.profile === 'Adobe RGB (1998)'),
+    check(r.prepared.length > 0 && r.prepared.some((x) => x.profile === 'Adobe RGB (1998)')
+        && r.prepared.every((x) => /Adobe RGB|Display P3|sRGB/.test(x.profile)),
         '色彩标记/转换交给 PS 原生',
         JSON.stringify(r.prepared.map((x) => x.profile)));
     check(r.cancelLabel === '取消当前操作' && r.cancelStatus === '已取消，未写回文档',
@@ -388,6 +418,19 @@ app.whenReady().then(async () => {
     check(/已复制文档，在副本上套用/.test(r.dupLog) && r.dupUnchecked,
         '勾选后只在副本上套用一次，随后自动取消勾选', JSON.stringify({ log: r.dupLog.slice(0, 80), unchecked: r.dupUnchecked }));
     check(/文档已切换/.test(r.switchedStatus), '渲染期间切换文档会拒绝写回', r.switchedStatus);
+    check(r.profileBefore.app === 'qingframe-ps' && JSON.parse(r.exportedJson).schema === 1,
+        '设置可导出为带版本号的 JSON',
+        JSON.stringify({ app: r.profileBefore.app, schema: JSON.parse(r.exportedJson).schema, len: r.exportedJson.length }));
+    check(r.importedColor === 'p3' && r.importedEdit && r.importedEdit.stroke === 99,
+        '设置可导入并覆盖色域/预设编辑', JSON.stringify({ color: r.importedColor, edit: r.importedEdit }));
+    check(r.afterResetColor === 'srgb' && r.afterResetEdits === 0 && !r.afterResetSignature,
+        '恢复所有默认设置会清空插件数据',
+        JSON.stringify({ color: r.afterResetColor, edits: r.afterResetEdits, signature: r.afterResetSignature }));
+    check(/\[计时\]/.test(r.logText.slice(-400)) || /\[计时\]/.test(r.cachedLog),
+        '套用日志包含阶段计时', r.logText.split('\n').filter((l) => /\[计时\]/.test(l)).slice(-2).join(' / '));
+    check(/批量完成 2\/2/.test(r.batchStatus) && r.batchFiles.length === 2,
+        '批量导出逐张保存成品文件',
+        JSON.stringify({ status: r.batchStatus, files: r.batchFiles }));
     check(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' / '));
 
     win.destroy();

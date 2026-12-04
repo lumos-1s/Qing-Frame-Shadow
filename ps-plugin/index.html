@@ -67,6 +67,23 @@
       </div>
     </details>
 
+    <details id="settingsPanel">
+      <summary>设置与备份</summary>
+      <div class="text-acts">
+        <button id="btnExportSettings" type="button">导出设置</button>
+        <button id="btnImportSettings" type="button">导入设置</button>
+      </div>
+      <div class="text-acts">
+        <button id="btnBatchExport" type="button">批量导出成品（所有打开的文档）</button>
+      </div>
+      <div id="batchBar" class="batch-bar" hidden><span id="batchFill"></span></div>
+      <div class="text-acts">
+        <button id="btnResetAll" type="button" class="secondary">恢复所有默认设置</button>
+        <button id="btnDiagnostics" type="button" class="secondary">复制诊断信息</button>
+      </div>
+      <input id="fileImportSettings" type="file" accept=".json,application/json" hidden>
+    </details>
+
     <div class="acts sticky">
       <button id="btnReset" type="button" class="secondary">重置参数</button>
       <button id="btnBorder" class="primary">套用边框 → 新图层</button>
