@@ -313,12 +313,26 @@ app.whenReady().then(async () => {
         const batchFiles = Object.keys(window.qfMockFiles)
             .filter((p) => /DSC0938[12]_清框影\\.jpg$/.test(p));
 
+        const badgeText = document.getElementById('docBadge').textContent;
+        const recentCount = document.querySelectorAll('#recentWall button').length;
+        document.getElementById('btnPreviewSize').click();
+        const smallOn = document.getElementById('previewBox').classList.contains('small');
+        const uiSmall = JSON.parse(localStorage.getItem('qfs_ui_v1') || '{}').previewSmall;
+        document.getElementById('btnPreviewSize').click();
+        const smallOff = !document.getElementById('previewBox').classList.contains('small');
+        document.getElementById('grpBorder').open = false;
+        window.QF_PS_POC.saveUiState();
+        const uiClosed = JSON.parse(localStorage.getItem('qfs_ui_v1') || '{}').open.grpBorder === false;
+        document.getElementById('grpBorder').open = true;
+        window.QF_PS_POC.saveUiState();
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
             cancelLabel, cancelStatus, reloadStatus, dupLog, dupUnchecked, switchedStatus,
             profileBefore, importedColor, importedEdit, exportedJson,
             afterResetColor, afterResetEdits, afterResetSignature, batchStatus, batchFiles,
+            badgeText, recentCount, smallOn, smallOff, uiSmall, uiClosed,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -431,6 +445,11 @@ app.whenReady().then(async () => {
     check(/批量完成 2\/2/.test(r.batchStatus) && r.batchFiles.length === 2,
         '批量导出逐张保存成品文件',
         JSON.stringify({ status: r.batchStatus, files: r.batchFiles }));
+    check(/800×1000/.test(r.badgeText), '顶部显示文档尺寸/色域/缓存状态', r.badgeText);
+    check(r.recentCount > 0, '最近使用风格按钮已生成', String(r.recentCount));
+    check(r.smallOn && r.smallOff && r.uiSmall === true && r.uiClosed,
+        '预览高度与分组折叠状态可记忆',
+        JSON.stringify({ smallOn: r.smallOn, smallOff: r.smallOff, uiSmall: r.uiSmall, uiClosed: r.uiClosed }));
     check(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' / '));
 
     win.destroy();

@@ -10,12 +10,16 @@
     <div class="head">
       <h3>清框影 · 加边框 <span>PoC</span></h3>
       <p class="note">取当前文档合成，套边框后作为新图层放回。</p>
+      <div id="docBadge" class="doc-badge">未连接 Photoshop</div>
     </div>
 
-    <div class="preview-box">
+    <div class="preview-box" id="previewBox">
       <canvas id="previewCanvas" class="preview"></canvas>
       <div id="previewMeta" class="preview-meta">选择风格后显示预览</div>
-      <div class="preview-note">预览为 sRGB；放回图层自动匹配文档色彩</div>
+      <div class="preview-note">
+        <span>预览为 sRGB；放回图层自动匹配文档色彩</span>
+        <button id="btnPreviewSize" type="button">大图</button>
+      </div>
     </div>
 
     <div class="wall-head">
@@ -23,12 +27,19 @@
       <span id="presetCount" class="count">0</span>
     </div>
     <input id="presetSearch" type="search" placeholder="搜索风格，如「拍立得」「背景模糊」" autocomplete="off">
+    <div id="recentWall" class="recent" hidden></div>
     <div id="presetWall" class="wall"></div>
     <p id="wallEmpty" class="note" hidden>没有匹配的风格</p>
     <select id="preset" hidden></select>
 
-    <div id="borderParams" class="params"></div>
-    <div id="textParams" class="params"></div>
+    <details id="grpBorder" open>
+      <summary>边框参数</summary>
+      <div id="borderParams" class="params"></div>
+    </details>
+    <details id="grpText">
+      <summary>文字与签名</summary>
+      <div id="textParams" class="params"></div>
+    </details>
 
     <details id="exifPanel">
       <summary>相机参数（自动识别，可修改）</summary>

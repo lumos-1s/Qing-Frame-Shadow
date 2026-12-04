@@ -540,6 +540,78 @@
         try { return JSON.parse(localStorage.getItem(key) || '') || fallback; }
         catch (_) { return fallback; }
     }
+
+    // ── UI 状态：预览高度、参数折叠、最近使用 ──
+    const UI_KEY = 'qfs_ui_v1';
+    function readUiState() { return readJson(UI_KEY, {}); }
+    function saveUiState() {
+        const open = {};
+        ['grpBorder', 'grpText', 'exifPanel', 'outputPanel', 'settingsPanel', 'logPanel']
+            .forEach((id) => {
+                const el = document.getElementById(id);
+                if (el) open[id] = !!el.open;
+            });
+        const box = document.getElementById('previewBox');
+        const s = Object.assign({}, readUiState(), {
+            previewSmall: !!(box && box.classList.contains('small')),
+            open
+        });
+        try { localStorage.setItem(UI_KEY, JSON.stringify(s)); } catch (_) {}
+    }
+    function applyUiState(s) {
+        const box = document.getElementById('previewBox');
+        const small = !!(s && s.previewSmall);
+        if (box) box.classList.toggle('small', small);
+        const btn = document.getElementById('btnPreviewSize');
+        if (btn) btn.textContent = small ? '大图' : '小图';
+        if (s && s.open) {
+            Object.keys(s.open).forEach((id) => {
+                const el = document.getElementById(id);
+                if (el) el.open = !!s.open[id];
+            });
+        }
+    }
+    function togglePreviewSize() {
+        const box = document.getElementById('previewBox');
+        if (!box) return;
+        box.classList.toggle('small');
+        const btn = document.getElementById('btnPreviewSize');
+        if (btn) btn.textContent = box.classList.contains('small') ? '大图' : '小图';
+        saveUiState();
+    }
+    function renderRecent() {
+        const host = document.getElementById('recentWall');
+        if (!host) return;
+        const list = readJson('qfs_recent_v1', []).filter((i) =>
+            Number.isInteger(i) && i >= 0 && i < (window.QF_PRESETS || []).length).slice(0, 5);
+        host.hidden = !list.length;
+        host.innerHTML = list.map((i) => {
+            const p = (window.QF_PRESETS || [])[i] || {};
+            return `<button type="button" data-recent="${i}" title="${esc(p.templateName || p._fileName || '')}">${esc(p.templateName || p._fileName || ('风格 ' + (i + 1)))}</button>`;
+        }).join('');
+        const cur = presetSel ? String(presetSel.value) : '';
+        host.querySelectorAll('[data-recent]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.recent === cur);
+        });
+    }
+    function recordRecent(i) {
+        try {
+            const list = readJson('qfs_recent_v1', []).filter((n) => n !== i);
+            list.unshift(i);
+            localStorage.setItem('qfs_recent_v1', JSON.stringify(list.slice(0, 5)));
+            renderRecent();
+        } catch (_) {}
+    }
+    function updateDocBadge(state, cached) {
+        const el = document.getElementById('docBadge');
+        if (!el) return;
+        if (!state) {
+            el.textContent = cs ? '未读取到文档' : '未连接 Photoshop（本机测试）';
+            return;
+        }
+        el.textContent = state.w + '×' + state.h + ' · ' + (state.profile || '未标记色域')
+            + ' · ' + state.bits + 'bit · ' + (cached ? '源图缓存' : '已读取文档');
+    }
     function currentOutputSettings() {
         const get = (id) => document.getElementById(id);
         const csEl = get('selColorSpace'), modeEl = get('selCanvasMode');
@@ -776,6 +848,8 @@
 
             const { got, loaded, cached, state } = await getSource(true);
             markTiming('读取源图');
+            updateDocBadge(state, cached);
+            recordRecent(Number(presetSel && presetSel.value) || currentPresetIndex);
             log('导出源图：' + got + (cached ? '（缓存）' : ''));
             if (!loaded || !state) {
                 setStatus(String(got).replace(/^ERR:/, '失败：'), 'err');
@@ -954,7 +1028,8 @@
         }
         previewSource = loaded;
         liveTemplate = window.QF_BorderParams ? window.QF_BorderParams.current() : presetAt();
-        if (state.id) lastDocId = state.id; // 打开面板时已识别过，套用时不要再覆盖手改的 EXIF
+        if (state.id) lastDocId = state.id;
+        updateDocBadge(state, false);
         if (liveTemplate) {
             liveTemplate.__qfDocW = state.w;
             liveTemplate.__qfDocH = state.h;
@@ -1164,11 +1239,26 @@
     function init() {
         const list = window.QF_PRESETS || [];
         applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));
+        applyUiState(readUiState());
         ['selColorSpace', 'selCanvasMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile']
             .forEach((id) => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener('change', saveOutputSettings);
             });
+        const sizeBtn = document.getElementById('btnPreviewSize');
+        if (sizeBtn) sizeBtn.addEventListener('click', togglePreviewSize);
+        ['grpBorder', 'grpText', 'exifPanel', 'outputPanel', 'settingsPanel', 'logPanel']
+            .forEach((id) => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener('toggle', saveUiState);
+            });
+        const recentWall = document.getElementById('recentWall');
+        if (recentWall) recentWall.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-recent]');
+            if (!b || !presetSel) return;
+            presetSel.value = b.dataset.recent;
+            presetSel.dispatchEvent(new Event('change', { bubbles: true }));
+        });
         if (presetSel) {
             presetSel.innerHTML = list.map((p, i) =>
                 `<option value="${i}">${String(p.templateName || p._fileName || ('风格 ' + (i + 1))).replace(/</g, '&lt;')}</option>`
@@ -1272,8 +1362,25 @@
             log('恢复原图层：' + r);
             setStatus(r, ok ? 'ok' : 'err');
         });
+        document.addEventListener('keydown', (e) => {
+            const tag = String((e.target && e.target.tagName) || '').toLowerCase();
+            const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+            if (e.key === 'Escape' && busy) { cancelRequested = true; e.preventDefault(); return; }
+            if (typing) return;
+            if (e.key === 'Enter' && !busy) { e.preventDefault(); apply(); return; }
+            if (e.key === '/') {
+                e.preventDefault();
+                if (presetSearch) presetSearch.focus();
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'r') {
+                e.preventDefault();
+                reloadSource().catch(() => {});
+            }
+        });
         if (cs && !window.qfMockHost) runSelfTest().catch(() => {});
         buildPresetWall();
+        renderRecent();
         detectExif().catch(() => {});
         prepareSource().catch(() => {});
     }
@@ -1289,6 +1396,7 @@
         ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,
         exportSettings, importSettings: loadSettingsProfile, resetAllSettings,
         buildSettingsProfile, currentOutputSettings, copyDiagnostics, batchExport,
+        togglePreviewSize, saveUiState, renderRecent, updateDocBadge,
         searchPresets: (q) => filterWall(q),
         isBusy: () => busy
     };
