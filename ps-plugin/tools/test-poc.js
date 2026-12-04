@@ -41,6 +41,7 @@ app.whenReady().then(async () => {
         window.qfMockExports = [];
         window.qfMockFiles = {};
         window.qfMockDocId = '1';
+        window.qfMockExifByDoc = { '2': { model: 'EOS R6' } };  // 批量里第二张是另一台相机
         window.qfMockSwitchTo = '';
         window.qfMockHost = {
             tempPath: (name) => prefix + name,
@@ -48,8 +49,12 @@ app.whenReady().then(async () => {
             write: (p, b64, cb) => { window.qfMockFiles[p] = b64; cb(true); },
             eval: (src, cb) => {
                 // 每张照片的文档 key 不同：换照片 = 换 key，源图缓存/EXIF 都该跟着换
-                const docKey = mockKey + (window.qfMockKeySuffix || '');
-                const state = 'OK:' + window.qfMockDocId + '\\u0001' + docKey + '\\u0001' + '1\\u0001sRGB IEC61966-2.1\\u00011\\u00018\\u0001800\\u00011000\\u00011';
+                const mkState = () => {
+                    const docKey = mockKey + (window.qfMockKeySuffix || '')
+                        + (window.qfMockDocId === '1' ? '' : '#d' + window.qfMockDocId);
+                    return 'OK:' + window.qfMockDocId + '\\u0001' + docKey + '\\u0001' + '1\\u0001sRGB IEC61966-2.1\\u00011\\u00018\\u0001800\\u00011000\\u00011';
+                };
+                const state = mkState();
                 if (/qfGetDocState/.test(src)) { cb(state); return; }
                 if (/qfSelfTest/.test(src)) { cb('OK:doc,canvas,place,undo-group,jpeg,unit,dialog,replace,xmp,convert,docs,smart|800x1000'); return; }
                 if (/qfRestoreSource/.test(src)) { cb('OK:已恢复原图层'); return; }
@@ -69,13 +74,19 @@ app.whenReady().then(async () => {
                 if (/qfGetDocKey/.test(src)) { cb('OK:' + mockKey); return; }
                 if (/qfListDocs/.test(src)) { cb('OK:1\\tDSC09381.jpg\\n2\\tDSC09382.jpg'); return; }
                 const act = /qfActivateDoc\\("([^"]+)"\\)/.exec(src);
-                if (act) { window.qfMockActiveDocId = act[1]; cb(state); return; }
+                if (act) {
+                    window.qfMockActiveDocId = act[1];
+                    window.qfMockDocId = act[1];   // 激活文档 = 之后读到的是这张的 EXIF
+                    cb(mkState()); return;
+                }
                 if (/qfGetDocOutPath/.test(src)) {
                     cb('OK:' + prefix + 'DSC0938' + (window.qfMockActiveDocId === '2' ? '2' : '1') + '.jpg');
                     return;
                 }
                 const e = /qfExportSource\\("([^"]+)",(\\d+)\\)/.exec(src);
                 if (e) {
+                    // 模拟宿主函数不存在时 CSInterface 的 E: 前缀
+                    if (window.qfMockExportE) { cb('E:ReferenceError: qfExportSource is not defined'); return; }
                     window.qfMockExports.push({ path: e[1], maxEdge: Number(e[2]) });
                     window.qfMockFiles[e[1]] = window.qfMockSourceB64;
                     cb('OK:' + mockKey + '\\u0001800\\u00011000'); return;
@@ -101,8 +112,12 @@ app.whenReady().then(async () => {
                     });
                     cb('OK:' + p[2]); return;
                 }
+                if (/qfGetDocExifXmp/.test(src)) {
+                    cb(window.qfMockXmpExif || 'ERR:XMP 里没有相机信息'); return;
+                }
                 if (/qfGetDocPath/.test(src)) {
                     window.qfMockDocPathCalls = (window.qfMockDocPathCalls || 0) + 1;
+                    if (window.qfMockDocPathErr) { cb(window.qfMockDocPathErr); return; }
                     cb('OK:' + prefix + 'exif-source.jpg|Adobe RGB (1998)'); return;
                 }
                 cb('ERR:unknown script');
@@ -128,11 +143,16 @@ app.whenReady().then(async () => {
         dv.setUint8(30, 77); dv.setUint8(31, 49); dv.setUint8(32, 49); dv.setUint8(33, 0);
         const tiffInfo = window.__exifSummary(window.__parseExif(tiff));
 
-        window.__parseExif = () => ({
-            0x010F: window.qfMockExifMake || 'SONY', 0x0110: window.qfMockExifModel || 'ILCE-6000',
-            0x829A: { num: 1, den: 125 }, 0x829D: { num: 56, den: 10 },
-            0x8827: 100, 0x920A: { num: 35, den: 1 }, 0xA405: 52
-        });
+        window.__parseExif = () => {
+            if (window.qfMockExifEmpty) return {};
+            const byDoc = (window.qfMockExifByDoc || {})[window.qfMockDocId] || {};
+            return {
+                0x010F: byDoc.make || window.qfMockExifMake || 'SONY',
+                0x0110: byDoc.model || window.qfMockExifModel || 'ILCE-6000',
+                0x829A: { num: 1, den: 125 }, 0x829D: { num: 56, den: 10 },
+                0x8827: 100, 0x920A: { num: 35, den: 1 }, 0xA405: 52
+            };
+        };
         await window.QF_PS_POC.detectExif();
         const profileAuto = document.getElementById('selColorSpace').value; // 默认应坚持 sRGB
         const initialMode = document.getElementById('selCanvasMode').value;
@@ -340,6 +360,7 @@ app.whenReady().then(async () => {
         await window.QF_PS_POC.batchExport();
         const batchStatus = document.getElementById('status').textContent;
         const batchExifCalls = window.qfMockDocPathCalls;
+        const batchModelAfter = document.querySelector('[data-exif="model"]').value;
         const batchFiles = Object.keys(window.qfMockFiles)
             .filter((p) => /DSC0938[12]_清框影\\.jpg$/.test(p));
 
@@ -400,6 +421,37 @@ app.whenReady().then(async () => {
         window.qfMockDocId = '1';
         window.qfMockKeySuffix = '';
 
+        // XMP 兜底：PSD/PSB 文件里读不到 JPEG 段，靠文档 XMP 拿品牌/型号
+        window.qfMockExifEmpty = true;
+        window.qfMockXmpExif = 'OK:LEICA\\tM11\\t35mm\\tf/2\\tISO400\\t1/250s\\t52';
+        window.qfMockDocId = '11';
+        await window.QF_PS_POC.detectExif();
+        const xmpModel = document.querySelector('[data-exif="model"]').value;
+        const xmpAperture = document.querySelector('[data-exif="aperture"]').value;
+
+        // 换到读不出 EXIF 的照片：上一张的参数必须作废，不能残留
+        window.qfMockXmpExif = '';
+        window.qfMockDocPathErr = 'ERR:文档尚未保存，没有源文件可读取 EXIF';
+        window.qfMockDocId = '12';
+        await window.QF_PS_POC.detectExif();
+        const failModel = document.querySelector('[data-exif="model"]').value;
+        const failTplModel = ((window.QF_TextParams.current() || {}).manualExif || {}).model || '';
+        const failMsg = document.getElementById('exifFields').textContent;
+
+        // 宿主函数缺失时 CSInterface 给的是 E:，必须当失败处理并保留原因
+        window.qfMockDocPathErr = '';
+        window.qfMockExifEmpty = false;
+        window.qfMockDocId = '1';
+        await window.QF_PS_POC.detectExif();
+        window.qfMockExportE = true;
+        const placedBeforeE = window.qfMockPlaced.length;
+        document.getElementById('btnBorder').click();
+        for (let i = 0; i < 100 && window.QF_PS_POC.isBusy(); i++) await wait(50);
+        const eStatus = document.getElementById('status').textContent;
+        const ePlaced = window.qfMockPlaced.length - placedBeforeE;
+        window.qfMockExportE = false;
+        const versionText = (document.getElementById('appVersion') || {}).textContent || '';
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
@@ -409,6 +461,8 @@ app.whenReady().then(async () => {
             badgeText, recentCount, smallOn, smallOff, uiSmall, uiClosed, integration, integrationStatus,
             batchExifCalls, autoModel, autoMarked, switchModel, brandAfterManual, brandAutoMarked,
             leicaIdx, guessLeica, autoPresetSaved, secondModel, secondExifText, tiffInfo,
+            batchModelAfter, xmpModel, xmpAperture, failModel, failTplModel, failMsg,
+            eStatus, ePlaced, versionText,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -545,6 +599,19 @@ app.whenReady().then(async () => {
         JSON.stringify({ model: r.secondModel, exif: r.secondExifText }));
     check(r.tiffInfo && r.tiffInfo.make === 'SONY' && r.tiffInfo.model === 'M11',
         'TIFF 容器（相机原图）也能读到品牌/型号', JSON.stringify(r.tiffInfo));
+    check(r.batchModelAfter === 'ILCE-6000',
+        '批量导出结束后面板回到最初文档的 EXIF',
+        JSON.stringify({ model: r.batchModelAfter }));
+    check(r.xmpModel === 'M11' && r.xmpAperture === 'f/2',
+        'PSD/PSB 走 XMP 兜底读到相机参数',
+        JSON.stringify({ model: r.xmpModel, aperture: r.xmpAperture }));
+    check(r.failModel === '' && r.failTplModel === '' && /识别失败/.test(r.failMsg),
+        '换到读不出 EXIF 的照片时清空旧参数，不残留上一张机型',
+        JSON.stringify({ model: r.failModel, tpl: r.failTplModel, msg: (r.failMsg || '').slice(0, 40) }));
+    check(/失败/.test(r.eStatus || '') && /ReferenceError/.test(r.eStatus || '') && r.ePlaced === 0,
+        '宿主返回 E: 前缀时按失败处理并保留真实原因',
+        JSON.stringify({ status: (r.eStatus || '').slice(0, 60), placed: r.ePlaced }));
+    check(/^v\d+\.\d+\.\d+$/.test(r.versionText), '面板显示版本号', r.versionText);
     // 静态守卫：面板 evalScript 调用的 qf* 必须在 host.jsx 里真有定义。
     // 之前的 qfGetDocPath 被重构误删，mock 顶上了所以测试全绿、真机 EXIF 一直失败。
     const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');

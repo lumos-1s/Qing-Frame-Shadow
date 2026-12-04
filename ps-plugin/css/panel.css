@@ -4,6 +4,7 @@ body { margin:0; padding:10px; background:var(--bg); color:var(--text); font:12p
 .wrap { display:flex; flex-direction:column; gap:8px; }
 h3 { margin:0; font-size:14px; }
 h3 span { color:var(--primary); font-size:10px; font-weight:600; }
+h3 .ver { color:var(--muted); font-size:10px; font-style:normal; font-weight:400; font-variant-numeric:tabular-nums; }
 .note { margin:0; color:var(--muted); font-size:11px; }
 label { color:var(--muted); }
 select { width:100%; min-height:30px; padding:0 6px; background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:4px; }

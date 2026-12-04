@@ -5,6 +5,7 @@
  *   qfGetDocKey()                   轻量返回文档 key（尺寸/路径/历史/色彩配置）
  *   qfGetDocState()                 返回文档 id/key/活动图层/色域/模式/位深
  *   qfGetDocPath()                  返回当前文档源文件路径与色彩配置（读 EXIF 用）
+ *   qfGetDocExifXmp()               PSD/PSB 的相机参数兜底（从文档 XMP 读）
  *   qfGetDocOutPath()               返回当前文档保存路径（批量导出落盘用）
  *   qfExportSource(path, maxEdge)   导出源图；maxEdge>0 时导出代理，原文档不动
  *   qfPrepareJpeg(src, dst, prof)   给 canvas JPEG 标记 sRGB，必要时原生转目标色域
@@ -100,6 +101,59 @@ function qfGetDocState() {
         } catch (e6) {}
         try { saved = doc.saved ? '1' : '0'; } catch (e7) {}
         return 'OK:' + [id, qfDocKeyOf(doc), layerId, prof, mode, bits, w, h, saved].join(QF_SEP);
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+// 文档 XMP 里的相机参数，给 PSD/PSB 这类「EXIF 不在 JPEG 段里」的文档兜底。
+// 返回 OK:品牌\t型号\t焦距\t光圈\tISO\t快门\t等效焦距
+function qfGetDocExifXmp() {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        if (!doc.xmpMetadata) return 'ERR:文档没有 XMP';
+        var x = doc.xmpMetadata;
+        var NS = 'http://ns.adobe.com/exif/1.0/';
+        var get = function (prop) {
+            try {
+                var v = x.getProperty(NS, prop);
+                return v == null ? '' : String(v);
+            } catch (e) { return ''; }
+        };
+        var make = get('Make');
+        var model = get('Model');
+        if (!make && !model) return 'ERR:XMP 里没有相机信息';
+        // XMP 常见 "28/10" 这种分数写法，统一转成数字
+        var ratio = function (v) {
+            var m = /^\s*(-?[\d.]+)\s*\/\s*([\d.]+)\s*$/.exec(v || '');
+            if (m) return Number(m[2]) ? Number(m[1]) / Number(m[2]) : 0;
+            var n = Number(v);
+            return isFinite(n) ? n : 0;
+        };
+        var focalV = ratio(get('FocalLength'));
+        var apertureV = ratio(get('FNumber'));
+        var isoV = Math.round(ratio(get('ISOSpeedRatings')));
+        var shutRaw = get('ExposureTime');
+        var shut = '';
+        if (shutRaw) {
+            if (/^\s*[\d.]+\s*\/\s*[\d.]+\s*$/.test(shutRaw)) shut = shutRaw.replace(/\s+/g, '') + 's';
+            else {
+                var sv = ratio(shutRaw);
+                if (sv > 0) shut = sv >= 1 ? sv + 's' : '1/' + Math.round(1 / sv) + 's';
+            }
+        }
+        var f35 = Math.round(ratio(get('FocalLengthIn35mmFilm')));
+        var out = [
+            make,
+            model,
+            focalV > 0 ? Math.round(focalV) + 'mm' : '',
+            apertureV > 0 ? 'f/' + apertureV.toFixed(1).replace('.0', '') : '',
+            isoV > 0 ? 'ISO' + isoV : '',
+            shut,
+            f35 > 0 ? String(f35) : ''
+        ];
+        return 'OK:' + out.join('\t');
     } catch (e) {
         return 'ERR:' + (e.message || e);
     }

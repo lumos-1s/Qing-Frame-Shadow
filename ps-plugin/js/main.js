@@ -5,6 +5,9 @@
    本机没有 Photoshop 时可用 window.qfMockHost 跑同一条链路做自测。 */
 (function () {
     const cs = (typeof CSInterface === 'function') ? new CSInterface() : null;
+    // 面板角落显示的版本号，和 package.json 的版本保持一致；排障时先看这一行，
+    // 省掉「你重启 PS 了吗 / 装的是哪版」的来回确认。
+    const QF_VERSION = '0.1.29';
     const cepFs = (typeof cep !== 'undefined' && cep.fs) ? cep.fs : null;
     const logEl = document.getElementById('log');
     const presetSel = document.getElementById('preset');
@@ -60,7 +63,17 @@
     function evalScript(src) {
         return new Promise((resolve) => {
             let done = false;
-            const finish = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+            // CSInterface 抛异常时返回的是 E:xxx（不是 ERR:）。这里统一成 ERR:，
+            // 否则调用点（getSource 等）只判 ERR 前缀，会把错误串当成成功结果继续往下走，
+            // 最后报一句「读不到源图」，真正的原因被埋掉。
+            const finish = (v) => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                let s = (v == null) ? '' : String(v);
+                if (s.indexOf('E:') === 0) s = 'ERR:' + s.slice(2);
+                resolve(s);
+            };
             const timer = setTimeout(() => {
                 finish('ERR:PS 无响应（30 秒），可能正在处理大图，请稍后重试');
             }, 30000);
@@ -277,6 +290,77 @@
         return new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     }
 
+    // EXIF（JPEG 的 APP1 / TIFF 头）几乎都在文件最前面，没必要为了几百字节
+    // 把 60MB 的相机原图整个读进内存。
+    const EXIF_HEAD = 1024 * 1024;
+
+    // 只读头部；truncated 表示文件后面还有内容（头部没读到时需要补读）。
+    async function readBytesHead(path, limit) {
+        if (window.qfMockHost) {
+            const all = await readBytes(path);
+            return {
+                bytes: all.length > limit ? all.subarray(0, limit) : all,
+                truncated: all.length > limit
+            };
+        }
+        const nodeFs = require('fs');
+        const fd = nodeFs.openSync(path, 'r');
+        try {
+            const size = nodeFs.fstatSync(fd).size;
+            const n = Math.min(limit, size);
+            const buf = Buffer.alloc(n);
+            let got = 0;
+            while (got < n) {
+                const r = nodeFs.readSync(fd, buf, got, n - got, got);
+                if (!r) break;
+                got += r;
+            }
+            return {
+                bytes: new Uint8Array(buf.buffer, buf.byteOffset, got),
+                truncated: size > got
+            };
+        } finally {
+            try { nodeFs.closeSync(fd); } catch (_) { /* 关不掉不影响读取 */ }
+        }
+    }
+
+    // 读一张照片的 EXIF：先读头部，读不到再全量补读；还没有就向宿主要文档 XMP，
+    // PSD/PSB 的 EXIF 不在 JPEG 段里，只有 XMP 这条路过得去。
+    async function readExifInfo(path) {
+        const parse = (bytes) => {
+            try { return window.__exifSummary(window.__parseExif(bytes.buffer)) || {}; }
+            catch (_) { return {}; }
+        };
+        const head = await readBytesHead(path, EXIF_HEAD);
+        let info = parse(head.bytes);
+        // 头部没读到：可能是超大 ICC/缩略图把 APP1 推到了后面，补读全量一次
+        if (!info.make && !info.model && head.truncated) {
+            info = parse(await readBytes(path));
+        }
+        if (info.make || info.model) return info;
+        const x = String(await evalScript('qfGetDocExifXmp()'));
+        if (x.indexOf('OK:') === 0) {
+            const fromXmp = parseXmpExif(x.slice(3));
+            if (fromXmp.make || fromXmp.model) return Object.assign(info, fromXmp);
+        }
+        return info;
+    }
+
+    // XMP 兜底结果按「品牌\t型号\t焦距\t光圈\tISO\t快门\t等效焦距」传输
+    function parseXmpExif(s) {
+        const p = String(s).split('\t');
+        const info = {};
+        if (p[0]) info.make = p[0];
+        if (p[1]) info.model = p[1];
+        if (p[2]) info.focal = p[2];
+        if (p[3]) info.aperture = p[3];
+        if (p[4]) info.iso = p[4];
+        if (p[5]) info.shutter = p[5];
+        const f35 = Number(p[6]);
+        if (f35 > 0) info.focal35 = f35;
+        return info;
+    }
+
     const EXIF_FIELDS = [
         ['make', '品牌'], ['model', '型号'], ['focal', '焦距'],
         ['aperture', '光圈'], ['iso', 'ISO'], ['shutter', '快门']
@@ -390,18 +474,16 @@
     }
 
     async function detectExif() {
+        let st = null;
         try {
-            const st = await getDocState();
+            st = await getDocState();
             const r = await evalScript('qfGetDocPath()');
-            // CSInterface 出错时给的是 E:xxx，不只是 ERR:，这里统一按失败处理，
-            // 否则会拿错误信息当路径去读文件，最后只报一句「识别失败」看不出原因。
-            if (String(r).indexOf('OK:') !== 0) { renderExifFields(r); return; }
+            // evalScript 已把 E: 归一化成 ERR:，这里只认 OK:，出错直接把原因显示出来。
+            if (String(r).indexOf('OK:') !== 0) { failExif(st, r); return; }
             const parts = String(r).split('|');
             applyDocProfile(parts[1] || '');
             lastDocPath = parts[0].slice(3);
-            const bytes = await readBytes(lastDocPath);
-            const raw = window.__parseExif(bytes.buffer);
-            const info = window.__exifSummary(raw) || {};
+            const info = await readExifInfo(lastDocPath);
             exifInfo = info;
             exifDocKey = st ? st.key : '';
             lastExifKey = st ? st.key : ''; // 同一文档不再重复识别，避免冲掉手改参数
@@ -424,7 +506,38 @@
                 }
             }
         } catch (e) {
-            renderExifFields('识别失败：' + ((e && e.message) || e));
+            // 换到了读不出 EXIF 的照片（PNG/PSD/未保存文档）：上一张的相机参数必须清掉，
+            // 否则 applyExif 判定「没换照片」，成品照样印着别人的型号。
+            failExif(st, (e && e.message) || e);
+        }
+    }
+
+    // 识别失败：只有「文档确实换了」才清空，同一张照片偶发失败时保留原值，
+    // 免得用户手填的参数被一次读盘失败吞掉。
+    function failExif(st, msg) {
+        if (!st || !exifDocKey || st.key !== exifDocKey) dropExifState();
+        const text = String(msg == null ? '' : msg).replace(/^ERR:/, '');
+        renderExifFields('识别失败：' + text);
+    }
+
+    // 把「这张照片的 EXIF」整体作废：面板、内存、当前模板三处一起清，
+    // 清完成品会退回预设自带的文案，而不是借用上一张的机型。
+    function dropExifState() {
+        exifInfo = null;
+        exifDocKey = '';
+        const tpls = [liveTemplate, lastTemplate];
+        try { if (window.QF_BorderParams) tpls.push(window.QF_BorderParams.current()); } catch (_) {}
+        try { if (window.QF_TextParams) tpls.push(window.QF_TextParams.current()); } catch (_) {}
+        tpls.forEach((t) => {
+            if (!t) return;
+            t.manualExif = {};
+            t.__qfManualExifKeys = [];
+            t.__qfAutoExif = [];
+            t.__qfExifDocKey = '';
+        });
+        if (liveTemplate && previewSource) {
+            syncImageExif(liveTemplate, previewSource);
+            renderPreviewLive();
         }
     }
 
@@ -1368,6 +1481,9 @@
         } finally {
             if (originalId) {
                 try { await evalScript('qfActivateDoc(' + JSON.stringify(originalId) + ')'); } catch (_) {}
+                // 回到最初的文档后要重新识别：否则面板还挂着最后一张照片的型号，
+                // 用户一看「怎么还是别人的参数」，又以为没修好。
+                try { await detectExif(); } catch (_) {}
             }
             invalidateSource();
             if (bar) bar.hidden = true;
@@ -1601,6 +1717,8 @@
             }
         });
         if (cs && !window.qfMockHost) runSelfTest().catch(() => {});
+        const ver = document.getElementById('appVersion');
+        if (ver) ver.textContent = 'v' + QF_VERSION;
         buildPresetWall();
         renderRecent();
         detectExif().catch(() => {});
