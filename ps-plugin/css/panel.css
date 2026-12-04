@@ -39,6 +39,7 @@ label { color:var(--muted); }
 }
 .preview-box.small .preview { max-height:72px; }
 .preview-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.preview-acts { display:flex; align-items:center; gap:2px; flex:0 0 auto; }
 .preview-meta {
   color:var(--muted); font-size:10px; font-variant-numeric:tabular-nums;
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
@@ -48,6 +49,7 @@ label { color:var(--muted); }
   background:transparent; border:none; color:var(--faint); cursor:pointer;
 }
 .ghost:hover { color:var(--text); }
+.ghost.on { color:var(--primary); }
 
 /* ── 风格：标题、数量、搜索挤在一行 ── */
 .style-head { display:flex; align-items:center; gap:6px; margin-top:2px; }

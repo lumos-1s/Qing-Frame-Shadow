@@ -6,6 +6,7 @@
  *   qfGetDocState()                 返回文档 id/key/活动图层/色域/模式/位深
  *   qfGetDocPath()                  返回当前文档源文件路径与色彩配置（读 EXIF 用）
  *   qfGetDocExifXmp()               PSD/PSB 的相机参数兜底（从文档 XMP 读）
+ *   qfSetBorderVisible(0|1)         临时隐藏/显示插件组，供「对比原图」用
  *   qfGetDocOutPath()               返回当前文档保存路径（批量导出落盘用）
  *   qfExportSource(path, maxEdge)   导出源图；maxEdge>0 时导出代理，原文档不动
  *   qfPrepareJpeg(src, dst, prof)   给 canvas JPEG 标记 sRGB，必要时原生转目标色域
@@ -466,6 +467,22 @@ function qfPrepareJpeg(srcPath, dstPath, profileName) {
             try { tmp.close(SaveOptions.DONOTSAVECHANGES); } catch (e2) {}
         }
         try { app.displayDialogs = oldDialogs; } catch (e3) {}
+    }
+}
+
+// 「对比原图」：只切插件组的可见性，不动图层结构和像素。
+// 比「复制一层原图」轻得多——原图层本来就没被改过，只是被边框盖住了。
+function qfSetBorderVisible(visible) {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        var group = qfFindPluginGroup(doc);
+        if (!group) return 'ERR:当前文档还没有套过边框';
+        var on = !(visible === 0 || visible === '0' || visible === false || visible === 'false');
+        group.visible = on;
+        return 'OK:' + (on ? 1 : 0);
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
     }
 }
 

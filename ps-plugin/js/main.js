@@ -231,6 +231,28 @@
         updatePreviewMeta(pc, t);
     }
 
+    // 「对比」：按住临时隐藏插件组，松开恢复。
+    // 只是切图层可见性，既不复制像素也不动原图层——原图本来就没被改过。
+    let comparing = false;
+    async function setCompare(on) {
+        if (on === comparing) return;
+        const btn = document.getElementById('btnCompare');
+        comparing = on;
+        if (btn) btn.classList.toggle('on', on);
+        const r = String(await evalScript('qfSetBorderVisible(' + (on ? 0 : 1) + ')'));
+        if (r.indexOf('OK:') !== 0) {
+            comparing = false;
+            if (btn) btn.classList.remove('on');
+            if (on) setStatus(r.replace(/^ERR:/, ''), 'err');
+        }
+    }
+    function resetCompare() {
+        if (!comparing) return;
+        comparing = false;
+        const btn = document.getElementById('btnCompare');
+        if (btn) btn.classList.remove('on');
+    }
+
     function doPreviewRender() {
         if (!previewSource || !liveTemplate) return;
         try {
@@ -1321,6 +1343,8 @@
         } finally {
             timingStart = 0;
             busy = false;
+            // 套用会重建插件组，对比状态跟着失效，别让按钮卡在「按住」的样子
+            resetCompare();
             btnBorder.disabled = false;
             btnReset.disabled = false;
             btnBorder.textContent = '套用边框';
@@ -1618,6 +1642,22 @@
             });
         const sizeBtn = document.getElementById('btnPreviewSize');
         if (sizeBtn) sizeBtn.addEventListener('click', togglePreviewSize);
+        // 对比按钮：按住看原图，松开恢复；鼠标移出或窗口失焦也要复位
+        const cmpBtn = document.getElementById('btnCompare');
+        if (cmpBtn) {
+            const cmpStart = (e) => {
+                if (e && e.cancelable) e.preventDefault();
+                setCompare(true).catch(() => {});
+            };
+            const cmpEnd = () => { setCompare(false).catch(() => {}); };
+            cmpBtn.addEventListener('mousedown', cmpStart);
+            cmpBtn.addEventListener('mouseup', cmpEnd);
+            cmpBtn.addEventListener('mouseleave', cmpEnd);
+            cmpBtn.addEventListener('touchstart', cmpStart, { passive: false });
+            cmpBtn.addEventListener('touchend', cmpEnd);
+            cmpBtn.addEventListener('touchcancel', cmpEnd);
+            window.addEventListener('blur', cmpEnd);
+        }
         // 「写入参数条」：勾/取消都立刻反映到画布；在普通预设里的选择会被记住，
         // 分层画框类预设则每次进入都回到「默认关」，除非在本模板里手改过。
         const exifChk = document.getElementById('chkExifAuto');

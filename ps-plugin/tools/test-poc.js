@@ -42,6 +42,7 @@ app.whenReady().then(async () => {
         window.qfMockFiles = {};
         window.qfMockDocId = '1';
         window.qfMockExifByDoc = { '2': { model: 'EOS R6' } };  // 批量里第二张是另一台相机
+        window.qfMockBorderVisible = [];
         window.qfMockSwitchTo = '';
         window.qfMockHost = {
             tempPath: (name) => prefix + name,
@@ -114,6 +115,11 @@ app.whenReady().then(async () => {
                 }
                 if (/qfGetDocExifXmp/.test(src)) {
                     cb(window.qfMockXmpExif || 'ERR:XMP 里没有相机信息'); return;
+                }
+                const bv = /qfSetBorderVisible\\(([^)]*)\\)/.exec(src);
+                if (bv) {
+                    window.qfMockBorderVisible.push(bv[1]);
+                    cb('OK:' + (bv[1] === '0' ? 0 : 1)); return;
                 }
                 if (/qfGetDocPath/.test(src)) {
                     window.qfMockDocPathCalls = (window.qfMockDocPathCalls || 0) + 1;
@@ -473,6 +479,15 @@ app.whenReady().then(async () => {
         psSel.dispatchEvent(new Event('change', { bubbles: true }));
         const stripBackOn = stripChk.checked === true;
 
+        // 「对比」按住看原图：只切插件组可见性，不复制图层、不动像素
+        const cmpBtn = document.getElementById('btnCompare');
+        cmpBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+        await wait(40);
+        const cmpHidden = window.qfMockBorderVisible.slice();
+        cmpBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        await wait(40);
+        const cmpShown = window.qfMockBorderVisible.slice();
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
@@ -484,7 +499,7 @@ app.whenReady().then(async () => {
             leicaIdx, guessLeica, autoPresetSaved, secondModel, secondExifText, tiffInfo,
             batchModelAfter, xmpModel, xmpAperture, failModel, failTplModel, failMsg,
             eStatus, ePlaced, versionText,
-            capsNoStrip, stripOff54, stripDecor54, stripOff66, stripForced, stripBackOn,
+            capsNoStrip, stripOff54, stripDecor54, stripOff66, stripForced, stripBackOn, cmpHidden, cmpShown,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -640,6 +655,9 @@ app.whenReady().then(async () => {
     check(r.stripForced === 1 && r.stripBackOn,
         '手动勾选可强制加参数条，切回普通预设恢复默认开',
         JSON.stringify({ forced: r.stripForced, backOn: r.stripBackOn }));
+    check(JSON.stringify(r.cmpHidden) === '["0"]' && JSON.stringify(r.cmpShown) === '["0","1"]',
+        '按住「对比」隐藏边框组、松开恢复（不复制图层）',
+        JSON.stringify({ hidden: r.cmpHidden, shown: r.cmpShown }));
     // 静态守卫：面板 evalScript 调用的 qf* 必须在 host.jsx 里真有定义。
     // 之前的 qfGetDocPath 被重构误删，mock 顶上了所以测试全绿、真机 EXIF 一直失败。
     const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
