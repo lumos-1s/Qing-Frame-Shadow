@@ -294,8 +294,22 @@
         host.querySelectorAll('[data-exif]').forEach((el) => {
             el.addEventListener('input', () => {
                 if (!exifInfo) exifInfo = {};
-                exifInfo[el.dataset.exif] = el.value;
-                if (liveTemplate) { applyExif(liveTemplate); renderPreviewLive(); }
+                const k = el.dataset.exif;
+                const mk = { make: 'brand' }[k] || k;
+                exifInfo[k] = el.value;
+                if (mk !== k) exifInfo[mk] = el.value;
+                if (liveTemplate) {
+                    // 手改值写进 manualExif，applyExif 就不会把它标记为自动字段
+                    liveTemplate.manualExif = Object.assign({}, liveTemplate.manualExif || {});
+                    liveTemplate.manualExif[mk] = el.value;
+                    liveTemplate.__qfManualExifKeys = Array.from(new Set(
+                        (liveTemplate.__qfManualExifKeys || []).concat([mk])
+                    ));
+                    applyExif(liveTemplate);
+                    refreshAutoExifFlags(liveTemplate);
+                    syncImageExif(liveTemplate, previewSource);
+                    renderPreviewLive();
+                }
             });
         });
     }
@@ -315,6 +329,64 @@
         log('文档色彩配置：' + profile + ' → 输出 ' + (opt ? opt.text : cs));
     }
 
+    // 按 EXIF 粗判风格：品牌/机型、焦距段、光圈、ISO 映射到风格标签/样式名。
+    // 只做推荐，不改动预设本身的参数。
+    function suggestPresetIndex(info) {
+        const presets = window.QF_PRESETS || [];
+        if (!presets.length || !info) return -1;
+        const brand = String(info.make || '').toUpperCase();
+        const model = String(info.model || '').toUpperCase();
+        const focal = Number(String(info.focal35 || info.focal || '').replace(/[^0-9.]/g, '')) || 0;
+        const aperture = Number(String(info.aperture || '').replace(/[^0-9.]/g, '')) || 0;
+        const iso = Number(String(info.iso || '').replace(/[^0-9.]/g, '')) || 0;
+        const scores = presets.map(() => 0);
+        const textOf = (p) => [p.templateName, p.templateTag, p.photoFrameStyle, p._fileName]
+            .join(' ').toUpperCase();
+        const add = (pred, pts) => presets.forEach((p, i) => { if (pred(p)) scores[i] += pts; });
+
+        // 能显示相机参数的风格优先
+        add((p) => /^(PARAM_CREDIT|CAMERA_PLATE|SIGN_PARAM|CARD_APPLE|XIAOMI_LEICA|BLUR_DATE|BLUR_CLASSIC)/.test(p.photoFrameStyle || ''), 3);
+        add((p) => /相机|参数|铭牌|水印|胶卷|日期/.test(textOf(p)), 2);
+
+        if (/LEICA/.test(brand + ' ' + model)) {
+            add((p) => /XIAOMI_LEICA|联名|徕卡|相机铭牌|胶卷/.test(textOf(p)), 8);
+            add((p) => /XIAOMI_LEICA|联名/.test(textOf(p)), 6);
+        } else if (/SONY|CANON|NIKON|FUJIFILM|OLYMPUS|PENTAX|LUMIX|HASSELBLAD/.test(brand)) {
+            add((p) => /^(PARAM_CREDIT|CAMERA_PLATE|SIGN_PARAM|CARD_APPLE)/.test(p.photoFrameStyle || ''), 5);
+        }
+        if (focal > 0 && focal <= 24) {
+            add((p) => /影院|电影|宽|全景|CINEMA/.test(textOf(p)), 5);
+        } else if (focal >= 85) {
+            add((p) => /质感|奢华|人像|磨砂|金箔|FROST|GOLD/.test(textOf(p)), 5);
+        } else if (focal > 0) {
+            add((p) => /极简|高级感|画廊|GALLERY|CAMERA_PLATE/.test(textOf(p)), 3);
+        }
+        if (aperture > 0 && aperture <= 2.8) {
+            add((p) => /BLUR|背景模糊|磨砂|FROST/.test(textOf(p)), 4);
+        }
+        if (iso >= 1600) {
+            add((p) => /胶片|复古|颗粒|胶卷|FILM/.test(textOf(p)), 4);
+        }
+        let best = -1;
+        let bestScore = 0;
+        scores.forEach((s, i) => { if (s > bestScore) { bestScore = s; best = i; } });
+        return best;
+    }
+
+    function switchToPreset(i, reason) {
+        const list = window.QF_PRESETS || [];
+        if (!presetSel || i < 0 || i >= list.length) return;
+        clearTimeout(editSaveTimer);
+        saveEditsNow(currentPresetIndex, liveTemplate);
+        presetSel.value = String(i);
+        presetSel.dispatchEvent(new Event('change', { bubbles: true }));
+        recordRecent(i);
+        const p = list[i] || {};
+        const name = p.templateName || p._fileName || ('风格 ' + (i + 1));
+        setStatus((reason === '自动' ? '已按 EXIF 自动选风格：' : '已按 EXIF 推荐风格：') + name, 'ok');
+        log('EXIF 推荐风格：' + name + '（' + reason + '）');
+    }
+
     async function detectExif() {
         try {
             const st = await getDocState();
@@ -331,9 +403,19 @@
             if (liveTemplate) {
                 applyExif(liveTemplate);
                 syncImageExif(liveTemplate, previewSource);
+                // 自动参数要立刻回填到面板，而不是等点套用才出现
+                if (window.QF_BorderParams) window.QF_BorderParams.setTemplate(liveTemplate);
+                if (window.QF_TextParams) window.QF_TextParams.setTemplate(liveTemplate);
                 renderPreviewLive();
             }
             renderExifFields(info.focal35 ? `等效 ${info.focal35}mm · 可手动修改` : '可手动修改');
+            const autoPreset = document.getElementById('chkExifAutoPreset');
+            if (autoPreset && autoPreset.checked && !busy) {
+                const guess = suggestPresetIndex(info);
+                if (guess >= 0 && guess !== currentPresetIndex) {
+                    switchToPreset(guess, '自动');
+                }
+            }
         } catch (e) {
             renderExifFields('识别失败：' + ((e && e.message) || e));
         }
@@ -351,7 +433,30 @@
             iso: exifInfo.iso || '', shutter: exifInfo.shutter || ''
         };
         t.manualExif = Object.assign({}, auto, t.manualExif || {});
+        refreshAutoExifFlags(t);
         decor.exifAutoText = 1;
+    }
+
+    // 哪些字段是自动填的：存预设编辑差异时剔除，换照片时重填；手改字段不在此列。
+    function refreshAutoExifFlags(t) {
+        if (!t || !exifInfo) return;
+        const chk = document.getElementById('chkExifAuto');
+        const auto = {
+            brand: exifInfo.make || '', model: exifInfo.model || '',
+            focal: exifInfo.focal || '', aperture: exifInfo.aperture || '',
+            iso: exifInfo.iso || '', shutter: exifInfo.shutter || ''
+        };
+        const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
+        const manualKeys = new Set(t.__qfManualExifKeys || []);
+        Object.keys(auto).forEach((k) => {
+            if (hasOwn(t.manualExif, k) && String(t.manualExif[k]) !== String(auto[k])) {
+                manualKeys.add(k);
+            }
+        });
+        t.__qfManualExifKeys = Array.from(manualKeys);
+        t.__qfAutoExif = (!chk || chk.checked)
+            ? Object.keys(auto).filter((k) => auto[k] && !manualKeys.has(k))
+            : [];
     }
 
     // 相框引擎从 image.exif 读相机型号/参数；把 EXIF 面板和模板里的手改值都同步过去
@@ -533,7 +638,8 @@
         'qfs_ui_v1', 'qfs_fav_v1', 'qfs_recent_v1'
     ];
     const OUTPUT_DEFAULTS = {
-        colorSpace: 'srgb', canvasMode: 'preset', smart: true, hideSrc: true, docProfile: false
+        colorSpace: 'srgb', canvasMode: 'preset', smart: true, hideSrc: true,
+        docProfile: false, autoPreset: false
     };
 
     function readJson(key, fallback) {
@@ -620,7 +726,8 @@
             canvasMode: modeEl ? modeEl.value : 'preset',
             smart: !!(get('chkSmart') && get('chkSmart').checked),
             hideSrc: !!(get('chkHideSrc') && get('chkHideSrc').checked),
-            docProfile: !!(get('chkDocProfile') && get('chkDocProfile').checked)
+            docProfile: !!(get('chkDocProfile') && get('chkDocProfile').checked),
+            autoPreset: !!(get('chkExifAutoPreset') && get('chkExifAutoPreset').checked)
         };
     }
     function applyOutputSettings(s) {
@@ -636,6 +743,7 @@
         set('chkSmart', v.smart, true);
         set('chkHideSrc', v.hideSrc, true);
         set('chkDocProfile', v.docProfile, true);
+        set('chkExifAutoPreset', v.autoPreset, true);
     }
     function saveOutputSettings() {
         try { localStorage.setItem(OUTPUT_KEY, JSON.stringify(currentOutputSettings())); }
@@ -748,9 +856,20 @@
     function templateDiff(base, tpl) {
         const out = {};
         for (const k of Object.keys(tpl || {})) {
+            if (k.indexOf('__') === 0) continue; // 内部字段（文档尺寸/自动标记）不存
             if (JSON.stringify(tpl[k]) !== JSON.stringify(base && base[k])) {
                 out[k] = JSON.parse(JSON.stringify(tpl[k]));
             }
+        }
+        // 自动识别填入的参数不算用户编辑，切回预设时要用新照片的 EXIF 重新填
+        const auto = (tpl && tpl.__qfAutoExif) || [];
+        if (out.manualExif && auto.length) {
+            const m = {};
+            Object.keys(out.manualExif).forEach((k) => {
+                if (auto.indexOf(k) < 0) m[k] = out.manualExif[k];
+            });
+            if (Object.keys(m).length) out.manualExif = m;
+            else delete out.manualExif;
         }
         return out;
     }
@@ -1178,6 +1297,8 @@
                     setStatus('批量导出 ' + (i + 1) + '/' + docs.length + ' · ' + d.name, 'busy');
                     const active = parseDocState(await evalScript('qfActivateDoc(' + JSON.stringify(d.id) + ')'));
                     if (!active) throw new Error('无法激活文档');
+                    // 每张都重新识别 EXIF，参数条按各自照片填写
+                    await detectExif();
                     invalidateSource();
                     const { got, loaded, state } = await getSource(true);
                     if (!loaded || !state) throw new Error(String(got).replace(/^ERR:/, ''));
@@ -1305,7 +1426,7 @@
         const list = window.QF_PRESETS || [];
         applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));
         applyUiState(readUiState());
-        ['selColorSpace', 'selCanvasMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile']
+        ['selColorSpace', 'selCanvasMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile', 'chkExifAutoPreset']
             .forEach((id) => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener('change', saveOutputSettings);
@@ -1345,6 +1466,13 @@
         if (presetSearch) presetSearch.addEventListener('input', () => filterWall(presetSearch.value));
         const exifBtn = document.getElementById('btnExifDetect');
         if (exifBtn) exifBtn.addEventListener('click', () => detectExif().catch(() => {}));
+        const suggestBtn = document.getElementById('btnExifSuggest');
+        if (suggestBtn) suggestBtn.addEventListener('click', () => {
+            if (!exifInfo) { setStatus('请先识别 EXIF', 'err'); return; }
+            const i = suggestPresetIndex(exifInfo);
+            if (i < 0) { setStatus('没有可用预设', 'err'); return; }
+            switchToPreset(i, '手动');
+        });
         const reloadBtn = document.getElementById('btnReloadDoc');
         if (reloadBtn) reloadBtn.addEventListener('click', () => reloadSource().catch(() => {}));
         const expBtn = document.getElementById('btnExportSettings');
@@ -1385,6 +1513,8 @@
             currentPresetIndex = Number(presetSel.value) || 0;
             try { localStorage.setItem('qfs_last_preset', presetSel.value); } catch (_) { /* 忽略 */ }
             const tpl = presetAt();
+            applyExif(tpl);
+            syncImageExif(tpl, previewSource);
             if (window.QF_BorderParams) window.QF_BorderParams.setTemplate(tpl);
             if (window.QF_TextParams) window.QF_TextParams.setTemplate(tpl);
             liveTemplate = tpl;
@@ -1395,6 +1525,7 @@
         const changed = () => {
             liveTemplate = window.QF_BorderParams ? window.QF_BorderParams.current()
                 : (window.QF_TextParams ? window.QF_TextParams.current() : presetAt());
+            refreshAutoExifFlags(liveTemplate);
             scheduleEditSave();
             updateExifAutoVisibility();
             renderPreviewLive();
@@ -1463,7 +1594,9 @@
         ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,
         exportSettings, importSettings: loadSettingsProfile, resetAllSettings,
         buildSettingsProfile, currentOutputSettings, copyDiagnostics, batchExport,
+        saveOutputSettings,
         togglePreviewSize, saveUiState, renderRecent, updateDocBadge, runIntegrationTest,
+        suggestPresetIndex, switchToPreset,
         searchPresets: (q) => filterWall(q),
         isBusy: () => busy
     };

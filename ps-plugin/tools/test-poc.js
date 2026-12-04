@@ -99,7 +99,10 @@ app.whenReady().then(async () => {
                     });
                     cb('OK:' + p[2]); return;
                 }
-                if (/qfGetDocPath/.test(src)) { cb('OK:' + prefix + 'exif-source.jpg|Adobe RGB (1998)'); return; }
+                if (/qfGetDocPath/.test(src)) {
+                    window.qfMockDocPathCalls = (window.qfMockDocPathCalls || 0) + 1;
+                    cb('OK:' + prefix + 'exif-source.jpg|Adobe RGB (1998)'); return;
+                }
                 cb('ERR:unknown script');
             }
         };
@@ -320,8 +323,10 @@ app.whenReady().then(async () => {
         const afterResetEdits = Object.keys(JSON.parse(localStorage.getItem('qfs_preset_edits_v2') || '{}')).length;
         const afterResetSignature = localStorage.getItem('qfs_user_signature');
 
+        window.qfMockDocPathCalls = 0;
         await window.QF_PS_POC.batchExport();
         const batchStatus = document.getElementById('status').textContent;
+        const batchExifCalls = window.qfMockDocPathCalls;
         const batchFiles = Object.keys(window.qfMockFiles)
             .filter((p) => /DSC0938[12]_清框影\\.jpg$/.test(p));
 
@@ -341,6 +346,27 @@ app.whenReady().then(async () => {
         const integration = await window.QF_PS_POC.runIntegrationTest();
         const integrationStatus = document.getElementById('status').textContent;
 
+        // EXIF 自动回填 / 手改优先 / 按 EXIF 推荐风格
+        window.QF_PS_POC.resetAllSettings();
+        await window.QF_PS_POC.detectExif();
+        const autoModel = ((window.QF_TextParams.current() || {}).manualExif || {}).model;
+        const autoMarked = (window.QF_BorderParams.current() || {}).__qfAutoExif || [];
+        const p0 = document.getElementById('preset');
+        p0.value = '1';
+        p0.dispatchEvent(new Event('change', { bubbles: true }));
+        const switchModel = ((window.QF_TextParams.current() || {}).manualExif || {}).model;
+        const brandInput2 = document.querySelector('[data-exif="make"]');
+        if (brandInput2) { brandInput2.value = 'CANON'; brandInput2.dispatchEvent(new Event('input', { bubbles: true })); }
+        const brandAfterManual = ((window.QF_TextParams.current() || {}).manualExif || {}).brand;
+        const brandAutoMarked = ((window.QF_BorderParams.current() || {}).__qfAutoExif || []).indexOf('brand') >= 0;
+        const leicaIdx = (window.QF_PRESETS || []).findIndex((p) => /联名水印/.test(p.templateName || ''));
+        const guessLeica = window.QF_PS_POC.suggestPresetIndex({
+            make: 'LEICA', model: 'LEICA M11', focal: '35mm', aperture: 'f/2', iso: '400'
+        });
+        document.getElementById('chkExifAutoPreset').checked = true;
+        window.QF_PS_POC.saveOutputSettings();
+        const autoPresetSaved = JSON.parse(localStorage.getItem('qfs_output_v1') || '{}').autoPreset;
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
@@ -348,6 +374,8 @@ app.whenReady().then(async () => {
             profileBefore, importedColor, importedEdit, exportedJson,
             afterResetColor, afterResetEdits, afterResetSignature, batchStatus, batchFiles,
             badgeText, recentCount, smallOn, smallOff, uiSmall, uiClosed, integration, integrationStatus,
+            batchExifCalls, autoModel, autoMarked, switchModel, brandAfterManual, brandAutoMarked,
+            leicaIdx, guessLeica, autoPresetSaved,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -468,6 +496,17 @@ app.whenReady().then(async () => {
     check(r.integration.ok && /完整自检通过/.test(r.integrationStatus),
         '完整自检走通导出→写回→撤销→关闭',
         JSON.stringify(r.integration));
+    check(r.batchExifCalls >= 2, '批量导出逐张重新识别 EXIF', String(r.batchExifCalls));
+    check(r.autoModel === 'ILCE-6000' && r.autoMarked.indexOf('model') >= 0 && r.switchModel === 'ILCE-6000',
+        '切预设时立刻回填自动 EXIF，且自动字段不写进预设记忆',
+        JSON.stringify({ auto: r.autoModel, marked: r.autoMarked, afterSwitch: r.switchModel }));
+    check(r.brandAfterManual === 'CANON' && !r.brandAutoMarked,
+        '手改 EXIF 字段优先且会被记为编辑',
+        JSON.stringify({ brand: r.brandAfterManual, autoMarked: r.brandAutoMarked }));
+    check(r.leicaIdx >= 0 && r.guessLeica === r.leicaIdx,
+        '按 EXIF 品牌/机型推荐对应风格',
+        JSON.stringify({ guess: r.guessLeica, leica: r.leicaIdx }));
+    check(r.autoPresetSaved === true, '自动按 EXIF 选风格开关可持久化', String(r.autoPresetSaved));
     check(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' / '));
 
     win.destroy();
