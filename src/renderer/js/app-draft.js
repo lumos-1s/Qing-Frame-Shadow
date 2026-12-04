@@ -1,6 +1,10 @@
 // 草稿自动保存:把当前会话(照片路径/模板/每图模板)写入 localStorage,崩溃后启动可恢复
 window.App = Object.assign(window.App || {}, {
     _draftKey: 'qfs_draft_v1',
+    // 恢复草稿时方向校正的输出上限。2048 覆盖单图编辑的显示尺寸（画布后备
+    // 按窗口封顶后约 1748px），拼图预览还要再缩到 512，所以视觉上看不出差别；
+    // 换来的是一张 4000×3000 的 78ms 同步光栅化变成 ~20ms，72 张就是 4 秒的差别。
+    DRAFT_ORIENT_EDGE: 2048,
     _draftTimer: null,
     _draftDirty: false,
     _draftRev: 0,
@@ -320,20 +324,34 @@ window.App = Object.assign(window.App || {}, {
                 if (this.diagLog) this.diagLog('草稿照片像素超过 2 亿，已跳过: ' + (meta.name || meta.path));
                 return null;
             }
-            const oriented = await this.applyOrientation(img, exif.orientation);
+            // 方向校正只出 2048 长边：恢复 72 张的会话（照片墙就是几十张）时，
+            // 全尺寸画布的代价是 78ms/张的光栅化，而且它是**同步**发生的 ——
+            // 每张之间那点 await 空档里,界面就是在算这个,用户看到的是「软件卡死」。
+            // 恢复后的单图编辑画布后备只有 ~1748px，2048 够；导出要原图尺寸时
+            // 由 ensureFullOrient 按需补全。
+            // 裁过切的图不用代理：几何重放吃的是 el 的实际像素，代理会让裁切结果
+            // 停在小尺寸上（这类图是少数，慢一点也要正确）。
+            const geoN = Array.isArray(meta.geo) ? meta.geo.length : 0;
+            const oriented = await this.applyOrientation(img, exif.orientation,
+                (!rawInfo && !geoN) ? this.DRAFT_ORIENT_EDGE : 0);
             const useEl = oriented ? oriented.el : img;
             const im = {
                 el: useEl,
                 name: meta.name || String(meta.path).split(/[\\/]/).pop(),
                 path: meta.path,
-                w: oriented ? oriented.w : img.naturalWidth,
-                h: oriented ? oriented.h : img.naturalHeight,
+                // w/h 一律是**原图**尺寸：导出目标、各处比例都按它算，
+                // 代理只是 el 的像素少，比例完全一致。
+                w: oriented ? oriented.srcW : img.naturalWidth,
+                h: oriented ? oriented.srcH : img.naturalHeight,
                 exif,
                 customSettings: null,
                 raw: rawInfo,
                 rotate: rawView ? rawView.rotate : 0,
                 grade: meta.grade || null
             };
+            if (oriented && oriented.proxy) {
+                im._orientProxy = { orientation: exif.orientation | 0, elW: oriented.w, elH: oriented.h };
+            }
             // 重放几何编辑：起点是这张照片解码（含 EXIF 方向校正）后的原图，
             // 日志里全是数字，重放结果与当时逐次烘出来的位图逐像素一致。
             // orig 也一并留好，恢复后仍能继续「还原原图」和 Ctrl+Z。

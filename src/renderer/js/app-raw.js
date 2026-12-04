@@ -195,8 +195,18 @@
         async rawPrepareOutput(images, extraTemplates) {
             const list = [];
             const seen = new Set();
+            // 这里收两类「当前不是全尺寸」的图：
+            //   · RAW 只显影了 1600 代理 → 重新显影
+            //   · 普通照片是草稿恢复时按 DRAFT_ORIENT_EDGE 缩过的方向校正结果
+            //     （_orientProxy）→ 重新读盘补全
+            // 两者在成品里表现一样：不清就出糊图，所以合并成一次收集、一次循环。
             const push = (im) => {
-                if (im && im.raw && !im.raw.full && !seen.has(im)) { seen.add(im); list.push(im); }
+                if (!im || seen.has(im)) return;
+                const needRaw = !!(im.raw && !im.raw.full);
+                const needOrient = !!im._orientProxy;
+                if (!needRaw && !needOrient) return;
+                seen.add(im);
+                list.push(im);
             };
             // 拼图会把别的照片画进同一张成品，那些槽位图也得是全尺寸，否则成品里
             // 只有主图清晰、其他格子糊。槽位优先按 imageIndex 指回 this.images，
@@ -222,19 +232,25 @@
             }
             for (const tpl of extraTemplates || []) addSlots(tpl);
             if (!list.length) return { total: 0, failed: 0, upgraded: 0 };
-            if (list.length > 1) this.setStatus(`正在按全尺寸显影 ${list.length} 张 RAW…`);
+            if (list.length > 1) this.setStatus(`正在按全尺寸准备 ${list.length} 张照片…`);
             const failed = [];
             let upgraded = 0;
             for (const im of list) {
-                const before = im.w;
-                await this.rawEnsureFull(im);
-                if (im.w > before) upgraded++;
-                // 以「最后到底是不是全尺寸」为准，不看 error 标记：被更新的请求取代、
-                // 参数刚好又变了，这两种情况都不算失败，但结果同样不是全尺寸。
-                if (!im.raw.full) failed.push(im);
+                if (im.raw) {
+                    const before = im.w;
+                    await this.rawEnsureFull(im);
+                    if (im.w > before) upgraded++;
+                    // 以「最后到底是不是全尺寸」为准，不看 error 标记：被更新的请求取代、
+                    // 参数刚好又变了，这两种情况都不算失败，但结果同样不是全尺寸。
+                    if (!im.raw.full) failed.push(im);
+                } else if (im._orientProxy) {
+                    if (await this.ensureFullOrient(im)) upgraded++;
+                    // 补完还挂着标记 = 没补上（读盘失败），记一笔让调用方提示。
+                    if (im._orientProxy) failed.push(im);
+                }
             }
             if (failed.length) {
-                this.setStatus(`有 ${failed.length} 张 RAW 未能按全尺寸显影，本次成品只有 1600px 代理`);
+                this.setStatus(`有 ${failed.length} 张未能按全尺寸准备，本次成品那几格会偏软`);
             }
             return { total: list.length, failed: failed.length, upgraded };
         },

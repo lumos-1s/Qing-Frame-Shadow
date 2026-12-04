@@ -1355,6 +1355,10 @@ window.App = {
                     e.preventDefault();
                     // 把整个选中对象传进去（含 kind/index），编辑器才知道这是 AI 图层文字
                     this.editTextContent(el);
+                } else if (el.kind === 'styleText') {
+                    // 风格内建字（VINTAGE / VHS 等）：覆盖值写进 template.styleText[id]
+                    e.preventDefault();
+                    this.editStyleText(el);
                 }
                 return;
             }
@@ -1778,6 +1782,8 @@ window.App = {
                 cornerDecorEnable: 0, cornerDecorType: 'line', cornerDecorSize: 30,
             },
             logoElements: [],
+            // 风格内建文字的双击覆盖（VINTAGE / VHS 等），空对象 = 全部用引擎默认字
+            styleText: {},
             // 苹果信息卡的全部可自定义项(其余风格不读;空串 = 自动)
             appleCard: {
                 dateText: '',
@@ -2929,7 +2935,46 @@ window.App = {
         setTimeout(() => { prog.style.display = 'none'; }, 420);
     },
 
-    async applyOrientation(img, orientation) {
+    // 方向号 → 往 ctx 上叠的变换。全尺寸成品与「判空小样」必须画成同一个方向，
+    // 所以这段只写一份：调用方先 translate 到画布中心，再调这里。
+    _orientCtx(ctx, orientation) {
+        switch (orientation) {
+            case 2: ctx.scale(-1, 1); return true;                     // 水平翻转
+            case 3: ctx.rotate(Math.PI); return true;                  // 180°
+            case 4: ctx.scale(1, -1); return true;                     // 垂直翻转
+            case 5: ctx.rotate(Math.PI / 2); ctx.scale(1, -1); return true; // 转置+镜像
+            case 6: ctx.rotate(Math.PI / 2); return true;              // 90°
+            case 7: ctx.rotate(-Math.PI / 2); ctx.scale(1, -1); return true; // 横转+镜像
+            case 8: ctx.rotate(-Math.PI / 2); return true;             // 270°
+            default: return false;
+        }
+    },
+
+    // 判空小样：把同一套变换画到长边 96px 的画布上再读像素。
+    //
+    // 为什么不能直接读全尺寸画布：getImageData 会强制把刚 drawImage 的整张画布
+    // 光栅化并读回。4000×3000 实测 **87ms/张**，而判空只需要知道「有没有画上」。
+    // 恢复 72 张的会话时（照片墙就是几十张），这一下就是 6 秒起步的同步冻结，
+    // 用户看到的是「软件卡死」。小样 96px，成本 <1ms，且几何与大画布完全一致
+    // （scale 到小尺寸后再按全尺寸坐标画）。
+    _orientationProbe(img, orientation, W, H, cw, ch) {
+        const s = 96 / Math.max(cw, ch);
+        const pw = Math.max(2, Math.round(cw * s));
+        const ph = Math.max(2, Math.round(ch * s));
+        const cv = document.createElement('canvas');
+        cv.width = pw; cv.height = ph;
+        const ctx = cv.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return null;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'low';
+        ctx.scale(s, s);
+        ctx.translate(cw / 2, ch / 2);
+        if (!this._orientCtx(ctx, orientation)) return null;
+        try { ctx.drawImage(img, -W / 2, -H / 2); } catch (_) { return null; }
+        return window.qfsAlphaStats ? window.qfsAlphaStats(cv) : null;
+    },
+
+    async applyOrientation(img, orientation, maxEdge) {
         if (!orientation || orientation === 1 || orientation === 0) return null;
         orientation = orientation | 0;
         const W = img.naturalWidth, H = img.naturalHeight;
@@ -2942,26 +2987,10 @@ window.App = {
         // 源图的透明率/黑率不在这里量：那要对 Image 做整图缩放采样（~140ms/次），
         // 批量导入几十张就是好几秒。留到结果可疑时再回头诊断。
         // 旋转类(3/6/8,含镜像的 5/7)需要交换宽高;纯翻转(2/4)保持宽高
-        const swapsWH = (orientation === 6 || orientation === 8 || orientation === 5 || orientation === 7);
-        const canvas = document.createElement('canvas');
-        canvas.width = swapsWH ? H : W;
-        canvas.height = swapsWH ? W : H;
-        // 同主旋转：这张画布要被条带采样读像素，标 CPU 后端避免整张同步读回
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        ctx.translate(canvas.width / 2, canvas.height / 2);
-        switch (orientation) {
-            case 2: ctx.scale(-1, 1); break;                  // 水平翻转
-            case 3: ctx.rotate(Math.PI); break;               // 180°
-            case 4: ctx.scale(1, -1); break;                  // 垂直翻转
-            case 5: ctx.rotate(Math.PI / 2); ctx.scale(1, -1); break; // 转置+镜像
-            case 6: ctx.rotate(Math.PI / 2); break;           // 90°
-            case 7: ctx.rotate(-Math.PI / 2); ctx.scale(1, -1); break; // 横转+镜像
-            case 8: ctx.rotate(-Math.PI / 2); break;          // 270°
-            default: return null;
-        }
-        ctx.drawImage(img, -W / 2, -H / 2);
-        // 与主流转同口径：只测结果画布，异常时才回头诊断源图（冷路径）。
-        const st = window.qfsAlphaStats ? window.qfsAlphaStats(canvas) : null;
+        const swapsWH = (orientation === 5 || orientation === 6 || orientation === 7 || orientation === 8);
+        const cw = swapsWH ? H : W, ch = swapsWH ? W : H;
+        // 判空只看小样，绝不读全尺寸画布（见 _orientationProbe 的注释）。
+        const st = this._orientationProbe(img, orientation, W, H, cw, ch);
         // 源图有内容、结果却全空 = 这次没画上 → 放弃校正，回退原图
         if (st && st.opaque < 0.02) {
             const before = window.qfsOpaqueRatio ? window.qfsOpaqueRatio(img) : null;
@@ -2972,10 +3001,82 @@ window.App = {
             const beforeBlack = window.qfsBlackRatio ? window.qfsBlackRatio(img) : null;
             if (beforeBlack != null && beforeBlack < 0.5) return null;
         }
+        // maxEdge > 0 = 只出这么长的代理（草稿恢复用）。全尺寸画布的代价不是画那一下，
+        // 而是它**迟早要光栅化**：4000×3000 实测 78ms/张，72 张的会话就是 5.6 秒 CPU，
+        // 分散在恢复流程的每个 await 之间，界面看起来就是「卡死」。
+        // 恢复后单图编辑的画布后备只有 ~1748px（按显示尺寸封顶），2048 代理够用；
+        // 真正要原图尺寸的只有导出，那条路上按需补全（ensureFullOrient）。
+        const shrink = (maxEdge > 0 && Math.max(cw, ch) > maxEdge) ? maxEdge / Math.max(cw, ch) : 1;
+        const ow = Math.max(1, Math.round(cw * shrink));
+        const oh = Math.max(1, Math.round(ch * shrink));
+        const canvas = document.createElement('canvas');
+        canvas.width = ow;
+        canvas.height = oh;
+        // 这张画布只写不读（判空已挪到小样），所以**不标** willReadFrequently：
+        // 标了会让 Chrome 按 CPU 后端给它配内存，下游 drawImage 取不到 GPU 纹理，
+        // 拼图一帧要铺几十格时反而更慢。
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'medium';
+        ctx.translate(ow / 2, oh / 2);
+        if (!this._orientCtx(ctx, orientation)) return null;
+        if (shrink === 1) ctx.drawImage(img, -W / 2, -H / 2);
+        // 缩小时必须显式给目标尺寸：靠矩阵缩到 1/2 以下会落进 Skia 的高质量重采样路径，
+        // 4000→96 实测比给尺寸慢 15 倍。给尺寸才会走 <img> 自带的降采样金字塔。
+        else ctx.drawImage(img, -W * shrink / 2, -H * shrink / 2, W * shrink, H * shrink);
         // 纯几何操作，画布直接当图源；透明区天然保留，不再走一次 PNG 编解码。
         const out = window.qfsCanvasSource ? window.qfsCanvasSource(canvas) : await window.qfsCanvasImage(canvas);
         if (!out) return null;
-        return { el: out, w: canvas.width, h: canvas.height };
+        return { el: out, w: ow, h: oh, srcW: W, srcH: H, proxy: shrink !== 1 };
+    },
+
+    // 恢复草稿时方向校正只出了 DRAFT_ORIENT_EDGE 长边（_orientProxy 标记）。
+    // 导出 / 拼图成品要原图尺寸时从这里补：重新读盘 → 同一套变换 → 换掉 el。
+    //
+    // 为什么重新读盘，而不是把原图留着：留着就是几十张 4000×3000 的解码位图
+    // （72 张约 3.4GB），内存压力本身也是「卡死」的一部分。宁可导出时多读一次盘
+    // —— 那时有进度条，用户预期就是等。
+    // 补不上返回 false，调用方按现有尺寸继续：出一张略小的图，好过整批导出中断。
+    async ensureFullOrient(im) {
+        if (!im || !im._orientProxy) return true;
+        const meta = im._orientProxy;
+        // 先摘标记：并发调用（导出队列 + 用户手动触发）不会重复读盘。
+        im._orientProxy = null;
+        if (!im.path || im.raw) return false;
+        let img = null;
+        try {
+            img = window.qfsImage();
+            await new Promise((res, rej) => {
+                img.onload = res;
+                img.onerror = rej;
+                img.src = this.photoUrl(im.path);
+            });
+            if (!img.naturalWidth) throw new Error('解码为空');
+        } catch (e) {
+            im._orientProxy = meta;   // 补失败：标记放回去，下次导出还能再试
+            if (this.diagLog) this.diagLog('补全原图失败: ' + (im.name || im.path) + ' — ' + ((e && e.message) || e));
+            return false;
+        }
+        const full = await this.applyOrientation(img, meta.orientation);
+        const el = full ? full.el : img;
+        // 恢复后被旋转/裁切过的图：几何日志要在新底图上重放，否则成品还是裁切前的小图。
+        if (Array.isArray(im.geoOps) && im.geoOps.length && window.qfsApplyGeo) {
+            im.orig = { el, w: full ? full.w : img.naturalWidth, h: full ? full.h : img.naturalHeight, raw: null };
+            const g = window.qfsApplyGeo(el, im.geoOps);
+            im.el = g.el;
+            // 裁切后的成品尺寸就是 el 的尺寸，导出目标要跟着它走（否则会按裁切前的
+            // 原图尺寸上采样，出一张糊图）。
+            im.w = g.w;
+            im.h = g.h;
+            im.rotate = g.turns;
+        } else {
+            im.el = el;
+            if (im.orig) im.orig = { el, w: full ? full.w : img.naturalWidth, h: full ? full.h : img.naturalHeight, raw: null };
+        }
+        // 底图像素换了，按小图烘的调色画布对不上 —— 作废，让后面的
+        // ensureFullGrade 在新底图上重烘。
+        if (this.invalidateGrade) this.invalidateGrade(im);
+        return true;
     },
 
     // 本地照片引用 URL(经 qflocal: 协议由主进程直接流式读取,不产生 base64 副本)
@@ -4059,6 +4160,21 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         bindBtn('btnPuzzleAddImg', () => this.openImage());
         bindBtn('btnPuzzleRepuzzle', () => this.rePuzzleFill());
         bindBtn('btnPuzzleFillEmpty', () => this.fillEmptyPuzzleSlots());
+        bindBtn('btnWallReflow', () => this.reflowWall());
+        if ($('tfWallYear')) $('tfWallYear').addEventListener('input', (e) => this.setWallYear(e.target.value));
+        if ($('chkWallAuto')) $('chkWallAuto').addEventListener('change', (e) => this.setWallAutoYear(e.target.checked));
+        if ($('cpWallFrom')) $('cpWallFrom').addEventListener('input', (e) => this.setWallColor('from', e.target.value));
+        if ($('cpWallTo')) $('cpWallTo').addEventListener('input', (e) => this.setWallColor('to', e.target.value));
+        if ($('selWallPos')) $('selWallPos').addEventListener('change', (e) => this.setWallPos(e.target.value));
+        if ($('slWallOpacity')) $('slWallOpacity').addEventListener('input', (e) => this.setWallOpacity(e.target.value));
+        if ($('chkWallOutline')) $('chkWallOutline').addEventListener('change', (e) => this.setWallOutline(e.target.checked));
+        if ($('chkWallColsPriority')) $('chkWallColsPriority').addEventListener('change', (e) => this.setWallColsMode(e.target.checked));
+        if ($('cbCollageTemplate')) $('cbCollageTemplate').addEventListener('change', (e) => { this.onSettingCommit(); this.setCollageTemplate(e.target.value); });
+        if ($('slCollageGap')) $('slCollageGap').addEventListener('input', (e) => this.setCollageGap(e.target.value));
+        if ($('slCollageBorder')) $('slCollageBorder').addEventListener('input', (e) => this.setCollageBorder(e.target.value));
+        if ($('slWallSize')) $('slWallSize').addEventListener('input', (e) => this.setWallSize(e.target.value));
+        if ($('slWallCount')) $('slWallCount').addEventListener('change', (e) => this.setWallCount(e.target.value));
+        if ($('slWallCols')) $('slWallCols').addEventListener('change', (e) => this.setWallCols(e.target.value));
         bindBtn('btnPuzzleExit', () => this.disablePuzzle());
         bindBtn('btnPhotoLibAdd', () => this.openImage());
         bindBtn('psbReplace', () => { if (this._activePuzzleSlot != null) this.openSlotImage(this._activePuzzleSlot); });
