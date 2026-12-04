@@ -188,6 +188,8 @@
         return parseDocState(await evalScript('qfGetDocState()'));
     }
     let exifInfo = null;
+    // 「写入参数条」在普通预设下的选择；分层画框类预设会临时把它关掉，切走再恢复
+    let exifStripPref = true;
     // 识别成功时记下文档 key，用来判断「这批 EXIF 是不是这张照片的」
     let exifDocKey = '';
     let previewSource = null;
@@ -547,11 +549,36 @@
         }
     }
 
+    // 分层画框类预设（浮影、画框分层…）画框本身就是主体，参数条默认不写。
+    // 判定收在 StyleCaps 一处，面板只问不自己维护名单。
+    function isNoParamStrip(t) {
+        const caps = window.StyleCaps;
+        if (!caps || typeof caps.noParamStrip !== 'function') return false;
+        return caps.noParamStrip(t && (t.templateName || t._fileName));
+    }
+
+    // 切预设时把「写入参数条」拨到该预设的默认值。
+    // 用户在同一份模板里手动改过（__qfParamStripTouched）就不再干涉。
+    function syncExifStripToggle(t) {
+        const chk = document.getElementById('chkExifAuto');
+        if (!chk || !t || t.__qfParamStripTouched) return;
+        const off = isNoParamStrip(t);
+        chk.checked = off ? false : exifStripPref;
+        if (chk.parentElement) {
+            chk.parentElement.title = off
+                ? '这类画框自带边框，默认不写参数条；勾选可强制添加' : '';
+        }
+    }
+
     function applyExif(t) {
         if (!t) return;
         const decor = t.decorConfig || (t.decorConfig = {});
+        // 分层画框类预设默认不写参数条：进预设时把开关拨到它的默认值
+        syncExifStripToggle(t);
         const chk = document.getElementById('chkExifAuto');
         const on = !!(chk && chk.checked);
+        // 关掉时要显式写 0，否则同一份模板上一次的 1 会留在 decor 里继续画
+        if (!on) decor.exifAutoText = 0;
         // 换了一张照片：上一张的 EXIF（自动填的和手改的都算）全部作废，
         // 否则上一张的型号会盖住新照片的值，成品和原图对不上。
         const newDoc = !!(t.__qfExifDocKey && exifDocKey && t.__qfExifDocKey !== exifDocKey);
@@ -1591,6 +1618,19 @@
             });
         const sizeBtn = document.getElementById('btnPreviewSize');
         if (sizeBtn) sizeBtn.addEventListener('click', togglePreviewSize);
+        // 「写入参数条」：勾/取消都立刻反映到画布；在普通预设里的选择会被记住，
+        // 分层画框类预设则每次进入都回到「默认关」，除非在本模板里手改过。
+        const exifChk = document.getElementById('chkExifAuto');
+        if (exifChk) exifChk.addEventListener('change', () => {
+            const t = liveTemplate;
+            if (!t) return;
+            t.__qfParamStripTouched = true;
+            if (!isNoParamStrip(t)) exifStripPref = exifChk.checked;
+            applyExif(t);
+            syncImageExif(t, previewSource);
+            scheduleEditSave();
+            renderPreviewLive();
+        });
         ['grpBorder', 'grpText', 'exifPanel', 'outputPanel', 'settingsPanel', 'logPanel']
             .forEach((id) => {
                 const el = document.getElementById(id);

@@ -452,6 +452,27 @@ app.whenReady().then(async () => {
         window.qfMockExportE = false;
         const versionText = (document.getElementById('appVersion') || {}).textContent || '';
 
+        // 分层画框类预设（浮影/画框分层）默认不写参数条，手动勾选可强制加
+        const psSel = document.getElementById('preset');
+        const stripChk = document.getElementById('chkExifAuto');
+        const capsNoStrip = !!(window.StyleCaps && window.StyleCaps.noParamStrip
+            && window.StyleCaps.noParamStrip('浮影白框')
+            && window.StyleCaps.noParamStrip('画框分层')
+            && !window.StyleCaps.noParamStrip('3D卡片'));
+        psSel.value = '54';
+        psSel.dispatchEvent(new Event('change', { bubbles: true }));
+        const stripOff54 = stripChk.checked === false;
+        const stripDecor54 = ((window.QF_BorderParams.current() || {}).decorConfig || {}).exifAutoText;
+        psSel.value = '66';
+        psSel.dispatchEvent(new Event('change', { bubbles: true }));
+        const stripOff66 = stripChk.checked === false;
+        stripChk.checked = true;
+        stripChk.dispatchEvent(new Event('change', { bubbles: true }));
+        const stripForced = ((window.QF_BorderParams.current() || {}).decorConfig || {}).exifAutoText;
+        psSel.value = '1';
+        psSel.dispatchEvent(new Event('change', { bubbles: true }));
+        const stripBackOn = stripChk.checked === true;
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
@@ -463,6 +484,7 @@ app.whenReady().then(async () => {
             leicaIdx, guessLeica, autoPresetSaved, secondModel, secondExifText, tiffInfo,
             batchModelAfter, xmpModel, xmpAperture, failModel, failTplModel, failMsg,
             eStatus, ePlaced, versionText,
+            capsNoStrip, stripOff54, stripDecor54, stripOff66, stripForced, stripBackOn,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -612,6 +634,12 @@ app.whenReady().then(async () => {
         '宿主返回 E: 前缀时按失败处理并保留真实原因',
         JSON.stringify({ status: (r.eStatus || '').slice(0, 60), placed: r.ePlaced }));
     check(/^v\d+\.\d+\.\d+$/.test(r.versionText), '面板显示版本号', r.versionText);
+    check(r.capsNoStrip && r.stripOff54 && r.stripDecor54 === 0 && r.stripOff66,
+        '浮影/画框分层类预设默认不写参数条',
+        JSON.stringify({ caps: r.capsNoStrip, float: r.stripOff54, floatDecor: r.stripDecor54, layered: r.stripOff66 }));
+    check(r.stripForced === 1 && r.stripBackOn,
+        '手动勾选可强制加参数条，切回普通预设恢复默认开',
+        JSON.stringify({ forced: r.stripForced, backOn: r.stripBackOn }));
     // 静态守卫：面板 evalScript 调用的 qf* 必须在 host.jsx 里真有定义。
     // 之前的 qfGetDocPath 被重构误删，mock 顶上了所以测试全绿、真机 EXIF 一直失败。
     const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');
