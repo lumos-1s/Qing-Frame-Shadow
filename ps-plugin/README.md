@@ -73,10 +73,13 @@ ps-plugin/
 ## 本地验证（无 Photoshop）
 
 ```bash
-npm run test:ps:poc
+npm run test:ps        # 下面两套一起跑
+npm run test:ps:host   # 宿主契约：用假 PS 真跑 host.jsx
+npm run test:ps:poc    # 面板链路：Electron + 假宿主
 ```
 
-用 Electron 加载面板，注入 `window.qfMockHost` 代替 Photoshop，验证：引擎/预设加载、边框渲染、PNG 写回成功。
+- `test:ps:host` 把 `host.jsx` 放进 `vm` 里，用一套最小可用的假 Photoshop 全局对象（`app` / `Document` / `UnitValue` / `suspendHistory` 字符串执行等）真跑一遍：断言面板调用的每个 `qf*` 都存在、都能返回 `OK:`/`ERR:`、且 `ERR` 里没有 `is not defined` 这类代码级错误。`qfGetDocPath` 被误删那种事故，这套会直接红。
+- `test:ps:poc` 用 Electron 加载面板，注入 `window.qfMockHost` 代替 Photoshop，验证：引擎/预设加载、EXIF 识别与兜底、边框渲染、PNG 写回、批量导出、设置导入导出。
 
 ## 在 Photoshop 里试用（开发模式）
 

@@ -1075,6 +1075,42 @@
         return t;
     }
 
+    // ── 成品落盘：编码 / 写临时文件 / 交给 PS 原生标色域 ──
+    // apply() 和批量导出走的是同一条链路，抽出来避免改一处漏一处。
+    const COLOR_NAMES = {
+        adobergb: 'Adobe RGB (1998)',
+        p3: 'Display P3',
+        srgb: 'sRGB IEC61966-2.1'
+    };
+    function colorSpaceName() {
+        const el = document.getElementById('selColorSpace');
+        const cs = (el && el.value) || 'srgb';
+        return COLOR_NAMES[cs] || COLOR_NAMES.srgb;
+    }
+
+    // canvas → JPEG 临时文件（toBlob + Node fs 直接写二进制，不生成巨大 base64）
+    async function encodeToFile(outCanvas, prefix) {
+        const bytes = await canvasToJpeg(outCanvas, 0.95);
+        if (!bytes || bytes.length < 128) throw new Error('渲染结果为空');
+        const raw = tempPath(prefix + '-' + Date.now().toString(36) + '.jpg');
+        const wr = await writeBuffer(raw, bytes);
+        if (wr !== true) throw new Error('写临时文件失败：' + (wr && wr.error || '未知错误'));
+        return { raw };
+    }
+
+    // 给无 ICC 的 JPEG 先标 sRGB，再按需要原生转目标色域
+    async function tagColor(raw, prefix) {
+        const prepared = tempPath(prefix + '-' + Date.now().toString(36) + '-tagged.jpg');
+        const msg = String(await evalScript('qfPrepareJpeg(' + JSON.stringify(raw) + ','
+            + JSON.stringify(prepared) + ',' + JSON.stringify(colorSpaceName()) + ')'));
+        const ok = msg.indexOf('OK:') === 0;
+        if (ok) {
+            removeTemp(raw);
+            return { ok, msg, out: prepared, preparedPath: prepared };
+        }
+        return { ok, msg, out: raw, preparedPath: '' };
+    }
+
     async function apply() {
         if (busy) return;
         busy = true;
@@ -1185,38 +1221,22 @@
 
             if (cancelRequested) { setStatus('已取消，未写回文档'); return; }
 
-            // 大图直接 toBlob + Node fs 写二进制，不再生成几十 MB 的 base64。
-            const bytes = await canvasToJpeg(outCanvas, 0.95);
-            if (!bytes || bytes.length < 128) throw new Error('渲染结果为空');
-            const raw = tempPath('qingframe-border-' + Date.now().toString(36) + '.jpg');
-            const wr = await writeBuffer(raw, bytes);
-            if (wr !== true) {
-                setStatus('写临时文件失败：' + (wr && wr.error || '未知错误'), 'err');
-                return;
-            }
+            const enc = await encodeToFile(outCanvas, 'qingframe-border');
+            const raw = enc.raw;
             log('写出结果：' + raw);
             markTiming('编码与写盘');
 
             // 色彩交给 PS 原生：先标记 sRGB，需要时再转成品色域并嵌入 ICC。
             // 放回图层时 PS 会再按文档 profile 转换，避免双重/错误转换。
-            const csSel = document.getElementById('selColorSpace');
-            const cs = (csSel && csSel.value) || 'srgb';
-            const csName = cs === 'adobergb' ? 'Adobe RGB (1998)'
-                : (cs === 'p3' ? 'Display P3' : 'sRGB IEC61966-2.1');
-            let out = raw;
-            let preparedPath = '';
-            const prepared = tempPath('qingframe-border-' + Date.now().toString(36) + '-tagged.jpg');
-            const pr = String(await evalScript('qfPrepareJpeg(' + JSON.stringify(raw) + ','
-                + JSON.stringify(prepared) + ',' + JSON.stringify(csName) + ')'));
-            if (pr.indexOf('OK:') === 0) {
-                out = prepared;
-                preparedPath = prepared;
-                log('成品文件色域：' + pr.slice(3) + '（放回图层自动跟随文档）');
-                removeTemp(raw);
+            const tagged = await tagColor(raw, 'qingframe-border');
+            if (tagged.ok) {
+                log('成品文件色域：' + tagged.msg.slice(3) + '（放回图层自动跟随文档）');
             } else {
-                log('色彩标记失败，按原始 JPEG 写回：' + pr);
+                log('色彩标记失败，按原始 JPEG 写回：' + tagged.msg);
                 log('成品文件色域：sRGB（未标记）');
             }
+            const out = tagged.out;
+            const preparedPath = tagged.preparedPath;
             markTiming('色彩转换');
 
             const hideSrc = document.getElementById('chkHideSrc');
@@ -1449,24 +1469,15 @@
                     const A = setupApp(loaded, template, Math.max(state.w || loaded.w, state.h || loaded.h));
                     window.__render(A, false);
 
-                    const bytes = await canvasToJpeg(canvas, 0.95);
-                    const raw = tempPath('qingframe-batch-' + Date.now().toString(36) + '-' + i + '.jpg');
-                    const wr = await writeBuffer(raw, bytes);
-                    if (wr !== true) throw new Error('写临时文件失败');
-                    const csSel = document.getElementById('selColorSpace');
-                    const cs = (csSel && csSel.value) || 'srgb';
-                    const csName = cs === 'adobergb' ? 'Adobe RGB (1998)'
-                        : (cs === 'p3' ? 'Display P3' : 'sRGB IEC61966-2.1');
-                    const prepared = tempPath('qingframe-batch-' + Date.now().toString(36) + '-' + i + '-tagged.jpg');
-                    const pr = String(await evalScript('qfPrepareJpeg(' + JSON.stringify(raw) + ','
-                        + JSON.stringify(prepared) + ',' + JSON.stringify(csName) + ')'));
-                    const srcFile = pr.indexOf('OK:') === 0 ? prepared : raw;
+                    const enc = await encodeToFile(canvas, 'qingframe-batch');
+                    const tagged = await tagColor(enc.raw, 'qingframe-batch');
+                    const srcFile = tagged.ok ? tagged.out : enc.raw;
                     const docPathRes = String(await evalScript('qfGetDocOutPath()'));
                     const dest = batchOutputPath(d.name,
                         docPathRes.indexOf('OK:') === 0 ? docPathRes.slice(3) : '');
                     const copy = await writeBuffer(dest, await readBytes(srcFile));
-                    removeTemp(raw);
-                    if (prepared !== srcFile) removeTemp(prepared);
+                    removeTemp(enc.raw);
+                    if (tagged.preparedPath && tagged.preparedPath !== srcFile) removeTemp(tagged.preparedPath);
                     if (copy !== true) throw new Error('保存失败：' + (copy && copy.error || ''));
                     done += 1;
                     log('批量 ' + done + '/' + docs.length + ' · ' + d.name + ' → ' + dest);
