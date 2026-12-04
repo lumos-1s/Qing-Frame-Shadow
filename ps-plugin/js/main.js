@@ -1236,6 +1236,71 @@
         }
     }
 
+    // 完整自检：建测试文档 → 走一遍真实套用链路 → 校验 → 撤销 → 校验 → 关闭
+    async function runIntegrationTest() {
+        if (busy) { cancelRequested = true; return { ok: false, error: '已取消' }; }
+        busy = true;
+        cancelRequested = false;
+        clearLog();
+        btnBorder.disabled = false;
+        btnBorder.textContent = '取消自检';
+        const original = await getDocState();
+        try {
+            const testState = parseDocState(await evalScript('qfCreateTestDoc()'));
+            if (!testState) throw new Error('创建测试文档失败');
+            invalidateSource();
+            const { got, loaded, state } = await getSource(true);
+            if (!loaded || !state) throw new Error(String(got).replace(/^ERR:/, ''));
+            const template = (window.QF_BorderParams && window.QF_BorderParams.current())
+                || liveTemplate || presetAt();
+            applyExif(template);
+            syncImageExif(template, loaded.el);
+            template.__qfDocW = state.w;
+            template.__qfDocH = state.h;
+            const A = setupApp(loaded, template, Math.max(state.w, state.h));
+            window.__render(A, false);
+
+            const bytes = await canvasToJpeg(canvas, 0.95);
+            const raw = tempPath('qingframe-selftest-' + Date.now().toString(36) + '.jpg');
+            const wr = await writeBuffer(raw, bytes);
+            if (wr !== true) throw new Error('写临时文件失败');
+            const prepared = tempPath('qingframe-selftest-tagged-' + Date.now().toString(36) + '.jpg');
+            const pr = String(await evalScript('qfPrepareJpeg(' + JSON.stringify(raw) + ','
+                + JSON.stringify(prepared) + ',' + JSON.stringify('sRGB IEC61966-2.1') + ')'));
+            const srcFile = pr.indexOf('OK:') === 0 ? prepared : raw;
+            const placeArgs = JSON.stringify(srcFile) + ','
+                + JSON.stringify('清框影边框 · 自检') + ','
+                + JSON.stringify('true') + ',' + JSON.stringify('true') + ','
+                + JSON.stringify('true') + ',' + canvas.width + ',' + canvas.height + ','
+                + JSON.stringify(state.id) + ',' + JSON.stringify(state.key) + ','
+                + JSON.stringify(state.layerId);
+            const placed = String(await evalScript('qfPlacePng(' + placeArgs + ')'));
+            log('自检写回：' + placed);
+            const v1 = String(await evalScript('qfVerifyIntegration()'));
+            const u = String(await evalScript('qfUndoLast()'));
+            const v2 = String(await evalScript('qfVerifyIntegration()'));
+            const ok = placed.indexOf('OK:') === 0 && /^OK:1,/.test(v1)
+                && /^OK:/.test(u) && /^OK:0,/.test(v2);
+            log('自检结果：' + JSON.stringify({ after: v1, undo: u, restored: v2 }));
+            setStatus(ok ? '完整自检通过' : '完整自检失败', ok ? 'ok' : 'err');
+            return { ok, v1, u, v2 };
+        } catch (e) {
+            const msg = (e && e.message) || e;
+            log('完整自检失败：' + msg);
+            setStatus('完整自检失败：' + msg, 'err');
+            return { ok: false, error: msg };
+        } finally {
+            try { await evalScript('qfCloseTestDoc()'); } catch (_) {}
+            if (original) {
+                try { await evalScript('qfActivateDoc(' + JSON.stringify(original.id) + ')'); } catch (_) {}
+            }
+            invalidateSource();
+            busy = false;
+            btnBorder.disabled = false;
+            btnBorder.textContent = '套用边框 → 新图层';
+        }
+    }
+
     function init() {
         const list = window.QF_PRESETS || [];
         applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));
@@ -1310,6 +1375,8 @@
         if (diagBtn) diagBtn.addEventListener('click', () => copyDiagnostics().catch(() => {}));
         const batchBtn = document.getElementById('btnBatchExport');
         if (batchBtn) batchBtn.addEventListener('click', () => batchExport().catch(() => {}));
+        const fullBtn = document.getElementById('btnFullTest');
+        if (fullBtn) fullBtn.addEventListener('click', () => runIntegrationTest().catch(() => {}));
         if (presetSel) presetSel.addEventListener('change', () => {
             // 先把当前预设的编辑存好，再切走（presetAt 会读新索引）
             // 取消尚未落盘的延迟写入，否则它会用新的索引把旧模板写错地方
@@ -1396,7 +1463,7 @@
         ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,
         exportSettings, importSettings: loadSettingsProfile, resetAllSettings,
         buildSettingsProfile, currentOutputSettings, copyDiagnostics, batchExport,
-        togglePreviewSize, saveUiState, renderRecent, updateDocBadge,
+        togglePreviewSize, saveUiState, renderRecent, updateDocBadge, runIntegrationTest,
         searchPresets: (q) => filterWall(q),
         isBusy: () => busy
     };

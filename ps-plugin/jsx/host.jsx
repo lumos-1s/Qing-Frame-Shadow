@@ -103,6 +103,60 @@ function qfGetDocState() {
     }
 }
 
+// ── 完整自检：建测试文档 → 面板正常套用 → 校验 → 撤销 → 校验 → 关闭 ──
+function qfCreateTestDoc() {
+    try {
+        var doc = app.documents.add(new UnitValue(1200, 'px'), new UnitValue(800, 'px'),
+            72, '清框影自检', NewDocumentMode.RGB);
+        app.activeDocument = doc;
+        var c = new SolidColor();
+        c.rgb.red = 180; c.rgb.green = 120; c.rgb.blue = 90;
+        doc.selection.selectAll();
+        doc.selection.fill(c);
+        doc.selection.deselect();
+        return qfGetDocState();
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+function qfVerifyIntegration() {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        var group = qfFindPluginGroup(doc);
+        var layers = 0;
+        try { layers = doc.layers.length; } catch (e1) {}
+        var states = 0;
+        try { states = doc.historyStates.length; } catch (e2) {}
+        return 'OK:' + (group ? 1 : 0) + ',' + layers + ','
+            + Math.round(doc.width.as('px')) + 'x' + Math.round(doc.height.as('px')) + ',' + states;
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+function qfUndoLast() {
+    try {
+        var doc = app.activeDocument;
+        var n = doc.historyStates.length;
+        if (n < 2) return 'ERR:没有可撤销的历史';
+        doc.activeHistoryState = doc.historyStates[n - 2];
+        return 'OK:已撤销一步';
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
+function qfCloseTestDoc() {
+    try {
+        app.activeDocument.close(SaveOptions.DONOTSAVECHANGES);
+        return 'OK:已关闭测试文档';
+    } catch (e) {
+        return 'ERR:' + (e.message || e);
+    }
+}
+
 // 返回所有打开的文档，供面板批量导出逐张激活。
 function qfListDocs() {
     try {
@@ -301,13 +355,21 @@ function qfExportSource(path, maxEdge) {
 function qfPrepareJpeg(srcPath, dstPath, profileName) {
     var oldDialogs = app.displayDialogs;
     var tmp = null;
+    var srcDoc = null;
+    var xmpRaw = '';
     try {
         app.displayDialogs = DialogModes.NO;
+        srcDoc = app.activeDocument;
+        // 保留原图的相机/版权 XMP；插件自己的组 ID 只是普通字段，留着无害。
+        try { if (srcDoc.xmpMetadata) xmpRaw = String(srcDoc.xmpMetadata.rawData || ''); } catch (eX) {}
         var src = new File(srcPath);
         if (!src.exists) return 'ERR:源文件不存在';
         var dst = new File(dstPath);
         if (dst.exists) dst.remove();
         tmp = app.open(src);
+        if (xmpRaw) {
+            try { tmp.xmpMetadata.rawData = xmpRaw; } catch (eX2) {}
+        }
         try { tmp.assignProfile(QF_SRGB); }
         catch (eA) { try { tmp.assignProfile(QF_SRGB, true); } catch (eA2) {} }
         var target = String(profileName || QF_SRGB);

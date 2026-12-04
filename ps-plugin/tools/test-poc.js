@@ -52,6 +52,18 @@ app.whenReady().then(async () => {
                 if (/qfSelfTest/.test(src)) { cb('OK:doc,canvas,place,undo-group,jpeg,unit,dialog,replace,xmp,convert,docs,smart|800x1000'); return; }
                 if (/qfRestoreSource/.test(src)) { cb('OK:已恢复原图层'); return; }
                 if (/qfDuplicateDoc/.test(src)) { cb(state); return; }
+                if (/qfCreateTestDoc/.test(src)) {
+                    window.qfMockDocId = '3';
+                    window.qfMockUndoed = false;
+                    cb('OK:3\\u0001' + mockKey + '\\u0001' + '3\\u0001sRGB IEC61966-2.1\\u00011\\u00018\\u0001800\\u00011000\\u00011');
+                    return;
+                }
+                if (/qfCloseTestDoc/.test(src)) { window.qfMockDocId = '1'; cb('OK:已关闭测试文档'); return; }
+                if (/qfUndoLast/.test(src)) { window.qfMockUndoed = true; cb('OK:已撤销一步'); return; }
+                if (/qfVerifyIntegration/.test(src)) {
+                    cb((window.qfMockUndoed ? 'OK:0,' : 'OK:1,') + '4,1200x800,2');
+                    return;
+                }
                 if (/qfGetDocKey/.test(src)) { cb('OK:' + mockKey); return; }
                 if (/qfListDocs/.test(src)) { cb('OK:1\\tDSC09381.jpg\\n2\\tDSC09382.jpg'); return; }
                 const act = /qfActivateDoc\\("([^"]+)"\\)/.exec(src);
@@ -326,13 +338,16 @@ app.whenReady().then(async () => {
         document.getElementById('grpBorder').open = true;
         window.QF_PS_POC.saveUiState();
 
+        const integration = await window.QF_PS_POC.runIntegrationTest();
+        const integrationStatus = document.getElementById('status').textContent;
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
             cancelLabel, cancelStatus, reloadStatus, dupLog, dupUnchecked, switchedStatus,
             profileBefore, importedColor, importedEdit, exportedJson,
             afterResetColor, afterResetEdits, afterResetSignature, batchStatus, batchFiles,
-            badgeText, recentCount, smallOn, smallOff, uiSmall, uiClosed,
+            badgeText, recentCount, smallOn, smallOff, uiSmall, uiClosed, integration, integrationStatus,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -413,9 +428,9 @@ app.whenReady().then(async () => {
         JSON.stringify({ stroke: r.strokeAfterReset, saved: r.hasSavedEdit }));
     check(r.placed.every((p) => p.hide === 'true'), '隐藏原图层参数已传给 PS', JSON.stringify(r.placed.map((p) => p.hide)));
     check(r.placed.every((p) => p.smart === 'true'), '智能对象参数已传给 PS', JSON.stringify(r.placed.map((p) => p.smart)));
-    check(r.placed.every((p) => p.docId === '1' && p.layerId === '1' && p.key === r.mockKey),
+    check(r.placed.slice(0, 3).every((p) => p.docId === '1' && p.layerId === '1' && p.key === r.mockKey),
         '写回携带文档/图层身份校验参数',
-        JSON.stringify(r.placed.map((p) => ({ docId: p.docId, layerId: p.layerId, key: p.key }))));
+        JSON.stringify(r.placed.slice(0, 3).map((p) => ({ docId: p.docId, layerId: p.layerId, key: p.key }))));
     check(r.exportCalls.some((x) => x.maxEdge === 1600) && r.exportCalls.some((x) => x.maxEdge === 0),
         '预览用原生代理、套用才导全尺寸',
         JSON.stringify(r.exportCalls.map((x) => x.maxEdge)));
@@ -450,6 +465,9 @@ app.whenReady().then(async () => {
     check(r.smallOn && r.smallOff && r.uiSmall === true && r.uiClosed,
         '预览高度与分组折叠状态可记忆',
         JSON.stringify({ smallOn: r.smallOn, smallOff: r.smallOff, uiSmall: r.uiSmall, uiClosed: r.uiClosed }));
+    check(r.integration.ok && /完整自检通过/.test(r.integrationStatus),
+        '完整自检走通导出→写回→撤销→关闭',
+        JSON.stringify(r.integration));
     check(errors.length === 0, '无控制台错误', errors.slice(0, 3).join(' / '));
 
     win.destroy();
