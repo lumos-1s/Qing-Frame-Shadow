@@ -5174,7 +5174,9 @@
         // 失败时不要把「上次检查时间」写掉：否则一次断网就会让自动检查沉默一整天
         if (r && r.ok) Store.set(LAST_KEY, String(Date.now()));
         if (sum) sum.textContent = r.ok
-            ? (r.hasUpdate ? `发现新版本 ${r.latest}` : `已是最新 v${r.current}`)
+            ? (r.hasUpdate ? `发现新版本 ${r.latest}`
+                : r.pending ? `新版本 ${r.latest} 即将发布`
+                : `已是最新 v${r.current}`)
             : '检查失败 · 可去 Releases 看';
         if (!force) {
             // 自动检查：无更新 / 失败 / 已跳过该版本时静默，不打扰用户
@@ -5182,7 +5184,9 @@
         }
         const body = r.ok
             ? `<p class="panel-note">当前版本 <b>v${esc(r.current || '0.1.0')}</b>，最新版本 <b>v${esc(r.latest || r.current || '—')}</b>。</p>`
-                + (r.hasUpdate
+                + (r.pending
+                    ? '<p class="panel-note">新版本即将发布，安装包还没上架。请稍后再来检查，或先去 Releases 看看。</p>'
+                    : r.hasUpdate
                     ? `<p class="panel-note">${esc(r.note || '有新版本可下载')}</p>`
                         + (r.canDownload
                             ? '<p class="panel-note">点「更新」下载安装包，校验 SHA-512 通过后交给系统安装器。</p>'

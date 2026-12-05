@@ -6,5 +6,6 @@
   "url": "https://github.com/lumos-1s/Qing-Frame-Shadow/releases",
   "apkUrl": "https://github.com/lumos-1s/Qing-Frame-Shadow/releases/latest/download/qingframe-mobile.apk",
   "sha512": "973f1a272fbd1665acb296b51fa9d95a7257ec5bc2ffab6b271702df57296329321bebb0f3313a723b4762230f3346074f586eff40102f75a4e283c554d83286",
-  "size": 10817288
+  "size": 10817288,
+  "published": false
 }

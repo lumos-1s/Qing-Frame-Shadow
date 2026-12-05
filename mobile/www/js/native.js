@@ -531,6 +531,13 @@
         versionCache = { name: APP_VERSION, code: 0 };
         return versionCache;
     }
+    // 发布门禁：清单可能先于 APK 推到 Git（版本号、哈希都填好了，但包还没上传
+    // Releases）。这时若照常提示更新，用户点下去只会撞上 404。只有清单显式
+    // published:false 才拦；老清单没有这个字段时按已发布处理，免得升级过程中
+    // 所有老用户都卡在「永远不提示更新」的黑洞里。
+    function versionPublished(info) {
+        return !(info && info.published === false);
+    }
     async function checkUpdate() {
         try {
             const info = await httpGetJson(UPDATE_URL);
@@ -543,16 +550,21 @@
             const apkUrl = String(info.apkUrl || '');
             const sha512 = String(info.sha512 || '').trim();
             // 版本号更高，或版本号相同但版本码更大（避免改了包却忘改版本号）
-            const hasUpdate = cmp > 0 || (cmp === 0 && latestCode > cur.code);
+            const newer = cmp > 0 || (cmp === 0 && latestCode > cur.code);
+            const published = versionPublished(info);
+            const hasUpdate = published && newer;
             return {
                 ok: true, current: cur.name, currentCode: cur.code,
                 latest, latestCode, hasUpdate,
+                published,
+                // 版本更新但还没发布：UI 用它显示「新版准备中」，而不是裸 404。
+                pending: !published && newer,
                 note: String(info.note || ''),
                 url: String(info.url || RELEASE_URL),
                 apkUrl, sha512,
                 // 只有 Android 原生能装 APK；浏览器/iOS 一律只给「打开 Releases」。
                 // 没有 128 位 SHA-512 也绝不下载安装。
-                canDownload: platform === 'android'
+                canDownload: hasUpdate && platform === 'android'
                     && /^https:\/\//i.test(apkUrl) && /^[0-9a-f]{128}$/i.test(sha512)
             };
         } catch (e) {
@@ -560,6 +572,10 @@
                 error: String((e && e.message) || e), url: RELEASE_URL };
         }
     }
+    // 测试钩子：门禁判定是纯函数，单独喂清单比 stub 整条网络链可靠；
+    // fetch 替换器让用例能注入任意清单走完 checkUpdate 全链路，返回旧函数便于还原。
+    window.__qfVersionPublished = versionPublished;
+    window.__qfSetVersionFetch = (fn) => { const old = httpGetJson; httpGetJson = fn; return old; };
     // 下载并校验安装：原生 Android 插件做 SHA-512 校验再交给系统安装器；
     // 浏览器调试和 iOS 都没有 APK 安装器，直接打开发布页。
     async function downloadUpdate(info) {

@@ -680,6 +680,64 @@ app.whenReady().then(async () => {
         && /发现新版本/.test(updater.sum),
         '手动检查更新入口可用且不自动联网', JSON.stringify(updater));
 
+    // 发布门禁：清单先推、APK 还没上传时，即使版本号更高也不提示更新。
+    // 纯函数钩子验三种清单；fetch 替换器让 checkUpdate 全链路走一遍。
+    const gate = await win.webContents.executeJavaScript(`(async () => {
+        const gateFn = window.__qfVersionPublished;
+        const pure = {
+            off: gateFn({ published: false }),
+            on: gateFn({ published: true }),
+            legacy: gateFn({})
+        };
+        const mk = (extra) => Object.assign({
+            version: '9.9.9', versionCode: 99, sha512: 'a'.repeat(128),
+            apkUrl: 'https://example.com/x.apk', url: 'https://example.com'
+        }, extra || {});
+        const oldFetch = window.__qfSetVersionFetch(async () => mk({ published: false }));
+        const offR = await window.qfsNative.checkUpdate();
+        window.__qfSetVersionFetch(async () => mk({ published: true }));
+        const onR = await window.qfsNative.checkUpdate();
+        window.__qfSetVersionFetch(async () => mk({}));
+        const legacyR = await window.qfsNative.checkUpdate();
+        window.__qfSetVersionFetch(oldFetch);
+        return { pure, offR, onR, legacyR };
+    })()`);
+    check(gate.pure.off === false && gate.pure.on === true && gate.pure.legacy === true,
+        '发布门禁纯函数：false 拦截 / true 放行 / 老清单兼容放行', JSON.stringify(gate.pure));
+    check(gate.offR.ok && gate.offR.hasUpdate === false && gate.offR.pending === true
+        && gate.offR.canDownload === false,
+        '清单未发布时不提示更新也不亮下载按钮',
+        JSON.stringify({ has: gate.offR.hasUpdate, pending: gate.offR.pending, dl: gate.offR.canDownload }));
+    check(gate.onR.ok && gate.onR.hasUpdate === true && gate.onR.pending === false,
+        '清单已发布时正常提示更新',
+        JSON.stringify({ has: gate.onR.hasUpdate, pending: gate.onR.pending }));
+    check(gate.legacyR.ok && gate.legacyR.hasUpdate === true && gate.legacyR.published === true,
+        '老清单没有 published 字段时按已发布兼容',
+        JSON.stringify({ has: gate.legacyR.hasUpdate, published: gate.legacyR.published }));
+
+    // 待发布状态的 UI：摘要说「即将发布」，弹窗里绝不出现可点的「更新」按钮
+    const pendingUi = await win.webContents.executeJavaScript(`(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const orig = window.qfsNative.checkUpdate;
+        window.qfsNative.checkUpdate = async () => ({ ok: true, current: '0.1.7',
+            latest: '9.9.9', hasUpdate: false, pending: true, canDownload: false,
+            note: '', url: 'https://example.com' });
+        document.getElementById('btnCheckUpdate').click();
+        await wait(200);
+        const modal = document.getElementById('styleModal');
+        const sums = (document.getElementById('updateSum') || {}).textContent || '';
+        const acts = modal ? Array.from(modal.querySelectorAll('[data-modal-act]'))
+            .map((b) => b.textContent.trim()) : [];
+        const body = modal ? ((modal.querySelector('.modal-card') || {}).textContent || '') : '';
+        const close = modal && modal.querySelector('[data-modal-act="0"]');
+        if (close) close.click();
+        window.qfsNative.checkUpdate = orig;
+        return { sums, acts, body };
+    })()`);
+    check(/即将发布/.test(pendingUi.sums) && /即将发布/.test(pendingUi.body)
+        && !pendingUi.acts.includes('更新'),
+        '待发布时展示「即将发布」且不出现更新按钮', JSON.stringify(pendingUi));
+
     // 导入未结束时点导出，不能并发踩画布
     const busyGuard = await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise(r => setTimeout(r, ms));

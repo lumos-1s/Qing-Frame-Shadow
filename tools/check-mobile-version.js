@@ -37,6 +37,14 @@ if (mCode !== gCode) fail(`version.json versionCode ${mCode} != build.gradle ${g
 
 const sha = String(manifest.sha512 || '').trim();
 if (sha && !/^[0-9a-f]{128}$/i.test(sha)) fail('version.json sha512 必须是 128 位十六进制');
+// 发布门禁：清单声明已发布却没哈希，用户点更新必然 404；
+// 反过来未发布但有哈希是合法的（清单先推、APK 后传的中间态）。
+if (manifest.published === true && !/^[0-9a-f]{128}$/i.test(sha)) {
+    fail('version.json published=true 但 sha512 缺失或非法，不能对外发布');
+}
+if (manifest.published !== undefined && typeof manifest.published !== 'boolean') {
+    fail('version.json published 必须是布尔值');
+}
 if (bundledText) {
     let bundled = {};
     try { bundled = JSON.parse(bundledText); }
