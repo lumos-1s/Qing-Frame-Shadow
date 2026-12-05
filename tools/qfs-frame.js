@@ -506,4 +506,13 @@ async function main() {
             return printManual(args);
     }
 }
-main().catch((e) => { console.error('✗ ' + (e && e.stack ? e.stack : e)); process.exitCode = 1; });
+// 作为 CLI 直接跑时才执行入口；被 require（发布脚本复用体检口径）时不打印手册。
+// Electron 里 run-electron.js 把本文件当主脚本加载时，require.main 不一定是它，
+// 所以再用 argv 里的脚本路径兜一层，否则 preview 会「启动即退出」。
+const asCli = require.main === module
+    || (!!process.versions.electron && process.argv.some((a) => /qfs-frame\.js$/.test(a)));
+if (asCli) {
+    main().catch((e) => { console.error('✗ ' + (e && e.stack ? e.stack : e)); process.exitCode = 1; });
+}
+
+module.exports = { checkLayerDoc, checkLegacyDoc, blankDoc, mockTextCtx };
