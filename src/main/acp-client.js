@@ -104,7 +104,7 @@ class AcpSession {
     async init() {
         return this.request('initialize', {
             protocolVersion: 1,
-            clientInfo: { name: 'Qingframe', version: '0.1.29' },
+            clientInfo: { name: 'Qingframe', version: '0.1.30' },
             capabilities: {}
         });
     }

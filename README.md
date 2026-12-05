@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=green" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.29-orange?style=flat-square" alt="Version 0.1.29"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.30-orange?style=flat-square" alt="Version 0.1.30"></a>
   <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square" alt="Electron 45"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows 10/11">
 </p>
@@ -74,7 +74,7 @@
 <a id="download"></a>
 ## 下载 · Download
 
-**当前版本 v0.1.29** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+**当前版本 v0.1.30** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
 
 > **English** — Grab the Windows installer or portable build from Releases. Everything is rendered on your machine; no account, no upload.
 
@@ -110,6 +110,14 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 
 <a id="whats-new"></a>
 ## 最近更新 · What's New
+
+### v0.1.30 · 2026-12-05
+
+- 新增第 92 款边框「年度照片墙」：整屏照片铺满 + 渐变大年份，可只描边、调占宽与位置；另加「拼贴墙」无缝铺满。
+- 预设墙支持搜索 / 标签 / 收藏 / 最近筛选与缩略图网格视图；窗口位置大小会被记住，Win11 贴靠布局可用。
+- 导出进度同步到任务栏并在完成时通知；设置页可查看与清理本地缓存。
+- 风格内建文字（VINTAGE、VHS 等）可双击改词；导出拼图改为先弹保存框再渲染。
+- 恢复照片墙会话 5.7s → 0.3s，拼图首帧 4.4s → 0.3s；修复竖拍照片方向被重复旋转的问题。
 
 ### v0.1.29 · 2026-11-24
 

@@ -1,6 +1,6 @@
 {
   "name": "qingframe-web",
-  "version": "0.1.29",
+  "version": "0.1.30",
   "description": "本地照片加框工具：艺术边框、光影、文字 Logo、模板与多图拼贴（Electron + Canvas 2D）",
   "main": "src/main/index.js",
   "scripts": {
@@ -35,7 +35,7 @@
     "test:logosize": "node tools/run-electron.js tools/test-logo-size-limit.js",
     "test:logopack": "node tools/test-logo-pack.js",
     "test:resetall": "node tools/run-electron.js tools/test-reset-all.js",
-    "test:mobile": "node tools/test-mobile-exif-geo.js && node tools/run-electron.js tools/test-mobile-exif-ui.js && node tools/run-electron.js tools/test-mobile-shell.js && node tools/run-electron.js tools/test-mobile-regress.js && node tools/run-electron.js tools/test-mobile-avatar.js && node tools/run-electron.js tools/test-mobile-details.js && node tools/run-electron.js tools/test-mobile-mine.js && node tools/run-electron.js tools/test-mobile-parity.js && node tools/run-electron.js tools/test-mobile-polish.js && node tools/run-electron.js tools/test-mobile-caps.js && node tools/run-electron.js tools/test-mobile-hardening.js",
+    "test:mobile": "node tools/test-mobile-exif-geo.js && node tools/run-electron.js tools/test-mobile-exif-ui.js && node tools/run-electron.js tools/test-mobile-export-size.js && node tools/run-electron.js tools/test-mobile-shell.js && node tools/run-electron.js tools/test-mobile-regress.js && node tools/run-electron.js tools/test-mobile-avatar.js && node tools/run-electron.js tools/test-mobile-details.js && node tools/run-electron.js tools/test-mobile-mine.js && node tools/run-electron.js tools/test-mobile-parity.js && node tools/run-electron.js tools/test-mobile-polish.js && node tools/run-electron.js tools/test-mobile-caps.js && node tools/run-electron.js tools/test-mobile-hardening.js",
     "test:mobile:parity": "node tools/run-electron.js tools/test-mobile-parity.js",
     "test:mobile:regress": "node tools/run-electron.js tools/test-mobile-regress.js",
     "test:mobile:avatar": "node tools/run-electron.js tools/test-mobile-avatar.js",
