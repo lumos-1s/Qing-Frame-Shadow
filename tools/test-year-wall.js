@@ -126,6 +126,66 @@ app.whenReady().then(async () => {
     check(restored.text === restored.year && restored.auto === 1 && restored.disabled,
         '重新跟随今年恢复当前年', JSON.stringify(restored));
 
+    // 墙入口：点「年度照片墙」卡片应关墙并自动进拼图页签。
+    // 此前只把 puzzle 写进模板、不切页签，用户回到画布页看到的还是单张图，表现就是"点了没反应"。
+    const wallEntry = await exec(`(async () => {
+        const A = window.App;
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        // 先离开拼图页签并复原预设，模拟"用户在画布页刷墙"的起点
+        A.switchTab('canvas');
+        await wait(120);
+        const p = A.presets.find(x => x.templateName === '年度照片墙');
+        A.template = JSON.parse(JSON.stringify(p));
+        A.openPresetWall();
+        await wait(500);
+        const before = document.querySelector('#inspTabs .tab.active');
+        await A.enterEditorFromWall(31);
+        await wait(500);
+        const active = document.querySelector('#inspTabs .tab.active');
+        const ov = document.getElementById('presetWall');
+        return {
+            beforeTab: before && before.dataset.tab,
+            tab: active && active.dataset.tab,
+            wallHidden: !!(ov && ov.hidden),
+            enabled: !!(A.template.puzzle && A.template.puzzle.enabled),
+            status: (document.getElementById('stMsg') || {}).textContent || ''
+        };
+    })()`);
+    check(wallEntry.tab === 'puzzle' && wallEntry.wallHidden && wallEntry.enabled,
+        '墙里点年度照片墙自动关墙并进拼图页签', JSON.stringify(wallEntry));
+    check(/已套用年度照片墙/.test(wallEntry.status), '状态栏说明已进入拼图', wallEntry.status);
+
+    // 照片不够时：墙不能关，也不能假装套用成功。
+    // 状态栏被墙压在底下看不见，必须用浮层 toast 说清楚。
+    const shortPhotos = await exec(`(async () => {
+        const A = window.App;
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const keep = A.images;
+        A.images = keep.slice(0, 3);
+        A.switchTab('canvas');
+        await wait(120);
+        A.openPresetWall();
+        await wait(400);
+        await A.enterEditorFromWall(31);
+        await wait(250);
+        const ov = document.getElementById('presetWall');
+        const active = document.querySelector('#inspTabs .tab.active');
+        const toast = document.getElementById('errToast');
+        const res = {
+            wallHidden: !!(ov && ov.hidden),
+            tab: active && active.dataset.tab,
+            toastShown: !!(toast && /show/.test(toast.className)),
+            toast: (toast && toast.textContent) || ''
+        };
+        A.images = keep;
+        A.closePresetWall(true);
+        return res;
+    })()`);
+    check(shortPhotos.wallHidden === false && shortPhotos.tab === 'canvas',
+        '照片不足时墙不关、不切页签', JSON.stringify(shortPhotos));
+    check(shortPhotos.toastShown && /至少需要 8 张/.test(shortPhotos.toast),
+        '照片不足用浮层 toast 说明门槛', shortPhotos.toast);
+
     console.log('─'.repeat(72));
     if (failures.length) {
         console.log(`失败 ${failures.length} 项：${failures.join(' / ')}`);

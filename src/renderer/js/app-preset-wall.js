@@ -1831,16 +1831,39 @@ window.App = Object.assign(window.App || {}, {
             if (typeof this.setStatus === 'function') this.setStatus(msg);
             return;
         }
+        // 年度照片墙是「拼图」预设（puzzle.layout = flow）。墙里的卡片封面本来按拼图渲染，
+        // 但拼图是独立页签：只把 puzzle 写进模板、不切页签，用户回到画布页看到的还是单张图，
+        // 表现就是"点了年度照片墙却没进拼图"。套用成功后直接送进拼图页签。
+        const isPuzzlePreset = !!(preset.puzzle && preset.puzzle.enabled);
+        // 门槛规则单源在 presetGate（照片不够年度照片墙时给原因）。
+        // 墙开着时状态栏被压在底下看不见，所以再用浮层 toast 说一遍。
+        const why = (typeof this.presetGate === 'function') ? this.presetGate(preset) : '';
+        if (why) {
+            if (typeof window.__showErrToast === 'function') window.__showErrToast(why, true);
+            if (typeof this.setStatus === 'function') this.setStatus(why);
+            return;
+        }
         // 统一入口：有照片就立刻套到当前图（撤销栈 + 保留用户元素），没照片就记为待应用，
         // 等导入时由 importPicked 复制给每张新图。墙和侧栏共用同一条逻辑。
-        if (typeof this.applyPresetToCurrent === 'function') this.applyPresetToCurrent(preset);
+        let applied = true;
+        if (typeof this.applyPresetToCurrent === 'function') applied = this.applyPresetToCurrent(preset);
         else this.template = JSON.parse(JSON.stringify(preset));
+        if (applied === false) return;   // 套用失败：墙留着，原因由 applyPresetToCurrent 说明
         this.closePresetWall(false);
+        // 切页签必须放在关墙之后：switchTab('puzzle') 会走预热与刷新，
+        // 墙还盖着的话那条「正在准备…」提示用户根本看不到。
+        if (isPuzzlePreset && typeof this.switchTab === 'function') this.switchTab('puzzle');
         const hasPhoto = !!(this.images && this.images.length);
         if (typeof this.setStatus === 'function') {
-            this.setStatus(hasPhoto
-                ? '已套用边框：' + item.name
-                : '已选择边框：' + item.name + '，导入照片开始编辑');
+            if (isPuzzlePreset) {
+                this.setStatus(hasPhoto
+                    ? '已套用年度照片墙，已进入拼图'
+                    : '已选择年度照片墙，导入照片后自动铺满');
+            } else {
+                this.setStatus(hasPhoto
+                    ? '已套用边框：' + item.name
+                    : '已选择边框：' + item.name + '，导入照片开始编辑');
+            }
         }
         if (typeof this.updateEmptyState === 'function') this.updateEmptyState();
     }
