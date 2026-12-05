@@ -155,6 +155,31 @@ app.whenReady().then(async () => {
         '墙里点年度照片墙自动关墙并进拼图页签', JSON.stringify(wallEntry));
     check(/已套用年度照片墙/.test(wallEntry.status), '状态栏说明已进入拼图', wallEntry.status);
 
+    // 左侧栏（边框预设列表）点年度照片墙：同样要切到拼图页签。
+    // 这条是用户反馈的入口：墙里已经会跳，但侧栏只写模板不切页签，右侧还停在边框参数。
+    const sideEntry = await exec(`(async () => {
+        const A = window.App;
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const p = A.presets.find(x => x.templateName === '年度照片墙');
+        A.template = A.defaultTemplate();
+        A.switchTab('canvas');
+        await wait(120);
+        // 模拟点击列表项：selectPreset 的第二个参数就是被点的卡片
+        const item = document.createElement('div');
+        item.className = 'preset-item';
+        A.selectPreset(p, item);
+        await wait(300);
+        const active = document.querySelector('#inspTabs .tab.active');
+        return {
+            tab: active && active.dataset.tab,
+            enabled: !!(A.template.puzzle && A.template.puzzle.enabled),
+            status: (document.getElementById('stMsg') || {}).textContent || ''
+        };
+    })()`);
+    check(sideEntry.tab === 'puzzle' && sideEntry.enabled,
+        '左侧栏点年度照片墙也切到拼图页签', JSON.stringify(sideEntry));
+    check(/已套用年度照片墙/.test(sideEntry.status), '侧栏套用后状态栏说明已进拼图', sideEntry.status);
+
     // 照片不够时：墙不能关，也不能假装套用成功。
     // 状态栏被墙压在底下看不见，必须用浮层 toast 说清楚。
     const shortPhotos = await exec(`(async () => {

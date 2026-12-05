@@ -1279,6 +1279,18 @@ window.App = Object.assign(window.App || {}, {
         document.querySelectorAll('.preset-item').forEach(el => el.classList.remove('active'));
         if (itemEl) itemEl.classList.add('active');
         this.buildTree(this._searchVal || '');
+        // 年度照片墙这类拼图预设：套用后必须把右侧参数栏切到「拼图」页。
+        // 只写模板不切页签的话，画布已经变成照片墙、右侧还停在边框参数，
+        // 用户就会觉得"点了没进拼图"（拼图的手势与参数都在那个页签里）。
+        // 只在用户点列表项时跳（itemEl 存在）：启动恢复草稿走的是 selectPreset(p)，
+        // 那条路不该抢用户当前的页签。
+        if (itemEl && p && p.puzzle && p.puzzle.enabled && typeof this.switchTab === 'function') {
+            this.switchTab('puzzle');
+            // switchTab 在导出中会拒绝切换，别把"已进入拼图"报给用户。
+            if (this.dom && this.dom.tabs && this.dom.tabs.querySelector('.tab.active[data-tab="puzzle"]')) {
+                this.setStatus('已套用年度照片墙，已进入拼图');
+            }
+        }
         return true;
     },
 
