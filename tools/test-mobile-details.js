@@ -96,11 +96,20 @@ app.whenReady().then(async () => {
             await wait(180);
             out.exportingToast = toast();
             document.getElementById('btnExport').click();
-            await wait(700);
+            // 用 indexOf 而非正则字面量：模板字符串会把 \d、\/ 等转义掉
+            for (let i = 0; i < 150; i++) {
+                const t = toast();
+                if (t.indexOf('已取消') >= 0 && t.indexOf('已导出') >= 0) break;
+                await wait(100);
+            }
             out.cancelToast = toast();
             out.savesAfterCancel = saves;
             document.getElementById('btnExport').click();
-            await wait(2400);
+            for (let i = 0; i < 150; i++) {
+                const t = toast();
+                if (t.indexOf('已导出') >= 0 && t.indexOf('已取消') < 0) break;
+                await wait(100);
+            }
             out.savesAfterRetry = saves;
             window.qfsNative.saveImage = origSave;
 
@@ -152,7 +161,9 @@ app.whenReady().then(async () => {
                 }
                 await wait(180);
                 const stored = JSON.parse(localStorage.getItem('qfm_styles') || '[]');
-                out.renamed = stored[0] && stored[0].name;
+                // 之前运行留下的自建风格可能排在前面，按改后的名字找
+                const hit = stored.find((s) => s && s.name === '改名后风格');
+                out.renamed = hit && hit.name;
             }
             const qEl = document.getElementById('styleQuery');
             qEl.value = '改名后';
@@ -226,7 +237,8 @@ app.whenReady().then(async () => {
         JSON.stringify({ start: r.exportingToast, cancel: r.cancelToast, saves: r.savesAfterCancel, retry: r.savesAfterRetry, err: r.err }));
     check(!r.err && /我的 → 从分享码导入/.test(r.shareNote || ''),
         '分享码文案指向真实入口', JSON.stringify({ note: r.shareNote, err: r.err }));
-    check(!r.err && r.tagSections === r.homeTags && r.homePresets === r.wallItems && r.wallItems > 80,
+    // 「最近使用」会重复露出已用过的预设，所以这里只要求不少于全部目录
+    check(!r.err && r.tagSections >= r.homeTags && r.homePresets >= r.wallItems && r.wallItems > 80,
         '首页风格目录：全部分类与全部预设都露出',
         JSON.stringify({ tags: r.tagSections + '/' + r.homeTags, cards: r.homePresets + '/' + r.wallItems, err: r.err }));
     check(!r.err && /没有选到照片/.test(r.avatarToast || ''),

@@ -2351,7 +2351,7 @@
     // ── 导出选项：长边 / 格式 / 画质，记住上次选择 ───────────────────────
     const EXPORT_PREF_KEY = 'qfm_export';
     // scope: current = 当前照片，all = 照片库里每一张都按现在的风格导一遍
-    const exportOpts = { maxEdge: 0, format: 'jpeg', quality: 0.92, scope: 'current', colorSpace: 'srgb', keepExif: 0, keepGps: 0 };
+    const exportOpts = { maxEdge: 0, format: 'jpeg', quality: 0.92, scope: 'current', colorSpace: 'srgb', keepExif: 0, keepGps: 0, targetKb: 0 };
     // 只用于提示文案，不进偏好（免得 localStorage 里多一个会过期的张数）
     let exportAllCount = 0;
     // 「存相册」按钮只影响本次导出：原生直写相册，失败退系统分享；用完即清
@@ -2376,6 +2376,13 @@
     if (!(Number(exportOpts.quality) > 0 && Number(exportOpts.quality) <= 1)) exportOpts.quality = 0.92;
     exportOpts.keepExif = Number(exportOpts.keepExif) === 1 ? 1 : 0;
     exportOpts.keepGps = Number(exportOpts.keepGps) === 1 ? 1 : 0;
+    // 目标体积档位：0=不限制。只认 UI 里真实存在的档，防止手改 localStorage 塞进天文数字
+    const TARGET_KB = [0, 500, 1024, 2048, 5120];
+    exportOpts.targetKb = Math.max(0, Number(exportOpts.targetKb) || 0);
+    if (TARGET_KB.indexOf(exportOpts.targetKb) < 0) {
+        exportOpts.targetKb = TARGET_KB.reduce((a, b) =>
+            Math.abs(b - exportOpts.targetKb) < Math.abs(a - exportOpts.targetKb) ? b : a, 0);
+    }
     // 只认弹层里真实存在的档位；旧版本/手改 localStorage 的 1234 会让整排 chip 都没有选中态
     const EXPORT_SIZES = [0, 8192, 4096, 4000, 2000, 1080];
     exportOpts.maxEdge = Math.max(0, Number(exportOpts.maxEdge) || 0);
@@ -2426,6 +2433,30 @@
             catch (_) { resolve(null); }
         });
     }
+    // 目标体积：对 JPEG quality 做有限次二分，命中后返回；始终留一档兜底。
+    // 每次 toBlob 都是重活，最多迭代 5 次；质量下限 0.35 再压就糊得没有意义。
+    // 注意命中后 quality 写回 exportOpts：下次同设置导出不必再二分。
+    async function fitBlobToTarget(cv, mime, blob, targetKb) {
+        const limit = targetKb * 1024;
+        if (!blob || !limit || mime !== 'image/jpeg' || blob.size <= limit) return blob;
+        let lo = 0.35, hi = exportOpts.quality > 0.35 ? exportOpts.quality : 0.92;
+        let best = blob, bestQ = exportOpts.quality;
+        // 质量已经很低还超限：直接试最低档，够不着就如实返回
+        if (hi <= lo + 0.01) {
+            const b = await canvasToBlob(cv, mime, lo);
+            return b && b.size < blob.size ? (exportOpts.quality = lo, b) : blob;
+        }
+        for (let i = 0; i < 5; i++) {
+            const mid = Math.round((lo + hi) * 100) / 100;
+            if (mid <= lo || mid >= hi) break;
+            const b = await canvasToBlob(cv, mime, mid);
+            if (!b) break;
+            if (b.size <= limit) { best = b; bestQ = mid; lo = mid; }  // 够小，试着再提质量
+            else hi = mid;                                             // 太大，降质量
+        }
+        if (best.size <= limit) exportOpts.quality = Math.round(bestQ * 100) / 100;
+        return best;
+    }
     async function encodeImageCanvas(src, image) {
         const cv = canvasForExport(src);
         const mime = exportMime();
@@ -2434,6 +2465,8 @@
         if (mime === 'image/webp' && (!blob || blob.type !== 'image/webp')) {
             blob = await canvasToBlob(cv, 'image/jpeg', exportOpts.quality);
         }
+        // 目标体积压缩：只在 JPEG 且超限时才反复编码；PNG/WebP 走各自的固定画质档
+        if (blob && exportOpts.targetKb > 0) blob = await fitBlobToTarget(cv, mime, blob, exportOpts.targetKb);
         const cs = effectiveColorSpace();
         if (blob && mime === 'image/jpeg' && cs !== 'srgb' && window.QfsIcc) {
             try {
@@ -2509,6 +2542,9 @@
         document.querySelectorAll('#optKeepExif .chip').forEach((b) => {
             b.classList.toggle('active', Number(b.dataset.keepexif) === exportOpts.keepExif);
         });
+        document.querySelectorAll('#optTargetKb .chip').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.targetkb) === exportOpts.targetKb);
+        });
         const rowQ = document.getElementById('rowQuality');
         if (rowQ) rowQ.hidden = exportOpts.format === 'png';
         const rowCs = document.getElementById('rowColorSpace');
@@ -2536,21 +2572,23 @@
                 : effectiveColorSpace() === 'p3' ? ' · Display P3' : ' · Adobe RGB';
             const ex = (exportOpts.keepExif === 1 && exportOpts.format === 'jpeg')
                 ? (exportOpts.keepGps === 1 ? ' · 保留拍摄时间+位置' : ' · 保留拍摄时间') : '';
+            const sizeGoal = (exportOpts.targetKb > 0 && exportOpts.format === 'jpeg')
+                ? ` · 目标 ≤${exportOpts.targetKb >= 1024 ? (exportOpts.targetKb / 1024) + 'MB' : exportOpts.targetKb + 'KB'}` : '';
             let text = '先导入一张照片';
             if (src) {
                 if (tab === 'crop') {
                     // 切图是整张成品按行列切，单块长边约为成片长边的 1/max(rows, cols)
                     const rows = Math.max(1, state.crop.rows), cols = Math.max(1, state.crop.cols);
                     const each = Math.max(1, Math.round(out / Math.max(rows, cols)));
-                    text = `切图 ${rows}×${cols} · 原图长边 ${out}px · 每块约 ${each}px · ${fmt}${quality}${cs}${ex}`;
+                    text = `切图 ${rows}×${cols} · 原图长边 ${out}px · 每块约 ${each}px · ${fmt}${quality}${cs}${ex}${sizeGoal}`;
                 } else if (exportOpts.scope === 'all' && exportAllCount > 1 && tab !== 'puzzle') {
                     // 批量导出每张按自己的尺寸来，不能拿当前照片的长边冒充「每张」
                     text = (exportOpts.maxEdge
                         ? `全部 ${exportAllCount} 张 · 每张长边不超过 ${exportOpts.maxEdge}px · ${fmt}${quality}${cs}`
-                        : `全部 ${exportAllCount} 张 · 每张按原尺寸 · ${fmt}${quality}${cs}`) + ex;
+                        : `全部 ${exportAllCount} 张 · 每张按原尺寸 · ${fmt}${quality}${cs}`) + ex + sizeGoal;
                 } else {
                     const subject = tab === 'puzzle' ? '拼图' : '成品';
-                    text = `${subject}长边 ${out}px · ${fmt}${quality}${cs}${ex}`;
+                    text = `${subject}长边 ${out}px · ${fmt}${quality}${cs}${ex}${sizeGoal}`;
                 }
             }
             hintEl.textContent = text;
@@ -2598,6 +2636,13 @@
             if (qBtn) { exportOpts.quality = Number(qBtn.dataset.quality) || 0.92; saveExportOpts(); paintExportOpts(); return; }
             const keBtn = t.closest('[data-keepexif]');
             if (keBtn) { exportOpts.keepExif = Number(keBtn.dataset.keepexif) === 1 ? 1 : 0; saveExportOpts(); paintExportOpts(); return; }
+            const tkBtn = t.closest('[data-targetkb]');
+            if (tkBtn) {
+                exportOpts.targetKb = Math.max(0, Number(tkBtn.dataset.targetkb) || 0);
+                saveExportOpts(); paintExportOpts();
+                if (exportOpts.targetKb && exportOpts.format !== 'jpeg') hint('目标大小只对 JPEG 生效');
+                return;
+            }
             const scBtn = t.closest('[data-scope]');
             if (scBtn) { exportOpts.scope = scBtn.dataset.scope === 'all' ? 'all' : 'current'; saveExportOpts(); paintExportOpts(); return; }
             if (t.id === 'btnExportGo' || t.id === 'btnExportAlbum') {

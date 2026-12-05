@@ -47,20 +47,23 @@
                            // （降采样会让导出的「原图」档位拿不到真实长边，宁可多占内存）
     const LRU_MAX = 4;     // 同时保留的烘焙缓存张数（24MP 一张约 96MB）
 
+    // 调色档位的唯一声明源（学 spektrafilm 的 param_manifest：路径键 + 展示元数据集中一处）。
+    // 旧版这里只有 k/label，DOM id 另外写在 initGrade() 的 ids 表里，改一个字段要动两处；
+    // 现在 domId / labelId 跟着字段走，syncGradeUI 不再自己拼字符串，避免镜像漂移。
     const GRADE_FIELDS = [
-        { k: 'exp', label: '曝光', min: -5, max: 5, step: 0.01, hint: 'EV：±5 档，1.00 = 一倍亮度' },
-        { k: 'con', label: '对比度', min: -100, max: 100, hint: '明暗反差' },
-        { k: 'sat', label: '饱和度', min: -100, max: 100, hint: '-100 为黑白' },
-        { k: 'vib', label: '自然饱和度', min: -100, max: 100, hint: '优先保护已经鲜艳的颜色' },
-        { k: 'temp', label: '色温', min: -100, max: 100, hint: '左冷右暖' },
-        { k: 'tint', label: '色调', min: -100, max: 100, hint: '左绿右品红（与 LR 同向）' },
-        { k: 'hi', label: '高光', min: -100, max: 100, hint: '只动亮部' },
-        { k: 'sh', label: '阴影', min: -100, max: 100, hint: '只动暗部' },
-        { k: 'white', label: '白色', min: -100, max: 100, hint: '白点：正档高光并合、负档压暗亮部' },
-        { k: 'black', label: '黑色', min: -100, max: 100, hint: '黑点：正档抬黑起雾、负档压死暗部' },
+        { k: 'exp', label: '曝光', min: -5, max: 5, step: 0.01, hint: 'EV：±5 档，1.00 = 一倍亮度', domId: 'slGradeExp', labelId: 'lblGradeExp' },
+        { k: 'con', label: '对比度', min: -100, max: 100, hint: '明暗反差：右＝更硬，左＝更软', domId: 'slGradeCon', labelId: 'lblGradeCon' },
+        { k: 'sat', label: '饱和度', min: -100, max: 100, hint: '-100 为黑白', domId: 'slGradeSat', labelId: 'lblGradeSat' },
+        { k: 'vib', label: '自然饱和度', min: -100, max: 100, hint: '优先保护已经鲜艳的颜色', domId: 'slGradeVib', labelId: 'lblGradeVib' },
+        { k: 'temp', label: '色温', min: -100, max: 100, hint: '左冷右暖', domId: 'slGradeTemp', labelId: 'lblGradeTemp' },
+        { k: 'tint', label: '色调', min: -100, max: 100, hint: '左绿右品红（与 LR 同向）', domId: 'slGradeTint', labelId: 'lblGradeTint' },
+        { k: 'hi', label: '高光', min: -100, max: 100, hint: '只动亮部', domId: 'slGradeHi', labelId: 'lblGradeHi' },
+        { k: 'sh', label: '阴影', min: -100, max: 100, hint: '只动暗部', domId: 'slGradeSh', labelId: 'lblGradeSh' },
+        { k: 'white', label: '白色', min: -100, max: 100, hint: '白点：正档高光并合、负档压暗亮部', domId: 'slGradeWhite', labelId: 'lblGradeWhite' },
+        { k: 'black', label: '黑色', min: -100, max: 100, hint: '黑点：正档抬黑起雾、负档压死暗部', domId: 'slGradeBlack', labelId: 'lblGradeBlack' },
         // 色阶的中间调（PS/LR 的 Levels 第二根三角）。与「对比度」不同：
         // 它只抬/压中间调，两端锚死，所以能在不动黑白场的前提下改通透度。
-        { k: 'gam', label: '中间调', min: -100, max: 100, hint: '只抬/压中间调，两端不动（色阶 gamma）' }
+        { k: 'gam', label: '中间调', min: -100, max: 100, hint: '只抬/压中间调，两端不动（色阶 gamma）', domId: 'slGradeGam', labelId: 'lblGradeGam' }
     ];
 
     // ── 颜色分级（对齐 LR 的 3 向 + 全局） ─────────────────────────
@@ -1042,15 +1045,17 @@
             || (!useLut && ((Number(params.vib) || 0) || cgActive(params.cg)))
             || (Number(params.det && params.det.dhz) || 0)) {
             const haze = (Number(params.det && params.det.dhz) || 0) ? acrHaze() : null;
-            const out = window.QfsColor && window.QfsColor.pass(c, params, tw, th, lut, haze, shData);
+            const color = window.QfsColor;
+            if (color && typeof color.passInto === 'function') {
+                // 显式把结果写回自有画布：不再把模块级共享的 GL 缓冲交出去，
+                // 缩略图 / 模板库 / 导出三路并发时不会互相覆盖。
+                color.passInto(c, params, tw, th, lut, haze, shData, c);
+                return c;
+            }
+            // 老版本 QfsColor 没有 passInto 时保持原口径（共享画布拷回自有画布）。
+            const out = color && color.pass(c, params, tw, th, lut, haze, shData);
             if (out) {
-                // GL 通道返回的是 app-color-grade.js 里的**模块级共享画布**(glc，标了
-                // __qfsShared)。直接把它当成 im._grade.canvas，所有照片的烘焙结果就会指向
-                // 同一张画布：后烘的图覆盖先烘的，切回上一张时 selectImage 看到 canvas 有值
-                // 就不再重烘，画布于是显示另一张照片的像素 —— 也就是「两张照片串了」。
-                // 2D 回退通道自己新建画布，可以直接交出去；共享画布必须落回自有画布。
                 if (!out.__qfsShared) return out;
-                // 落回时复用 c（尺寸一致），不再额外分配一张全分辨率画布
                 g.setTransform(1, 0, 0, 1, 0, 0);
                 g.clearRect(0, 0, tw, th);
                 g.drawImage(out, 0, 0);
@@ -1831,7 +1836,7 @@
                 if (inp) inp.value = String(v);
                 // 标签必须走 updateLabel:它是数字框(.pval-num)的唯一同步入口,
                 // 直接写 textContent 会让切照片/编程设值后数字框停在旧值。
-                const id = 'lblGrade' + f.k.charAt(0).toUpperCase() + f.k.slice(1);
+                const id = f.labelId;
                 const text = v === 0 ? '0' : (v > 0 ? '+' + v : String(v));
                 if (typeof this.updateLabel === 'function') this.updateLabel(id, text);
                 else if (d.labels[f.k]) d.labels[f.k].textContent = text;
@@ -1931,17 +1936,13 @@
 
         initGrade() {
             const $ = (id) => document.getElementById(id);
-            const ids = {
-                exp: 'slGradeExp', con: 'slGradeCon', sat: 'slGradeSat', vib: 'slGradeVib',
-                temp: 'slGradeTemp', tint: 'slGradeTint', hi: 'slGradeHi', sh: 'slGradeSh',
-                white: 'slGradeWhite', black: 'slGradeBlack', gam: 'slGradeGam'
-            };
             const sliders = {}, labels = {};
             let any = false;
+            // DOM 绑定完全由 GRADE_FIELDS 驱动，不再另维护一份 id 映射。
             for (const f of GRADE_FIELDS) {
-                const s = $(ids[f.k]);
+                const s = $(f.domId);
                 if (s) { sliders[f.k] = s; any = true; }
-                labels[f.k] = $('lblGrade' + f.k.charAt(0).toUpperCase() + f.k.slice(1));
+                labels[f.k] = $(f.labelId);
             }
             if (!any) return;
             this._gradeDom = { sliders, labels, wrap: $('grpGrade') };

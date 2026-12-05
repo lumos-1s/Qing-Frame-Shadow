@@ -535,6 +535,9 @@ window.App = Object.assign(window.App || {}, {
         try {
             // 批量时只补全当前这张：一次把 20 张全解成全尺寸会白涨一大截内存
             const cur = im || this.image;
+            // 草稿恢复时方向校正是 2048 代理，切图要原图尺寸才不糊。
+            // 与下面 ensureFullGrade 的顺序不能反：补底图会作废按小图烘的调色缓存。
+            if (cur && this.ensureFullOrient) await this.ensureFullOrient(cur);
             if (cur && window.ensureFullGrade) window.ensureFullGrade(cur);
             await this._awaitFrameRender();
             let src = this.dom.canvas;
@@ -1611,6 +1614,9 @@ window.App = Object.assign(window.App || {}, {
         this.progressWrap(true);
         const label = document.getElementById('exportProgressText');
         if (label) { label.style.display = ''; label.textContent = `导出中 ${n + 1}/${total} · ${pct}% · ${String(name || '').replace(/\.[^.]+$/, '')}`; }
+        // 切到别的窗口也能从任务栏看到进度（写盘阶段由主进程继续推）
+        const api = window.qingframe;
+        if (api && api.setTaskbarProgress) api.setTaskbarProgress((n + 1) / total);
     },
     // 进度条容器:空闲时整条隐藏。此前它常驻一条 120×6 的空轨道,像状态栏里多了个坏滑块。
     // 必须写显式 display 值:不能写 ''(清掉内联样式会回落到 CSS 的 display:none,进度条就永远不出来了)。
@@ -1671,6 +1677,8 @@ window.App = Object.assign(window.App || {}, {
         if (btnCancel) btnCancel.style.display = 'none';
         const label = document.getElementById('exportProgressText');
         if (label) label.style.display = 'none';
+        const api = window.qingframe;
+        if (api && api.setTaskbarProgress) api.setTaskbarProgress(-1);
         delete this._exportAbort;
     }
 });

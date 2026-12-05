@@ -1,21 +1,134 @@
 // 拼图模块：拼图页签 + 拼图画布交互 + 拼图导出 —— 从 app.js 拆分
 window.App = Object.assign(window.App || {}, {
+    /* ══ 忙碌提示 ══
+       拼图导出是这条链上唯一真的好慢的一步：4000px 整图合成 + JPEG 编码，
+       实测 694ms。这期间界面一帧都不动，用户会以为点空了。
+       做法：先把提示画上屏（两帧 rAF 保证已 paint），再干活，干完撤掉。
+       返回 Promise，调用方 await 它即可；不 await 也能用（返回值丢弃）。
+       注意：绝不要把「改模板」的操作包进来 —— 延迟两帧执行期间模板引用可能
+       被别的路径换掉（实测 switchTab 会），写入就会落进孤儿对象、画面全空。 */
+    busyRun(label, fn) {
+        const prog = this.dom && this.dom.importProgress;
+        const paint = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        if (!prog) return Promise.resolve().then(fn);
+        if (this._busyOn) return Promise.resolve().then(fn);
+        this._busyOn = true;
+        // 这条进度条没有真实百分比（不知道编码还剩多久），走不确定动画：
+        // 会动的滑块才说明程序没死，一个钉死的 34% 反而像卡住了。
+        this._hintToken = 0;
+        this._hintShown = false;
+        prog.classList.add('indeterminate');
+        if (this.dom.importProgressText) this.dom.importProgressText.textContent = label;
+        prog.style.transition = 'opacity .18s ease';
+        prog.style.opacity = '0';
+        prog.style.display = 'flex';
+        requestAnimationFrame(() => { prog.style.opacity = '1'; });
+        return paint().then(async () => {
+            try { return await fn(); }
+            finally {
+                prog.style.opacity = '0';
+                setTimeout(() => {
+                    prog.style.display = 'none';
+                    prog.style.opacity = '';
+                    prog.classList.remove('indeterminate');
+                    this._busyOn = false;
+                }, 200);
+            }
+        });
+    },
+
+    /* ══ 拼图准备提示 ══
+       进拼图页 / 换版式 / 一键铺满时，真正花时间的是「给每张照片建绘制代理」
+       （createImageBitmap 走浏览器内部线程，主线程其实空闲）。问题是这期间画面
+       停在旧状态，用户看到的就是"点了没反应"。
+
+       与 busyRun 的分工：
+       - busyRun：同步长任务，必须先 paint 提示再执行（延迟两帧），用于导出。
+       - 本方法：调用方本身就是异步的，只负责"显示 / 撤掉"，不改变执行时序。
+
+       防闪烁两条：
+       1) 短于 delay 的活儿根本不显示 —— 4 宫格 60ms 就好的操作不该闪一下；
+       2) 显示过的至少停留 minShow —— 否则一闪而过比不提示更让人分心。 */
+    puzzleBusyHint(label, opts) {
+        const prog = this.dom && this.dom.importProgress;
+        if (!prog) return () => {};
+        // 导出占着这条提示（它有自己的文案和更重要的进度）：让位，别抢
+        if (this._busyOn) return () => {};
+        const delay = (opts && opts.delay != null) ? opts.delay : 140;
+        const minShow = (opts && opts.minShow != null) ? opts.minShow : 420;
+        const token = (this._hintToken || 0) + 1;
+        this._hintToken = token;
+        let shownAt = 0;
+        const timer = setTimeout(() => {
+            if (this._hintToken !== token || this._busyOn) return;
+            // 导入 / 恢复进度正占着同一条（它有真实百分比，信息更足）：让位
+            if (prog.style.display !== 'none' && !this._hintShown) return;
+            shownAt = performance.now();
+            this._hintShown = true;
+            if (this.dom.importProgressText) this.dom.importProgressText.textContent = label;
+            prog.classList.add('indeterminate');
+            prog.style.transition = 'opacity .18s ease';
+            prog.style.opacity = '0';
+            prog.style.display = 'flex';
+            requestAnimationFrame(() => {
+                if (this._hintToken === token) prog.style.opacity = '1';
+            });
+        }, delay);
+        return () => {
+            clearTimeout(timer);
+            if (this._hintToken !== token) return;   // 已被更新的提示接管
+            this._hintToken = 0;
+            if (!shownAt) return;                    // 根本没显示过，不用收尾
+            if (this._busyOn) { this._hintShown = false; return; }  // 导出接管了
+            const wait = Math.max(0, minShow - (performance.now() - shownAt));
+            setTimeout(() => {
+                if (this._hintToken || this._busyOn) return;   // 期间又被接管
+                prog.style.opacity = '0';
+                setTimeout(() => {
+                    if (this._hintToken || this._busyOn) return;
+                    prog.style.display = 'none';
+                    prog.style.opacity = '';
+                    prog.classList.remove('indeterminate');
+                    this._hintShown = false;
+                }, 200);
+            }, wait);
+        };
+    },
+
+    // 预热提示的文案：说清"在准备哪个版式、多少格"，比一句"请稍候"有用
+    puzzleWarmLabel() {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk) return '正在准备拼图…';
+        const n = this.puzzleSlotCount(pk.layout || 'single');
+        return `正在准备${this.puzzleLayoutLabel(pk.layout || 'single')} · ${n} 格…`;
+    },
+
+    // 「换了一批照片进格子 / 换了版式」之后的渲染入口。
+    // 不能直接 scheduleRender：首帧里会给每张照片同步建 canvas 代理
+    // （72 张实测 1148ms 同步块，界面整段冻住，看起来就是卡死）。
+    // 改走预热：createImageBitmap 在浏览器内部线程建好，期间主线程可响应，
+    // 顺便把「正在准备…」的提示画上屏。
+    _renderPuzzleHeavy() {
+        if (typeof this._warmPuzzleThenRender === 'function') this._warmPuzzleThenRender();
+        else this.scheduleRender(true);
+    },
     /* ══ 拼图页签 ══ */
     puzzleLayouts() {
         return [
             ['single', '单张'], ['h2', '2·左右'], ['v2', '2·上下'], ['as2', '一大一小'],
             ['h3', '3·横排'], ['v3', '3·竖排'], ['grid4', '4·宫格'], ['as4', '1大3小'],
             ['h4', '4·横排'], ['v4', '4·竖排'], ['grid6', '6·宫格'], ['grid9', '9·宫格'],
+            ['flow', '照片墙'], ['collage', '拼贴墙（不规则）'],
         ];
     },
 
     layoutTypeOf(layout) {
-        const map = { single: 0, h2: 1, v2: 2, as2: 3, h3: 4, v3: 5, grid4: 6, as4: 7, h4: 8, v4: 9, grid6: 10, grid9: 11 };
+        const map = { single: 0, h2: 1, v2: 2, as2: 3, h3: 4, v3: 5, grid4: 6, as4: 7, h4: 8, v4: 9, grid6: 10, grid9: 11, flow: 12, collage: 13 };
         return map[layout] != null ? map[layout] : 0;
     },
 
     layoutKeyOf(type) {
-        const keys = ['single', 'h2', 'v2', 'as2', 'h3', 'v3', 'grid4', 'as4', 'h4', 'v4', 'grid6', 'grid9'];
+        const keys = ['single', 'h2', 'v2', 'as2', 'h3', 'v3', 'grid4', 'as4', 'h4', 'v4', 'grid6', 'grid9', 'flow', 'collage'];
         return (type >= 0 && type < keys.length) ? keys[type] : 'single';
     },
 
@@ -39,6 +152,8 @@ window.App = Object.assign(window.App || {}, {
             v4: ['1/1/4/13', '4/1/7/13', '7/1/10/13', '10/1/13/13'],
             grid6: ['1/1/7/5', '1/5/7/9', '1/9/7/13', '7/1/13/5', '7/5/13/9', '7/9/13/13'],
             grid9: ['1/1/5/5', '1/5/5/9', '1/9/5/13', '5/1/9/5', '5/5/9/9', '5/9/9/13', '9/1/13/5', '9/5/13/9', '9/9/13/13'],
+            flow: ['1/1/7/4', '7/1/10/4', '10/1/13/4', '1/4/5/7', '5/4/13/7', '1/7/8/13', '8/7/13/13'],
+            collage: ['1/1/6/5', '6/1/10/3', '10/1/13/6', '1/5/4/9', '4/5/9/8', '1/9/7/13', '7/9/13/13'],
         };
         const cells = (areas[val] || areas.single)
             .map(a => `<i style="grid-area:${a}"></i>`)
@@ -220,6 +335,13 @@ window.App = Object.assign(window.App || {}, {
     setPuzzleLayout(layoutType) {
         if (!this.template) return;
         const pk = this.template.puzzle || (this.template.puzzle = this.defaultTemplate().puzzle);
+        if (this.layoutKeyOf(layoutType) === 'flow') {
+            const min = this.flowMinPhotosOf(pk);
+            if ((this.images || []).length < min) {
+                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${(this.images || []).length} 张`);
+                return;
+            }
+        }
         this.migratePuzzle();
         const oldN = this.puzzleSlotCount(pk.layout || 'single');
         const carried = this.collectPuzzleSlotContent(pk, oldN);
@@ -228,16 +350,46 @@ window.App = Object.assign(window.App || {}, {
         pk.layoutType = layoutType;
         pk.axisVals = oldAxes || {};
         pk.enabled = 1;
+        if (pk.layout === 'collage') {
+            if (!pk.collageTemplate) pk.collageTemplate = 'c18_976';
+            if (pk.collageGap == null) pk.collageGap = 0;
+            if (pk.collageBorder == null) pk.collageBorder = 0;
+            if (pk.collageCorner == null) pk.collageCorner = 0;
+            if (!pk.canvasRatio || pk.canvasRatio === 'auto') pk.canvasRatio = '16:9';
+            pk.slotFill = 'cover';
+        }
+        if (pk.layout === 'flow') {
+            if (!pk.flowCount) pk.flowCount = 72;
+            if (!pk.flowCols) pk.flowCols = 10;
+            if (!pk.flowMinPhotos) pk.flowMinPhotos = 20;
+            if (!pk.canvasRatio || pk.canvasRatio === 'auto') pk.canvasRatio = '16:9';
+            if (pk.gap == null || pk.gap > 8) pk.gap = 1;
+            if (pk.borderColor == null) pk.borderColor = '000000';
+            if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+            this.rebuildFlowRects(pk);
+        }
         this._puzzleAxisHover = null;
         this.reflowPuzzleSlots(pk, carried.carried, carried.emptyCaps);
+        if (pk.layout === 'collage' && this.images && this.images.length) {
+            const n = this.puzzleSlotCount('collage');
+            const seen = new Set();
+            const picked = [];
+            (this.batchSel || []).forEach((i) => {
+                if (i >= 0 && i < this.images.length && !seen.has(i)) { seen.add(i); picked.push(i); }
+            });
+            for (let i = 0; i < this.images.length; i++) if (!seen.has(i)) picked.push(i);
+            for (let i = 0; i < n; i++) {
+                pk.slots[i] = { imageIndex: picked[i % picked.length], fillMode: 'cover', zoom: 100, offsetX: 0, offsetY: 0 };
+            }
+        }
         this.reconcilePuzzleCaptions(pk);
         // 布局按钮只管版式：以前这里会吃掉胶片条勾选并把所有格子重填一遍，
         // 和「一键铺满 / 补满空位」语义重叠，用户分不清。填图统一走那两个显式按钮。
         this.saveCurrentTemplate();
-        this.switchTab('puzzle');
+        this.switchTab('puzzle');     // 切页签里已经走预热（会显示「正在准备…」）
         this.refreshPuzzleUI();
         this.buildThumbnails();
-        this.scheduleRender(true);
+        this._renderPuzzleHeavy();    // 预热进行中时这里只是补一次渲染请求
     },
 
     // 收集当前布局里"有图"的格子（连同该格字幕），用于换布局时按顺序重排。
@@ -301,6 +453,10 @@ window.App = Object.assign(window.App || {}, {
     ensurePuzzleSlotsCount(pk) {
         const n = this.puzzleSlotCount(pk.layout || 'single');
         this.migratePuzzle();
+        for (const k in pk.slots) {
+            const i = parseInt(k, 10);
+            if (!isNaN(i) && (i < 0 || i >= n)) delete pk.slots[k];
+        }
         for (let i = 0; i < n; i++) {
             if (!pk.slots[i]) pk.slots[i] = { fillMode: pk.slotFill || 'cover', zoom: pk.zoom || 100, offsetX: 0, offsetY: 0 };
         }
@@ -329,8 +485,210 @@ window.App = Object.assign(window.App || {}, {
     },
 
     puzzleSlotCount(layout) {
+        if (layout === 'collage') {
+            const pk = this.template && this.template.puzzle;
+            if (window.__collageRects) return window.__collageRects(pk).length;
+            return 18;
+        }
+        if (layout === 'flow') {
+            const pk = this.template && this.template.puzzle;
+            const actual = Array.isArray(pk && pk.flowRects) ? pk.flowRects.length : 0;
+            const n = Math.round(Number(actual || (pk && pk.flowCount)) || 72);
+            return Math.max(1, Math.min(120, n));
+        }
         const n = { single: 1, as2: 2, h2: 2, v2: 2, h3: 3, v3: 3, as4: 4, grid4: 4, h4: 4, v4: 4, grid6: 6, grid9: 9 };
         return n[layout] || 1;
+    },
+
+    // 年度照片墙的年份是巨大厚笔画渐变数字，笔画镂空处透出照片。
+    // width = 数字块占画布宽的比例（0.50–0.85，留出四周照片）；text 可随时改。
+    defaultFlowYear() {
+        return {
+            text: String(new Date().getFullYear()), auto: 1, width: 0.8,
+            from: '#ff7898', to: '#ffc94f', pos: 'middle', opacity: 100, outline: 0
+        };
+    },
+
+    flowMinPhotosOf(pk) {
+        return Math.max(8, Math.min(120, Math.round(Number(pk && pk.flowMinPhotos) || 20)));
+    },
+
+    // 按当前胶片条照片重算照片墙格子的相对坐标。
+    // 只使用真实导入的照片，每张只出现一次；低于最低数量时不排版并提示。
+    rebuildFlowRects(pk) {
+        const p = pk || (this.template && this.template.puzzle);
+        if (!p || p.layout !== 'flow' || typeof window.__buildFlowRects !== 'function') return false;
+        const all = (this.images || []).map((im) => ({
+            w: im.w || (im.el && im.el.naturalWidth) || 1,
+            h: im.h || (im.el && im.el.naturalHeight) || 1
+        }));
+        const min = this.flowMinPhotosOf(p);
+        if (all.length < min) {
+            p.flowRects = [];
+            p.slots = {};
+            return false;
+        }
+        const target = Math.max(1, Math.min(120, Math.round(Number(p.flowCount) || 72)));
+        p.flowRects = window.__buildFlowRects(p, all.slice(0, Math.min(target, all.length)));
+        return true;
+    },
+
+    reflowWall() {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') { this.setStatus('请先选择照片墙布局'); return; }
+        const min = this.flowMinPhotosOf(pk);
+        if ((this.images || []).length < min) {
+            this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${(this.images || []).length} 张`);
+            return;
+        }
+        this.onSettingCommit();
+        this.rebuildFlowRects(pk);
+        this.rePuzzleFill();
+        this.setStatus(`照片墙已重排：${this.puzzleSlotCount('flow')} 张照片，无重复`);
+    },
+
+    setWallYear(text) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const digits = String(text || '').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
+        pk.flowYear.text = digits || String(new Date().getFullYear());
+        // 用户手输年份 = 退出「跟随今年」，否则下次渲染还会被当前年覆盖。
+        pk.flowYear.auto = 0;
+        this.rebuildFlowRects(pk);
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    setWallSize(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const pct = Math.max(50, Math.min(85, Math.round(Number(value) || 70)));
+        pk.flowYear.width = pct / 100;
+        this.rebuildFlowRects(pk);
+        this.updateLabel('lblWallSize', pct + '%');
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setWallAutoYear(on) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        pk.flowYear.auto = on ? 1 : 0;
+        if (pk.flowYear.auto) pk.flowYear.text = String(new Date().getFullYear());
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    setWallColor(key, value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow' || (key !== 'from' && key !== 'to')) return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        if (!/^#[0-9a-fA-F]{6}$/.test(String(value || ''))) return;
+        pk.flowYear[key] = String(value).toLowerCase();
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setWallPos(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        pk.flowYear.pos = ['top', 'middle', 'bottom'].indexOf(value) >= 0 ? value : 'middle';
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setWallOpacity(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const v = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+        pk.flowYear.opacity = v;
+        this.updateLabel('lblWallOpacity', v + '%');
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setWallOutline(on) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        pk.flowYear.outline = on ? 1 : 0;
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setWallColsMode(on) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        pk.colsMode = on ? 'custom' : 'auto';
+        this.saveCurrentTemplate();
+        this.reflowWall();
+    },
+
+    // 面板显示的是「实际」列数：默认自适应时用户拖的 10 列在只有 20 张图时其实只铺 7 列。
+    flowActualCols(pk) {
+        const n = (Array.isArray(pk && pk.flowRects) && pk.flowRects.length)
+            ? pk.flowRects.length
+            : Math.min(Number(pk && pk.flowCount) || 72, (this.images || []).length);
+        if (typeof window.__flowColsOf !== 'function' || n <= 0) return { cols: pk && pk.flowCols || 10, count: n };
+        return { cols: window.__flowColsOf(pk, n), count: n };
+    },
+
+    setWallCount(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        pk.flowCount = Math.max(8, Math.min(120, Math.round(Number(value) || 72)));
+        this.updateLabel('lblWallCount', String(pk.flowCount));
+        this.saveCurrentTemplate();
+        this.reflowWall();
+    },
+
+    collageTemplates() {
+        return (typeof window !== 'undefined' && window.__collageTemplateList)
+            ? window.__collageTemplateList() : [];
+    },
+
+    setCollageTemplate(id) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'collage') return;
+        const list = this.collageTemplates();
+        pk.collageTemplate = list.some((t) => t.id === id) ? id : (list[0] && list[0].id) || 'c18_976';
+        this.saveCurrentTemplate();
+        this.rePuzzleFill();
+        this.setStatus(`已切换拼贴模板「${(list.find((t) => t.id === pk.collageTemplate) || {}).label || pk.collageTemplate}」`);
+    },
+
+    setCollageGap(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'collage') return;
+        pk.collageGap = Math.max(0, Math.min(40, Math.round(Number(value) || 0)));
+        this.updateLabel('lblCollageGap', String(pk.collageGap));
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setCollageBorder(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'collage') return;
+        pk.collageBorder = Math.max(0, Math.min(40, Math.round(Number(value) || 0)));
+        this.updateLabel('lblCollageBorder', String(pk.collageBorder));
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
+    setWallCols(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        pk.flowCols = Math.max(4, Math.min(12, Math.round(Number(value) || 10)));
+        this.updateLabel('lblWallCols', String(pk.flowCols));
+        this.saveCurrentTemplate();
+        this.reflowWall();
     },
 
     syncPuzzleFromUI() {
@@ -446,34 +804,43 @@ window.App = Object.assign(window.App || {}, {
         // 字幕门牌下拉:列出全部分割间隙与全部格子;已绑定字幕的项带圆点标记
         const pick = $('cbPuzzleGapPick');
         if (pick) {
-            pick.innerHTML = '';
-            const noneOpt = document.createElement('option');
-            noneOpt.value = '';
-            noneOpt.textContent = '不选中';
-            pick.appendChild(noneOpt);
-            const mark = (bound) => bound ? '● ' : '';
-            for (let i = 0; i < n; i++) {
-                const o = document.createElement('option');
-                o.value = 's' + i;
-                o.textContent = mark(!!(pk.captions && pk.captions[i])) + this.captionPlaceLabel('s' + i);
-                pick.appendChild(o);
-            }
+            // 选项内容只跟「版式 + 轴数 + 哪些位置绑了字幕」有关。拖动间隙/缩放这类
+            // 滑块每帧都会走到 refreshPuzzleUI，旧实现每次都 innerHTML='' 重建七十多个
+            // option，等于每帧重排一次整块下拉。签名没变就跳过重建，只同步选中值。
             const axes = window.__clampPuzzleAxes ? window.__clampPuzzleAxes(pk.layout || 'single', pk.axisVals) : { v: [], h: [] };
             const vAxes = axes.v || [], hAxes = axes.h || [];
             // 横间隙:每行图片下方一条全宽字幕带(行数 = 横轴数 + 1,最末一条为底部字幕带)
             const capRowN = hAxes.length + 1;
-            for (let i = 0; i < capRowN; i++) {
-                const o = document.createElement('option');
-                o.value = 'h' + i;
-                o.textContent = mark(!!(pk.gapCaptions && pk.gapCaptions['h' + i])) + this.captionPlaceLabel('h' + i);
-                pick.appendChild(o);
+            const markOf = (m) => Object.keys(m || {}).sort().map(k => k + ((m || {})[k] ? '1' : '0')).join(',');
+            const optSig = [pk.layout || 'single', n, capRowN, vAxes.length,
+                markOf(pk.captions), markOf(pk.gapCaptions)].join('|');
+            if (pick._optSig !== optSig) {
+                pick._optSig = optSig;
+                pick.innerHTML = '';
+                const noneOpt = document.createElement('option');
+                noneOpt.value = '';
+                noneOpt.textContent = '不选中';
+                pick.appendChild(noneOpt);
+                const mark = (bound) => bound ? '● ' : '';
+                for (let i = 0; i < n; i++) {
+                    const o = document.createElement('option');
+                    o.value = 's' + i;
+                    o.textContent = mark(!!(pk.captions && pk.captions[i])) + this.captionPlaceLabel('s' + i);
+                    pick.appendChild(o);
+                }
+                for (let i = 0; i < capRowN; i++) {
+                    const o = document.createElement('option');
+                    o.value = 'h' + i;
+                    o.textContent = mark(!!(pk.gapCaptions && pk.gapCaptions['h' + i])) + this.captionPlaceLabel('h' + i);
+                    pick.appendChild(o);
+                }
+                vAxes.forEach((_, i) => {
+                    const o = document.createElement('option');
+                    o.value = 'v' + i;
+                    o.textContent = mark(!!(pk.gapCaptions && pk.gapCaptions['v' + i])) + this.captionPlaceLabel('v' + i);
+                    pick.appendChild(o);
+                });
             }
-            vAxes.forEach((_, i) => {
-                const o = document.createElement('option');
-                o.value = 'v' + i;
-                o.textContent = mark(!!(pk.gapCaptions && pk.gapCaptions['v' + i])) + this.captionPlaceLabel('v' + i);
-                pick.appendChild(o);
-            });
             const isNone = this._puzzleSlot == null || this._puzzleSlot === '';
             if (isNone) {
                 pick.value = '';
@@ -518,6 +885,74 @@ window.App = Object.assign(window.App || {}, {
                     lbl.textContent = `未选中格子 · ${layoutLabel}`;
                     lbl.title = '点画布上的格子，可单独调整图片偏移/缩放';
                 }
+            }
+        }
+        // 拼贴墙参数：只有 collage 布局才露出；旧网格/照片墙面板不受影响
+        const collageBox = $('collageParamGroup');
+        if (collageBox) collageBox.hidden = pk.layout !== 'collage';
+        if (pk.layout === 'collage') {
+            const list = this.collageTemplates();
+            const sel = $('cbCollageTemplate');
+            if (sel) {
+                const cur = pk.collageTemplate || 'c18_976';
+                sel.innerHTML = list.map((t) => `<option value="${t.id}">${t.label}</option>`).join('');
+                sel.value = list.some((t) => t.id === cur) ? cur : ((list[0] && list[0].id) || cur);
+            }
+            if ($('slCollageGap')) {
+                const v = Math.max(0, Math.min(40, pk.collageGap || 0));
+                $('slCollageGap').value = String(v);
+                this.updateLabel('lblCollageGap', String(v));
+            }
+            if ($('slCollageBorder')) {
+                const v = Math.max(0, Math.min(40, pk.collageBorder || 0));
+                $('slCollageBorder').value = String(v);
+                this.updateLabel('lblCollageBorder', String(v));
+            }
+        }
+
+        // 年度照片墙参数：只有 flow 布局才露出，其他版式保持面板干净
+        const wallBox = $('wallParamGroup');
+        if (wallBox) wallBox.hidden = pk.layout !== 'flow';
+        if (pk.layout === 'flow') {
+            const year = pk.flowYear || (pk.flowYear = this.defaultFlowYear());
+            if (year.auto === 1) year.text = String(new Date().getFullYear());
+            const auto = year.auto !== 0;
+            if ($('chkWallAuto')) $('chkWallAuto').checked = auto;
+            if ($('tfWallYear')) {
+                $('tfWallYear').value = year.text || String(new Date().getFullYear());
+                $('tfWallYear').disabled = auto;
+            }
+            if ($('slWallSize')) {
+                const pct = Math.max(50, Math.min(85, Math.round((year.width || 0.8) * 100)));
+                $('slWallSize').value = String(pct);
+                this.updateLabel('lblWallSize', pct + '%');
+            }
+            if ($('cpWallFrom')) $('cpWallFrom').value = year.from || '#ff7898';
+            if ($('cpWallTo')) $('cpWallTo').value = year.to || '#ffc94f';
+            if ($('selWallPos')) $('selWallPos').value = year.pos || 'middle';
+            if ($('slWallOpacity')) {
+                const v = Math.max(0, Math.min(100, Number(year.opacity == null ? 100 : year.opacity)));
+                $('slWallOpacity').value = String(v);
+                this.updateLabel('lblWallOpacity', v + '%');
+            }
+            if ($('chkWallOutline')) $('chkWallOutline').checked = year.outline === 1;
+            if ($('chkWallColsPriority')) $('chkWallColsPriority').checked = pk.colsMode === 'custom';
+            const info = this.flowActualCols(pk);
+            const actual = info.count;
+            if ($('slWallCount')) {
+                const count = Math.max(8, Math.min(120, pk.flowCount || 72));
+                $('slWallCount').value = String(count);
+                this.updateLabel('lblWallCount', String(actual || count));
+            }
+            if ($('slWallCols')) {
+                const cols = Math.max(4, Math.min(12, pk.flowCols || 10));
+                $('slWallCols').value = String(cols);
+                this.updateLabel('lblWallCols', pk.colsMode === 'custom'
+                    ? `${cols}（实际 ${info.cols}）` : `${cols}（自适应 ${info.cols}）`);
+            }
+            if ($('wallHint')) {
+                const min = this.flowMinPhotosOf(pk);
+                $('wallHint').textContent = `至少导入 ${min} 张；当前 ${(this.images || []).length} 张，实际铺 ${actual || 0} 张 × ${info.cols} 列，每张只出现一次。`;
             }
         }
         this.loadCaptionFromModel();
@@ -769,6 +1204,67 @@ window.App = Object.assign(window.App || {}, {
         if (!pk || !pk.enabled) { this.setStatus('拼图未启用'); return; }
         if (!this.images || !this.images.length) { this.setStatus('请先导入照片'); return; }
         this.onSettingCommit();
+        if (pk.layout === 'collage') {
+            const n = this.puzzleSlotCount('collage');
+            this.ensurePuzzleSlotsCount(pk);
+            const picked = (this.batchSel && this.batchSel.length)
+                ? this.batchSel.slice()
+                : this.images.map((_, i) => i);
+            if (!picked.length) { this.setStatus('请先导入照片'); return; }
+            for (let i = 0; i < n; i++) {
+                const sc = pk.slots[i] || (pk.slots[i] = {});
+                sc.imageIndex = picked[i % picked.length];
+                sc.imagePath = undefined;
+                sc.fillMode = 'cover';
+                sc.zoom = 100;
+                sc.offsetX = 0;
+                sc.offsetY = 0;
+                delete sc.rotate;
+            }
+            this.batchSel = [];
+            this.selectedIdx = [];
+            this.saveCurrentTemplate();
+            this.refreshPuzzleUI();
+            this.buildThumbnails();
+            this._renderPuzzleHeavy();
+            this.setStatus(`拼贴墙已铺满 ${n} 块${picked.length < n ? '（照片不足，已循环填充）' : ''}`);
+            return;
+        }
+        if (pk.layout === 'flow') {
+            const ok = this.rebuildFlowRects(pk);
+            if (!ok) {
+                const min = this.flowMinPhotosOf(pk);
+                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${this.images.length} 张`);
+                return;
+            }
+            this.ensurePuzzleSlotsCount(pk);
+            const n = this.puzzleSlotCount('flow');
+            const picked = [];
+            const seen = new Set();
+            (this.batchSel || []).forEach((i) => {
+                if (i >= 0 && i < this.images.length && !seen.has(i)) { seen.add(i); picked.push(i); }
+            });
+            for (let i = 0; i < this.images.length && picked.length < n; i++) {
+                if (!seen.has(i)) { seen.add(i); picked.push(i); }
+            }
+            for (let i = 0; i < n; i++) {
+                const sc = pk.slots[i] || (pk.slots[i] = {});
+                sc.imageIndex = picked[i];
+                sc.imagePath = undefined;
+                sc.zoom = 100;
+                sc.offsetX = 0;
+                sc.offsetY = 0;
+                delete sc.rotate;
+            }
+            this.batchSel = [];
+            this.selectedIdx = [];
+            this.saveCurrentTemplate();
+            this.refreshPuzzleUI();
+            this.buildThumbnails();
+            this._renderPuzzleHeavy();
+            this.setStatus(`照片墙已铺满 ${n} 张照片，每张只出现一次`);
+            return;
+        }
         this.ensurePuzzleSlotsCount(pk);
         const n = this.puzzleSlotCount(pk.layout || 'single');
         const main = this.image ? this.images.indexOf(this.image) : -1;
@@ -788,7 +1284,7 @@ window.App = Object.assign(window.App || {}, {
         this.saveCurrentTemplate();
         this.refreshPuzzleUI();
         this.buildThumbnails();
-        this.scheduleRender(true);
+        this._renderPuzzleHeavy();
         this.setStatus(order.length ? `已按勾选照片顺序重新拼接 ${n} 个格子，位置/缩放/旋转已重置` : `无勾选照片，已用当前主图铺满 ${n} 个格子，位置/缩放/旋转已重置`);
     },
 
@@ -800,6 +1296,7 @@ window.App = Object.assign(window.App || {}, {
         if (!this.images || !this.images.length) { this.setStatus('请先导入照片'); return; }
         this.onSettingCommit();
         this.ensurePuzzleSlotsCount(pk);
+        if (pk.layout === 'flow') this.rebuildFlowRects(pk);
         const n = this.puzzleSlotCount(pk.layout || 'single');
         const used = new Set();
         for (let i = 0; i < n; i++) {
@@ -832,7 +1329,7 @@ window.App = Object.assign(window.App || {}, {
         this.saveCurrentTemplate();
         this.refreshPuzzleUI();
         this.buildThumbnails();
-        this.scheduleRender(true);
+        this._renderPuzzleHeavy();
         this.setStatus(filled ? `已补满 ${filled} 个空格` : '没有空格需要补');
     },
 
@@ -1006,13 +1503,18 @@ window.App = Object.assign(window.App || {}, {
         // 与 renderPuzzle 共用同一份几何：字幕带一变高，格子会整体上移、被压扁，
         // 这里若还按原始轴位算，点选就会整体偏下（点第二行选中第一行）。
         const g = window.__puzzleGeometry(pk, W, H);
+        // 年份砖夹在照片格之间但不占槽位；点它不选中照片，索引按非年份格计数。
+        let photo = 0;
         for (let i = 0; i < g.rects.length; i++) {
             const r = g.rects[i];
             const hx0 = r[0] * W + g.gapPx;
             const hy0 = r[1] * H + g.gapPx;
             const hx1 = (r[0] + r[2]) * W - g.gapPx;
             const hy1 = (r[1] + r[3]) * H - g.gapPx;
-            if (x >= hx0 && x <= hx1 && y >= hy0 && y <= hy1) return i;
+            if (x >= hx0 && x <= hx1 && y >= hy0 && y <= hy1) {
+                return r[4] === 'year' ? null : photo;
+            }
+            if (r[4] !== 'year') photo++;
         }
         return null;
     },
@@ -1317,6 +1819,23 @@ window.App = Object.assign(window.App || {}, {
         const ext = fmt === 'jpeg' ? 'jpg' : fmt;
         const qRaw = this.dom.slExportQuality ? parseInt(this.dom.slExportQuality.value, 10) : 92;
         const quality = fmt === 'png' ? 1 : Math.min(1, Math.max(0.6, (qRaw || 92) / 100));
+        const im0 = this.images && this.images.length ? this.images[this.currentIdx != null ? this.currentIdx : 0] : null;
+        const pzName = im0 ? (im0.name || 'photo').replace(/\.[^.]+$/, '') : '';
+        const filename = pzName ? `${pzName}_拼图.${ext}` : `拼图.${ext}`;
+
+        // ① 先弹保存位置。以前是「先渲 4000px + toDataURL 同步编码，再弹框」——
+        //    4000px 整图合成 + base64 编码要 0.5~2 秒，这段时间保存框根本不出现，
+        //    用户看到的就是「点了导出，几秒钟没反应」。顺序换过来，弹框立刻出来，
+        //    等用户选完路径再干活（和主导出 exportImage 的口径一致）。
+        const api = window.qingframe;
+        if (!api || typeof api.pickExportLocation !== 'function' || typeof api.writeExportFiles !== 'function') {
+            this.setStatus('当前环境不支持导出'); return;
+        }
+        let loc;
+        try { loc = await api.pickExportLocation({ count: 1, hintName: filename }); }
+        catch (e) { loc = null; }
+        if (!loc || loc.canceled) { this.setStatus('已取消导出'); return; }
+
         // 槽位里如果有 RAW，先把参与合成的照片补到全尺寸：拼图成品是 4000px，
         // 用 1600px 代理画进去那几格会明显糊。
         if (this.rawPrepareOutput) await this.rawPrepareOutput([this.image], [this.template]);
@@ -1342,7 +1861,10 @@ window.App = Object.assign(window.App || {}, {
                         bgx.drawImage(src, 0, 0);
                         src = bg;
                     }
-                    return this.applyExportColorSpace(src).toDataURL(mime, quality).split(',')[1];
+                    // ② 编码走 toBlob + 字节直传（和主导出同一条 _encodeExportCanvas）：
+                    //    toDataURL 是同步的、要占住主线程，还要把结果拼成 base64 字符串
+                    //    （体积 +33%），主进程再 decode 回来 —— 4000px 图上这一来一回就是几百 ms。
+                    return await this._encodeExportCanvas(this.applyExportColorSpace(src), mime, quality);
                 } catch (e) {
                     console.error('[exportPuzzle] render failed', e);
                     this.setStatus('导出失败');
@@ -1358,18 +1880,32 @@ window.App = Object.assign(window.App || {}, {
                 }
             })();
         };
-        const base64 = await exportPuzzleNow();
-        if (!base64) {
+        // 4000px 整图合成 + 编码实测约 690ms，这段时间界面完全不动。
+        // 先把「正在导出」画上屏再干活，否则用户以为按钮没响应。
+        const enc = await this.busyRun('正在导出 4000px 拼图…', () => exportPuzzleNow());
+        if (!enc || (!enc.bytes && !enc.data)) {
             // 导出档渲染的最后一帧还留在 canvas 上,重排一帧把预览画回正常档位
             if (this.image) this.scheduleRender(true);
+            if (enc !== false) this.setStatus('导出失败：没有生成图像数据');
             return;
         }
-        const im0 = this.images && this.images.length ? this.images[this.currentIdx != null ? this.currentIdx : 0] : null;
-        const pzName = im0 ? (im0.name || 'photo').replace(/\.[^.]+$/, '') : '';
-        const filename = pzName ? `${pzName}_拼图.${ext}` : `拼图.${ext}`;
-        const r = await window.qingframe.saveImage(base64, filename, this.exportColorSpace());
-        if (r) this.setStatus('拼图已导出');
-        else this.setStatus('导出失败');
+        let r;
+        try {
+            r = await api.writeExportFiles({
+                location: loc,
+                files: [Object.assign({ filename, ext, colorSpace: this.exportColorSpace() }, enc)]
+            }) || {};
+        } catch (e) { r = { ok: 0, error: String((e && e.message) || e) }; }
+        if (r.ok) {
+            this.setStatus('拼图已导出');
+            // 导出成功后留一个「打开位置」入口，和主导出的补救动作对齐
+            const dir = loc.mode === 'dir' ? loc.dir
+                : String(loc.filePath || '').replace(/[\\/][^\\/]+$/, '');
+            if (dir) { this._lastExportDest = dir; this._syncExportActions(); }
+        } else {
+            const why = (r.failures && r.failures[0] && r.failures[0].reason) || r.error || '写入失败';
+            this.setStatus('导出失败：' + why);
+        }
         if (this.image) this.scheduleRender(true);
     }
 });

@@ -151,6 +151,7 @@ window.App = Object.assign(window.App || {}, {
         if (name === 'puzzle') {
             this.refreshPuzzleUI();
             this.setStatus('已进入拼图');
+            this._warmPuzzleThenRender();
         }
         if (typeof this.updatePuzzleExitEntry === 'function') this.updatePuzzleExitEntry();
         if (typeof this.updatePuzzleSlotBar === 'function') this.updatePuzzleSlotBar();
@@ -161,6 +162,45 @@ window.App = Object.assign(window.App || {}, {
         if (window.QfsPanelDensity) window.QfsPanelDensity.onTab(name);
         this.updateExportEntry();
         if (this.updateStatusSize) this.updateStatusSize();
+    },
+
+    // 进拼图页（以及换版式/重铺）前，先把这次要用到的照片代理预热成 ImageBitmap。
+    //
+    // 为什么必须预热：canvas 作为 drawImage 的源，**每个不同对象首次**使用时
+    // Chrome 都要给它拍一次快照。实测 72 个不同 canvas 铺满一帧 1186ms，
+    // 而 72 个 ImageBitmap 是 0ms、同一个 canvas 画 72 次也是 0ms ——
+    // 也就是说这 1.2 秒是一次性的「首个源快照」成本，正好落在用户点进来的那一帧。
+    // 预热是异步的（createImageBitmap 走浏览器内部线程，不占主线程），
+    // 期间 _drainRenderQueue 会空转等它，预热完再画，那一帧就是 0ms。
+    _warmPuzzleThenRender() {
+        if (this._puzzleWarming) return;
+        const warm = window.__prewarmPuzzleProxies;
+        if (typeof warm !== 'function') { this.scheduleRender(true); return; }
+        this._puzzleWarming = true;
+        // 预热期间画面停在旧状态（_drainRenderQueue 会让位等它），主线程虽然空闲，
+        // 但用户看到的就是"点了没反应"。给一条会动的提示说明在准备什么。
+        const endHint = (this.puzzleBusyHint && this.puzzleBusyHint(this.puzzleWarmLabel()))
+            || (() => {});
+        let guard = 0;
+        let closed = false;
+        const done = () => {
+            if (closed) return;          // 兜底定时器与预热完成可能都会进来，只收一次尾
+            closed = true;
+            clearTimeout(guard);
+            this._puzzleWarming = false;
+            // 预热只是把代理建好，画面要等下一帧才更新。代理齐全时那一帧是 0ms 量级，
+            // 但万一没建全（老机器 / 超大图）仍会同步补建 —— 所以等这一帧真的画完
+            // 再撤提示，而不是 scheduleRender 一提交就撤。
+            const fin = () => { try { endHint(); } catch (_) {} };
+            try {
+                const p = this.flushRender && this.flushRender();
+                if (p && typeof p.then === 'function') p.then(fin, fin);
+                else { this.scheduleRender(true); fin(); }
+            } catch (_) { fin(); }
+        };
+        // 兜底：预热万一卡住（老机器 / 超大图），1.5s 后放行渲染，绝不把界面一直吊着
+        guard = setTimeout(done, 1500);
+        try { Promise.resolve(warm(this)).then(done, done); } catch (_) { done(); }
     },
 
     // 主导出按钮跟随当前页签:拼图/切图页签下它变成「导出拼图 / 导出切图」。
@@ -182,6 +222,17 @@ window.App = Object.assign(window.App || {}, {
             if (labelEl.textContent !== label) labelEl.textContent = label;
         } else if (btn.textContent !== label) {
             btn.textContent = label;
+        }
+        // 多选照片时把「同步到选中」从「…」提到顶栏，并在状态栏明确显示勾选数量。
+        const syncTop = document.getElementById('btnSyncSelTop');
+        if (syncTop) {
+            syncTop.hidden = selected <= 1;
+            syncTop.title = `将当前边框 / 调色应用到选中的 ${selected} 张照片 (Ctrl+D)`;
+        }
+        const selEl = document.getElementById('stSel');
+        if (selEl) {
+            selEl.hidden = selected <= 1;
+            selEl.textContent = selected > 1 ? `已选 ${selected} 张` : '';
         }
         // 切图页签的产物是多张图,画布不是最终成品,复制按钮在这个页签下没有意义
         if (this.dom.btnCopy) this.dom.btnCopy.style.display = tab === 'grid' ? 'none' : '';
@@ -500,30 +551,52 @@ window.App = Object.assign(window.App || {}, {
         this.setStatus(this.statusMsg && !this.statusMsg.startsWith('输出') ? this.statusMsg : '');
     },
 
+    // 'system' 跟随系统：用 matchMedia 而不是 nativeTheme IPC，preload 不用多暴露一个通道。
+    systemThemeDark() {
+        try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
+        catch (e) { return true; }
+    },
+
     toggleTheme() {
-        const isDark = !document.documentElement.classList.contains('dark');
-        const theme = isDark ? 'dark' : 'light';
+        // 顶栏按钮只在深/浅之间切；若当前是跟随系统，先按系统实际值取反。
+        const effectiveDark = this._themePref === 'system' ? this.systemThemeDark() : document.documentElement.classList.contains('dark');
+        const theme = effectiveDark ? 'light' : 'dark';
         this.applyTheme(theme);
         // 持久化:下次启动沿用当前主题。主进程对 prefs 做字段级合并,单独存 theme 不会冲掉
         // fontScale / exportQuality 等其它偏好(见 main/state.js saveState)。
         if (window.qingframe && window.qingframe.savePrefs) {
             window.qingframe.savePrefs({ theme }).catch(() => {});
         }
-        return isDark;
+        return effectiveDark;
     },
 
-    // 应用主题:theme 为 'dark' | 'light'。启动恢复与手动切换统一走这里,并同步设置里的分段控件。
+    // 应用主题:theme 为 'dark' | 'light' | 'system'。启动恢复与手动切换统一走这里,并同步设置里的分段控件。
     applyTheme(theme) {
-        const root = document.documentElement;
-        root.classList.toggle('dark', theme === 'dark');
+        const pref = (theme === 'light' || theme === 'system') ? theme : 'dark';
+        this._themePref = pref;
+        const dark = pref === 'system' ? this.systemThemeDark() : pref === 'dark';
+        document.documentElement.classList.toggle('dark', dark);
         const seg = document.getElementById('segTheme');
         if (seg) {
             seg.querySelectorAll('[data-theme]').forEach((b) => {
-                const on = b.dataset.theme === theme;
+                const on = b.dataset.theme === pref;
                 b.classList.toggle('active', on);
                 b.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
         }
+        this.initThemeWatcher();
+    },
+
+    // 跟随系统时监听系统主题变化；只装一次，避免每次 applyTheme 都加监听器。
+    initThemeWatcher() {
+        if (this._themeWatcherBound) return;
+        this._themeWatcherBound = true;
+        try {
+            const mq = window.matchMedia('(prefers-color-scheme: dark)');
+            const onChange = () => { if (this._themePref === 'system') this.applyTheme('system'); };
+            if (mq.addEventListener) mq.addEventListener('change', onChange);
+            else if (mq.addListener) mq.addListener(onChange);
+        } catch (e) { /* 老 WebView 不支持就只按启动时的系统值走 */ }
     },
 
     /* ── 用户资料(仅本地,用于签名/头像) ── */
