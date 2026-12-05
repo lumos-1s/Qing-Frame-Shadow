@@ -332,6 +332,25 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #historyDock button:disabled { opacity: .25; }
 #stage.cropping #historyDock { display: none; }
 
+/* 预设强度浮条：左右让开参考线按钮与撤销/重做，只占画布底部一条 */
+#presetStrengthDock {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+  z-index: 8; display: flex; align-items: center; gap: 8px;
+  width: min(290px, calc(100% - 118px));
+  padding: 6px 12px;
+  border: 1px solid var(--border); border-radius: var(--r-pill);
+  background: rgba(19, 21, 19, .82);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+#presetStrengthDock[hidden] { display: none; }
+#presetStrengthDock label { flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
+#presetStrengthDock input[type="range"] { flex: 1 1 auto; min-width: 0; }
+#presetStrengthDock output {
+  flex: 0 0 38px; text-align: right; font-size: 11px; color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+#stage.cropping #presetStrengthDock { display: none; }
+
 /* 构图参考线：只覆盖照片本身，压一层极淡的白线，不抢画面 */
 #gridOverlay {
   position: absolute; inset: 0; z-index: 5; pointer-events: none;
@@ -507,6 +526,19 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 
 /* ── 通用控件 ─────────────────────────────────────────────────── */
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+/* 风格专题（边框/胶片/极简/电影/拍立得）用下划线 tab，和下面 21 个分类胶囊分层：
+   专题是「我要找什么」，分类是「它属于哪一类」，两层长得一样会分不清。 */
+.style-topics { gap: 14px; padding-bottom: 2px; }
+.style-topics .topic-chip {
+  flex: 0 0 auto; min-height: 32px; padding: 0 2px;
+  border: 0; border-radius: 0; background: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-3); font-size: 13px;
+}
+.style-topics .topic-chip.active {
+  border-bottom-color: var(--primary); background: none; box-shadow: none;
+  color: var(--primary); font-weight: 600;
+}
 .chips::-webkit-scrollbar { display: none; }
 .chip {
   flex: 0 0 auto; min-height: 44px; padding: 0 13px; border-radius: var(--r-md);
@@ -699,6 +731,31 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   color: var(--text-2); font-size: 11px; white-space: nowrap;
 }
 .mini-act:active { border-color: var(--primary); color: var(--primary); }
+/* 显影动画：导入照片/套预设时，画面像底片显影一样从灰雾里浮出来。
+   只动 opacity/filter，不碰布局；系统开了「减少动态效果」就静默。 */
+@keyframes qfDevelop {
+  0% { opacity: .22; filter: brightness(1.35) contrast(.8) saturate(.5) blur(1.6px); }
+  55% { opacity: 1; filter: brightness(1.06) contrast(.97) saturate(.92) blur(0); }
+  100% { opacity: 1; filter: none; }
+}
+#previewCanvas.dev-anim { animation: qfDevelop .52s cubic-bezier(.2, .7, .2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  #previewCanvas.dev-anim { animation: none; }
+}
+
+/* 预设强度：套风格后出现在搜索框上方，0% 去掉边框/颗粒，100% 预设原样 */
+.preset-strength {
+  display: flex; align-items: center; gap: 10px;
+  margin: 2px 0 10px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface);
+}
+.preset-strength label { flex: 0 0 auto; font-size: 12px; color: var(--text-2); }
+.preset-strength input[type="range"] { flex: 1 1 auto; min-width: 0; }
+.preset-strength output {
+  flex: 0 0 42px; text-align: right; font-size: 12px; color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
 .style-search { display: flex; gap: 8px; align-items: center; margin: 10px 0 8px; }
 .style-search input {
   flex: 1 1 auto; min-width: 0; height: 38px; padding: 0 12px;

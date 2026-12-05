@@ -10,8 +10,11 @@
         image: null, images: [], preset: null, template: window.qfsNative.defaultTemplate(),
         page: 'home', homeQuery: '',
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
-        filter: '全部', activeSlot: 0, importing: false, exporting: false,
+        filter: '全部', topic: '全部', activeSlot: 0, importing: false, exporting: false,
         query: '', favOnly: false, pendingDel: -1, panelScroll: {},
+        // 预设强度：套预设前/后的模板各存一份，滑杆在两者间插值。
+        // 只混视觉参数（边框/圆角/颗粒/光效），文字与图层仍按预设走。
+        presetStrength: 1, presetBase: null, presetFull: null,
         puzzle: { enabled: 1, layout: 'grid4', gap: 6, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff', slots: {} },
         crop: { rows: 3, cols: 3, pad: 0, offX: 0, offY: 0, picked: new Set(), blocks: [], touched: false }
     };
@@ -1168,6 +1171,18 @@
         });
     }
 
+    // 显影：只在「导入新照片 / 套新预设」这类整幅变化的时刻播一次，
+    // 拖滑块和撤销不播，否则每次都闪一下反而廉价。
+    let developTimer = 0;
+    function playDevelop() {
+        if (!canvas) return;
+        canvas.classList.remove('dev-anim');
+        void canvas.offsetWidth;
+        canvas.classList.add('dev-anim');
+        clearTimeout(developTimer);
+        developTimer = setTimeout(() => canvas.classList.remove('dev-anim'), 620);
+    }
+
     // 把当前页签的内容画到预览画布。puzzle 走独立管线；其余页签都画「照片 + 风格 + 调色」。
     // opts 可临时覆盖 displayMax/exportScale 等渲染档位（导出原尺寸时用），
     // 不传则回到 1600px 预览档，并清掉上一次导出残留的 exportScale。
@@ -1933,6 +1948,7 @@
             updateEmpty();
             if (state.page !== 'edit') showPage('edit');
             render(state.tab);
+            playDevelop();
         } finally {
             hideProgress();
             state.importing = false;
@@ -2150,6 +2166,9 @@
         // 「头像纪念 / 签名+参数」等预设显式写 avatarShow:1，表示这套风格要带头像；
         // 票根类显式写 avatarShow:0，表示默认不带，不能被上一份模板盖回去。
         const prevT = state.template;
+        // 强度滑杆的 0% 基准：套预设前的模板。「恢复预设默认」不该把基准冲掉，
+        // 否则用户把强度拖到 40% 再点恢复，0% 会变成上一版 40% 的样子。
+        const baseTpl = (opts && opts.reset) ? state.presetBase : clone(prevT);
         state.preset = p;
         state.template = clone(p);
         state.template.templateName = p.templateName || p._fileName || '';
@@ -2212,12 +2231,17 @@
                 jumpPuzzle = true;
             }
         }
+        // 记下「完整预设」与「基准」，滑杆拖动时用两者插值；新套预设一律回到 100%。
+        state.presetBase = baseTpl || null;
+        state.presetFull = clone(state.template);
+        state.presetStrength = 1;
         const name = p.templateName || p._fileName || '已套用风格';
         if (state.image) {
             const b = stageEmpty.querySelector('b');
             if (b) b.textContent = name;
             hint(`已套用「${name}」`);
             renderPreview(true);
+            playDevelop();
             stageBar(name, dimsOf(state.image));
         } else {
             hint(`已套用「${name}」，导入照片后生效`);
@@ -2232,7 +2256,64 @@
         });
         const plainBtn = document.getElementById('btnPlainStyle');
         if (plainBtn) plainBtn.classList.remove('active');
+        syncStrengthDock();
         if (jumpPuzzle) render('puzzle');
+    }
+
+    // 预设强度：只插值「视觉浓度」相关的数值，文字/图层/Logo 仍按预设走。
+    // 这样 0% 是「去掉边框与颗粒、保留排版」，而不是把整份预设撤销掉。
+    function mixTemplate(base, applied, t) {
+        const out = clone(applied);
+        if (!base || t >= 0.999) return out;
+        if (t <= 0.001) t = 0;
+        const mix = (a, b) => a * (1 - t) + b * t;
+        ['baseMargin', 'cornerConfig', 'lightEffect'].forEach((k) => {
+            const b0 = base[k], a0 = applied[k];
+            if (!b0 || !a0 || typeof b0 !== 'object' || typeof a0 !== 'object') return;
+            out[k] = Object.assign({}, a0);
+            Object.keys(a0).forEach((f) => {
+                if (typeof a0[f] === 'number' && typeof b0[f] === 'number') {
+                    out[k][f] = mix(b0[f], a0[f]);
+                }
+            });
+        });
+        ['photoFrameBorderSize', 'blurIntensity', 'paramFontSize'].forEach((k) => {
+            if (typeof applied[k] === 'number' && typeof base[k] === 'number') {
+                out[k] = mix(base[k], applied[k]);
+            }
+        });
+        // 开关类没有中间态：过半才亮，避免 30% 时出现「半开的漏光」。
+        ['bgBlurEnable', 'vignetteEnable', 'lightLeakEnable', 'filmGrainEnable'].forEach((k) => {
+            if (out.baseMargin && out.baseMargin[k] !== undefined) {
+                out.baseMargin[k] = (t < 0.5 && base.baseMargin) ? base.baseMargin[k] : applied.baseMargin[k];
+            }
+            if (out.lightEffect && out.lightEffect[k] !== undefined) {
+                out.lightEffect[k] = (t < 0.5 && base.lightEffect) ? base.lightEffect[k] : applied.lightEffect[k];
+            }
+        });
+        return out;
+    }
+    function applyPresetStrength(t) {
+        if (!state.presetFull) return;
+        const v = Math.min(1, Math.max(0, Number(t) || 0));
+        state.presetStrength = v;
+        state.template = mixTemplate(state.presetBase, state.presetFull, v);
+        A.template = state.template;
+        renderPreviewSoon();
+    }
+    // 强度浮条：编辑页、非拼图、且套了预设才出现；切页签/回到原图即时收起。
+    function syncStrengthDock() {
+        const dock = document.getElementById('presetStrengthDock');
+        if (!dock) return;
+        const show = !!(state.preset && state.presetFull
+            && state.page === 'edit' && state.tab !== 'puzzle');
+        dock.hidden = !show;
+        if (!show) return;
+        const v = Math.round((Number(state.presetStrength) || 0) * 100);
+        const sl = document.getElementById('presetStrength');
+        const out = document.getElementById('presetStrengthOut');
+        if (sl) sl.value = String(v);
+        if (out) out.textContent = v + '%';
     }
 
     // 回到原图：清空边框/文字/Logo，但保留拼图配置——用户可能只是想去掉相框
@@ -2242,6 +2323,9 @@
         const t = window.qfsNative.defaultTemplate();
         if (keepPuzzle) t.puzzle = keepPuzzle;
         state.preset = null;
+        state.presetBase = null;
+        state.presetFull = null;
+        state.presetStrength = 1;
         state.template = t;
         A.template = t;
         if (state.image) {
@@ -2256,6 +2340,7 @@
         panel.querySelectorAll('[data-preset]').forEach((b) => b.classList.remove('active'));
         const plain = document.getElementById('btnPlainStyle');
         if (plain) plain.classList.add('active');
+        syncStrengthDock();
     }
 
     // 临时把当前照片换成全尺寸源，渲染导出帧后立即还原。
@@ -2433,6 +2518,11 @@
         document.querySelectorAll('#optSize .chip').forEach((b) => {
             b.classList.toggle('active', Number(b.dataset.size) === size);
         });
+        // 成片比例是模板字段：高亮当前画布比例，导出时按它出图（只补边不裁照片）
+        const curRatio = (state.template && state.template.canvasRatio) || 'original';
+        document.querySelectorAll('#optRatio .chip').forEach((b) => {
+            b.classList.toggle('active', b.dataset.ratio === curRatio);
+        });
         document.querySelectorAll('#optFormat .chip').forEach((b) => {
             b.classList.toggle('active', b.dataset.format === exportOpts.format);
         });
@@ -2502,6 +2592,23 @@
         exportSheetEl.addEventListener('click', (e) => {
             const t = e.target;
             if (t.closest('[data-export-close]') || t.id === 'btnExportCancel') { closeExportSheet(); return; }
+            const ratioBtn = t.closest('[data-ratio]');
+            if (ratioBtn) {
+                const before = canvas.width + 'x' + canvas.height;
+                state.template.canvasRatio = ratioBtn.dataset.ratio;
+                A.template = state.template;
+                renderPreview(true);
+                paintExportOpts();
+                // 部分相框预设把版式钉死了；点完尺寸没变就说清楚，别让人以为没反应
+                if (ratioBtn.dataset.ratio !== 'original') {
+                    setTimeout(() => {
+                        if (canvas.width + 'x' + canvas.height === before) {
+                            hint('这个预设的版式是固定的，改比例不会变');
+                        }
+                    }, 420);
+                }
+                return;
+            }
             const sizeBtn = t.closest('[data-size]');
             if (sizeBtn) { exportOpts.maxEdge = Number(sizeBtn.dataset.size) || 0; saveExportOpts(); paintExportOpts(); return; }
             const fmtBtn = t.closest('[data-format]');
@@ -3249,6 +3356,22 @@
         if (empty) empty.hidden = n > 0;
     }
 
+    // 风格专题：比 tag 更贴近「我要找边框」的意图。按风格名/相框类型/分类词匹配，
+    // 与 tag 筛选可叠加（先选「边框」专题，再点「胶片」tag 取交集）。
+    const STYLE_TOPICS = [
+        ['全部', null],
+        ['边框', /frame|border|card|stamp|ticket|邮票|票根|报纸|双线|画框|相框|拍立得|胶片|电影|宽荧幕|卡片/i],
+        ['胶片', /film|胶片|菲林|portra|kodak|颗粒|漏光|撕边|双胶片/i],
+        ['极简', /minimal|极简|白边|黑边|留白|纯色|白框|黑框|白底/i],
+        ['电影', /movie|ticket|cinema|电影|票根|宽荧幕|letterbox/i],
+        ['拍立得', /polaroid|拍立得|手写/i]
+    ];
+    function topicMatch(x, topic) {
+        const def = STYLE_TOPICS.find(([k]) => k === topic);
+        if (!def || !def[1]) return true;
+        return def[1].test(`${x.p.photoFrameStyle || ''} ${x.name} ${x.tag}`);
+    }
+
     function stylePage() {
         const presets = window.QF_PRESETS || [];
         const items = (window.QF_WALL && window.QF_WALL.items) || [];
@@ -3261,9 +3384,12 @@
             return { p, i, wall, name, tag: (wall && wall.tag) || '', key: favKey(p) };
         });
         let shown = state.filter === '全部' ? all : all.filter((x) => x.tag === state.filter);
+        if (state.topic !== '全部') shown = shown.filter((x) => topicMatch(x, state.topic));
         if (state.favOnly) shown = shown.filter((x) => favSet.has(x.key));
         if (q) shown = shown.filter((x) => (x.name + ' ' + x.tag).toLowerCase().indexOf(q) >= 0);
         const chips = tags.map((t) => `<button class="chip${state.filter === t ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+        const topicChips = STYLE_TOPICS.map(([k]) =>
+            `<button class="chip topic-chip${state.topic === k ? ' active' : ''}" data-topic="${esc(k)}">${esc(k)}</button>`).join('');
         const favChip = `<button class="fav-chip${state.favOnly ? ' on' : ''}" data-fav-toggle="1" aria-pressed="${state.favOnly}">★ ${favSet.size}</button>`;
         // 套了风格之后也要能回到「无边框」：放在长廊最前面，用当前照片当封面
         const plainCover = state.image ? thumbOf(state.image, 0.5) : '';
@@ -3312,6 +3438,7 @@
                 <input id="styleQuery" type="search" enterkeyhint="search" placeholder="搜风格或分类，如 拍立得 / 胶片" value="${esc(state.query)}">
                 ${favChip}
             </div>
+            <div class="chips style-topics">${topicChips}</div>
             <div class="chips">${chips}</div>
             <div class="style-rail">${plainCard}${mineCards}${cards}</div>
             <p class="panel-note" id="styleEmpty"${shown.length ? ' hidden' : ''}>没有匹配的风格，换个关键词，或点「★ 收藏」看已收藏的风格。</p>`;
@@ -3624,6 +3751,44 @@
             </div>`;
     }
 
+    // 随机配方：在「不把照片调坏」的范围内随机走一组参数，再随机决定是否上颗粒/晕影。
+    // 与自动调色互补——自动求稳，随机求惊喜；结果仍可继续拖滑块微调。
+    function randomRecipe() {
+        if (!state.image) { hint('先导入一张照片'); return; }
+        if (typeof A.setGrade !== 'function') { hint('调色模块未就绪'); return; }
+        pushUndo();
+        const r = (a, b) => a + Math.random() * (b - a);
+        const ri = (a, b) => Math.round(r(a, b));
+        const det = Object.assign(defaultDet(),
+            (state.image.grade && state.image.grade.det) || {});
+        det.tex = ri(-8, 12);
+        det.clar = ri(-10, 12);
+        det.dhz = ri(0, 12);
+        A.setGrade({
+            exp: +r(-0.3, 0.3).toFixed(2),
+            con: ri(-16, 16), sat: ri(-18, 20), vib: ri(-8, 18),
+            temp: ri(-12, 12), tint: ri(-6, 6),
+            hi: ri(-16, 10), sh: ri(-10, 18),
+            white: ri(-6, 6), black: ri(-6, 8), gam: ri(-6, 6),
+            det
+        });
+        // 颗粒/晕影是模板字段，顺手随机一下；同步进 presetFull，
+        // 免得之后拖预设强度时把刚随机出来的效果冲掉。
+        const le = state.template.lightEffect || (state.template.lightEffect = {});
+        const grain = Math.random() < 0.55;
+        if (grain) { le.filmGrainEnable = 1; le.filmGrainIntensity = ri(6, 22); }
+        if (Math.random() < 0.5) { le.vignetteEnable = 1; le.vignetteStrength = ri(10, 30); }
+        A.template = state.template;
+        if (state.presetFull) {
+            state.presetFull.lightEffect = clone(le);
+        }
+        renderPreview(true);
+        const tone = state.image.grade && state.image.grade.temp > 4 ? '暖调'
+            : state.image.grade && state.image.grade.temp < -4 ? '冷调' : '中性';
+        hint(`已生成随机配方 · ${tone}${grain ? ' · 胶片颗粒' : ''}，可继续微调`);
+        render('grade');
+    }
+
     function gradePage() {
         // 没有照片也要能看到/管理已存预调；调色滑块本身要有图才有意义
         if (!state.image) {
@@ -3646,7 +3811,10 @@
         }).join('');
         return `${currentStrip()}
             ${gradePresetsHtml()}
-            <div class="text-acts"><button id="btnGradeAuto" type="button">自动调色</button></div>
+            <div class="text-acts">
+                <button id="btnGradeAuto" type="button">自动调色</button>
+                <button id="btnGradeRandom" type="button">随机配方</button>
+            </div>
             <div class="histo-card"><canvas id="gradeHisto" width="600" height="180"></canvas></div>
             <div class="grade-sliders">${rows}</div>
             <details class="ctl-group" open><summary>细节与锐化</summary>
@@ -3868,6 +4036,7 @@
         const oldTab = state.tab;
         if (panel && panel.scrollTop) state.panelScroll[oldTab] = panel.scrollTop;
         state.tab = name || state.tab;
+        syncStrengthDock();
         scheduleDraftSave();
         if (state.tab === 'puzzle') clampActiveSlot();
         // 切页签先把画布画回当前照片，否则从拼图切回风格/调色时会继续显示拼图，
@@ -3946,6 +4115,9 @@
                 if (fired) { fired = false; return; }
                 applyMyStyle(idx);
             });
+        });
+        panel.querySelectorAll('[data-topic]').forEach((b) => {
+            b.addEventListener('click', () => { state.topic = b.dataset.topic; render('style'); });
         });
         panel.querySelectorAll('[data-tag]').forEach((b) => {
             b.addEventListener('click', () => { state.filter = b.dataset.tag; render('style'); });
@@ -4198,6 +4370,8 @@
                 render('grade');
             }
         });
+        const grand = document.getElementById('btnGradeRandom');
+        if (grand) grand.addEventListener('click', randomRecipe);
         if (state.tab === 'grade' && window.QF_GradeExtra) {
             window.QF_GradeExtra.bind(panel, (patch) => {
                 if (typeof A.setGrade === 'function') A.setGrade(patch);
@@ -4503,6 +4677,7 @@
         // 离开编辑页要把画布从「只画照片」的取景态还原，否则首页封面会抓到无边框原图
         if (page !== 'edit' && cropEdit) closeCropEdit(true);
         state.page = page;
+        syncStrengthDock();
         appEl.dataset.page = page;
         pageHome.hidden = page !== 'home';
         pageEdit.hidden = page !== 'edit';
@@ -5236,6 +5411,16 @@
         checkUpdateRun(false);
     }
     document.getElementById('btnCheckUpdate').addEventListener('click', () => checkUpdateRun(true));
+    // 强度滑杆只绑一次：浮条是常驻 DOM，不随面板重建
+    const strengthSlider = document.getElementById('presetStrength');
+    if (strengthSlider) {
+        strengthSlider.addEventListener('input', () => {
+            const v = Number(strengthSlider.value) || 0;
+            const out = document.getElementById('presetStrengthOut');
+            if (out) out.textContent = v + '%';
+            applyPresetStrength(v / 100);
+        });
+    }
     setTimeout(autoCheckOnBoot, 1500);
 
     // 分屏对比：原图与当前效果并排，中线可拖动；与「长按看原图」互不冲突。
