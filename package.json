@@ -46,6 +46,7 @@
     "test:ps:poc": "node tools/run-electron.js ps-plugin/tools/test-poc.js",
     "test:ps:host": "node ps-plugin/tools/test-host.js",
     "test:ps": "npm run test:ps:host && npm run test:ps:poc",
+    "ps:release": "node ps-plugin/tools/make-release.js",
     "ps:poc:install": "node ps-plugin/tools/install.js",
     "ps:poc:package": "node ps-plugin/tools/package.js",
     "ps:poc:fetch-signer": "node ps-plugin/tools/fetch-signer.js",

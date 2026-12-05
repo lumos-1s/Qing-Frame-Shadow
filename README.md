@@ -80,6 +80,8 @@
 
 安装包由 GitHub Actions 从本仓库构建，**目前未签名**，首次运行会出现 SmartScreen「未知发布者」提示。这是未签名软件的正常行为。
 
+> **Photoshop 面板插件**：`ps-plugin/` 是另一个独立产物，装法完全不同——下载对应 Release 里的 `qingframe-ps-v*.zip`，解压后双击 `install.bat`（装进当前用户目录，不需要管理员权限），重启 PS 后从「窗口 → 扩展功能」打开。细节见 [ps-plugin/README.md](ps-plugin/README.md)。
+
 <details>
 <summary><a id="smart-screen"></a><strong>SmartScreen 提示「未知发布者」怎么办</strong></summary>
 

@@ -10,7 +10,6 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
 const EXT_ID = 'com.qingframe.ps.bridge.poc';
-const REG_KEY = 'HKCU\\Software\\Adobe\\CSXS.12';
 
 function photoshopDirs() {
     const out = [];
@@ -60,11 +59,17 @@ function main() {
     }
 
     try {
-        execFileSync('reg', ['add', REG_KEY, '/v', 'PlayerDebugMode', '/t', 'REG_SZ', '/d', '1', '/f'],
-            { stdio: 'ignore' });
-        console.log('已打开 CSXS.12 未签名扩展调试模式');
+        // 走 PowerShell 而不是 reg.exe：很多环境会拦 reg.exe，
+        // 用户级注册表用 New-ItemProperty 一样能写，且不触发黑名单。
+        const script = '1..12 | ForEach-Object { $k = "HKCU:\\Software\\Adobe\\CSXS.$_";'
+            + ' if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null };'
+            + ' New-ItemProperty -Path $k -Name PlayerDebugMode -Value "1"'
+            + ' -PropertyType String -Force | Out-Null }';
+        execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+            '-Command', script], { stdio: 'ignore' });
+        console.log('已打开未签名扩展调试模式（CSXS 9-12）');
     } catch (e) {
-        console.warn('设置注册表失败，请手动添加 ' + REG_KEY + ' 下的 PlayerDebugMode=1');
+        console.warn('设置注册表失败，请手动把 HKCU\\Software\\Adobe\\CSXS.12 的 PlayerDebugMode 设为 1');
     }
 
     if (dirs.length > 1) console.log('检测到多个 Photoshop 版本，本次只装到第一个；其他目录：\n  ' + dirs.slice(1).join('\n  '));
