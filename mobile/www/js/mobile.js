@@ -2393,6 +2393,7 @@
     function saveExportOpts() {
         Store.set(EXPORT_PREF_KEY, JSON.stringify(exportOpts));
     }
+    window.__qfExportOpts = exportOpts;   // 测试探针：只读引用
     function exportMime() {
         return exportOpts.format === 'png' ? 'image/png'
             : exportOpts.format === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -2447,14 +2448,18 @@
             return b && b.size < blob.size ? (exportOpts.quality = lo, b) : blob;
         }
         for (let i = 0; i < 5; i++) {
-            const mid = Math.round((lo + hi) * 100) / 100;
+            const mid = Math.round((lo + hi) / 2 * 100) / 100;
             if (mid <= lo || mid >= hi) break;
             const b = await canvasToBlob(cv, mime, mid);
             if (!b) break;
             if (b.size <= limit) { best = b; bestQ = mid; lo = mid; }  // 够小，试着再提质量
             else hi = mid;                                             // 太大，降质量
         }
-        if (best.size <= limit) exportOpts.quality = Math.round(bestQ * 100) / 100;
+        if (best.size <= limit) {
+            exportOpts.quality = Math.round(bestQ * 100) / 100;
+            // 命中档存回偏好：同设置再导出时一开始就用合适质量，不必每次都二分
+            try { saveExportOpts(); } catch (_) {}
+        }
         return best;
     }
     async function encodeImageCanvas(src, image) {

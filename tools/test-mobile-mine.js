@@ -97,11 +97,17 @@ app.whenReady().then(async () => {
             await wait(120);
 
             // 6) 再进资料：已存的值回填，清空昵称不应破坏默认署名
+            // 关导出面板会重绘「我的」摘要；必须等资料行拿到新的点击绑定再点，
+            // 否则弹窗没开，下面的 .value 会读到 null（整套跑时尤其容易踩）。
             document.querySelector('#tabbar [data-page="mine"]').click();
-            document.getElementById('mineProfileRow').click();
-            await wait(160);
-            out.refillName = document.getElementById('profileName').value;
-            out.refillSign = document.getElementById('profileSign').value;
+            await wait(120);
+            for (let i = 0; i < 20 && !document.getElementById('profileName'); i++) {
+                document.getElementById('mineProfileRow').click();
+                await wait(80);
+            }
+            out.refillName = (document.getElementById('profileName') || {}).value || '';
+            out.refillSign = (document.getElementById('profileSign') || {}).value || '';
+            if (!document.getElementById('profileName')) return out;
             document.getElementById('profileName').value = '';
             document.getElementById('profileSign').value = '';
             document.querySelector('#styleModal .act-btn.primary').click();
