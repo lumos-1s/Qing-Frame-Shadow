@@ -3040,6 +3040,43 @@
         });
         bindCropPreviewZoom(document.getElementById('coverPreviewImg'));
     }
+    // 预设详情：全图例图 + 参数摘要 + 直接套用。
+    // 与「⤢ 看大图」的区别是这里回答「这个风格到底改了什么」，避免盲选。
+    function openPresetDetail(idx) {
+        const p = (window.QF_PRESETS || [])[idx];
+        if (!p) return;
+        const items = (window.QF_WALL && window.QF_WALL.items) || [];
+        const wall = items.find((x) => x.preset === p._fileName || x.name === p.templateName);
+        const name = p.templateName || p._fileName || '这个风格';
+        const cover = coverFor(favKey(p), wall && wall.cover ? wall.cover : '');
+        const bm = p.baseMargin || {}, cc = p.cornerConfig || {}, le = p.lightEffect || {}, dc = p.decorConfig || {};
+        const pad = [bm.marginTop, bm.marginRight, bm.marginBottom, bm.marginLeft]
+            .map((v) => Number(v) || 0);
+        const rows = [
+            ['分类', p.templateTag || wall && wall.tag || '—'],
+            ['相框', p.photoFrameStyle || '无'],
+            ['边距', pad.some((v) => v) ? `上 ${pad[0]} · 右 ${pad[1]} · 下 ${pad[2]} · 左 ${pad[3]}` : '满幅'],
+            ['圆角', Number(cc.cornerRadiusAll) > 0 ? String(cc.cornerRadiusAll) : '直角'],
+            ['暗角', Number(le.vignetteEnable) === 1 ? `开 · ${le.vignetteStrength || 0}%` : '关'],
+            ['漏光', Number(le.lightLeakEnable) === 1 ? `开 · ${le.lightLeakType || '暖'}` : '关'],
+            ['颗粒', Number(le.filmGrainEnable) === 1 ? `开 · ${le.filmGrainIntensity || 0}%` : '关'],
+            ['文字', `${(dc.textLines || []).length} 行${Number(dc.exifAutoText) === 1 ? ' · 含参数条' : ''}`],
+            ['Logo / 图层', `${(p.logoElements || []).length} / ${(p.layerList || []).length}`]
+        ];
+        const body = (cover ? `<div class="cover-preview-stage compact"><img id="presetDetailImg" src="${esc(cover)}" alt="${esc(name)}"></div>` : '')
+            + `<div class="exif-table">${rows.map(([k, v]) => `<div class="exif-line">`
+                + `<span>${esc(k)}</span><b>${esc(String(v))}</b></div>`).join('')}</div>`
+            + '<p class="panel-note">参数是这一款预设的初始设定，套用后都能在「版式 / 调色」里继续改。</p>';
+        openStyleModal({
+            title: name, body,
+            actions: [
+                { label: '关闭' },
+                { label: '套用这个风格', primary: true, onClick: () => { closeStyleModal(); applyPreset(p); } }
+            ]
+        });
+        const img = document.getElementById('presetDetailImg');
+        if (img) bindCropPreviewZoom(img);
+    }
     function openCoverActions(idx) {
         const p = (window.QF_PRESETS || [])[idx];
         if (!p) return;
@@ -3083,6 +3120,33 @@
         if (!saveMyStyles()) { hint('本机存储已满，删掉几个旧风格再试', 4200); return; }
         render('style');
         hint(`已存为「${finalName}」，换照片也能直接套`);
+    }
+    // 复制风格：保留原条目，另存一份「XXX 副本」。名字冲突时再加序号，
+    // 不覆盖原风格 —— 光影印记的「另存为我的模板」就是这个语义。
+    function duplicateMyStyle(i) {
+        const s = myStyles[i];
+        if (!s) return;
+        let name = String(s.name || '风格').slice(0, 12) + ' 副本';
+        name = name.slice(0, 18);
+        let n = 2;
+        while (myStyles.some((x) => x.name === name)) {
+            const suffix = ' 副本' + n;
+            name = String(s.name || '风格').slice(0, 18 - suffix.length) + suffix;
+            n += 1;
+        }
+        let tpl;
+        try { tpl = JSON.parse(JSON.stringify(s.tpl || {})); }
+        catch (_) { hint('这个风格的数据读不出来，复制失败'); return; }
+        tpl.templateName = name;
+        let size = 0;
+        try { size = JSON.stringify(tpl).length; } catch (_) {}
+        if (size > MY_STYLE_BYTES) { hint('本机空间不足，复制不了这一份', 4200); return; }
+        myStyles.unshift({ name, tpl, cover: s.cover || renderStyleCover(tpl), at: Date.now() });
+        if (myStyles.length > MY_STYLE_MAX) myStyles.length = MY_STYLE_MAX;
+        if (!saveMyStyles()) { hint('本机存储已满，复制失败', 4200); return; }
+        render('style');
+        if (state.page === 'home') renderHome();
+        hint(`已复制为「${name}」`);
     }
     function applyMyStyle(i) {
         const s = myStyles[i];
@@ -3358,11 +3422,12 @@
         if (!s) return;
         openStyleModal({
             title: `管理「${s.name}」`,
-            body: '<p class="modal-note">可以改名或换封面；删除不可撤销，之后只能靠分享码找回。</p>',
+            body: '<p class="modal-note">可以复制一份再改、改名或换封面；删除不可撤销，之后只能靠分享码找回。</p>',
             actions: [
                 { label: '取消' },
                 { label: '删除', primary: true, onClick: () => { closeStyleModal(); removeMyStyle(i); } },
                 { label: '重命名', onClick: () => { closeStyleModal(); openRenameStyleModal(i); } },
+                { label: '复制', onClick: () => { closeStyleModal(); duplicateMyStyle(i); } },
                 { label: '换封面', onClick: () => { closeStyleModal(); pickMyCover(i); } }
             ]
         });
@@ -3444,6 +3509,7 @@
                 + `<button class="style-big${active ? ' active' : ''}" data-preset="${i}" aria-label="${esc(name)}">`
                 + `${cover ? `<span class="style-shot"${shotBg(cover)}><img src="${esc(cover)}" loading="lazy" alt=""></span>` : ''}<span>${esc(name)}</span></button>`
                 + (cover ? `<button class="style-zoom" data-zoom-preset="${i}" type="button" aria-label="看完整例图 ${esc(name)}" title="看完整例图">⤢</button>` : '')
+                + `<button class="style-detail" data-detail-preset="${i}" type="button" aria-label="看 ${esc(name)} 的参数详情" title="风格详情">ⓘ</button>`
                 + `<button class="fav-btn${on ? ' on' : ''}" data-fav="${esc(key)}" aria-label="${on ? '取消收藏' : '收藏'} ${esc(name)}" title="收藏">★</button>`
                 + `</div>`;
         }).join('');
@@ -4095,6 +4161,12 @@
                 e.preventDefault(); e.stopPropagation();
                 const s = myStyles[Number(b.dataset.zoomMy)];
                 if (s) openCoverPreview(s.cover, s.name);
+            });
+        });
+        panel.querySelectorAll('[data-detail-preset]').forEach((b) => {
+            b.addEventListener('click', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                openPresetDetail(Number(b.dataset.detailPreset));
             });
         });
         panel.querySelectorAll('[data-preset]').forEach((b) => {

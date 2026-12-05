@@ -149,7 +149,9 @@ app.whenReady().then(async () => {
             if (ownCard) {
                 ownCard.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 61, button: 0 }));
                 await wait(720);
-                const renameAct = document.querySelector('#styleModal [data-modal-act="2"]');
+                // 按文案找按钮，别用 data-modal-act 索引：管理菜单加一项就会把索引挤偏
+                const renameAct = Array.from(document.querySelectorAll('#styleModal .act-btn'))
+                    .find(b => b.textContent.trim() === '重命名');
                 out.renameAct = !!renameAct;
                 if (renameAct) renameAct.click();
                 await wait(120);
