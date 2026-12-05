@@ -33,8 +33,17 @@
                     }
                     tags[tag] = decodeURIComponent(escape(String.fromCharCode.apply(null, bytes))).trim();
                 } else if (type === 5) { // rational(两个 4 字节无符号)
-                    const num = readUInt32(ab, dataStart), den = readUInt32(ab, dataStart + 4);
-                    tags[tag] = { num, den };
+                    // GPS 经纬度是 3 个 rational(度/分/秒),旧版只取第一个会丢分秒。
+                    // count>1 时整组存数组,exifSummary 再合成十进制度。
+                    if (count > 1) {
+                        const arr = [];
+                        for (let k = 0; k < count && dataStart + k * 8 + 8 <= ab.byteLength; k++) {
+                            arr.push({ num: readUInt32(ab, dataStart + k * 8), den: readUInt32(ab, dataStart + k * 8 + 4) });
+                        }
+                        tags[tag] = arr;
+                    } else {
+                        tags[tag] = { num: readUInt32(ab, dataStart), den: readUInt32(ab, dataStart + 4) };
+                    }
                 } else if (type === 3) { // short
                     tags[tag] = count > 1 ? [readUInt16(ab, dataStart)] : readUInt16(ab, dataStart);
                 } else if (type === 4) { // long
@@ -87,6 +96,31 @@
             return result;
         },
 
+        // 提取完整 APP1/Exif 段(Uint8Array),供导出时整段移植回成品。
+        // 与桌面 exif-write.js 同源,只是不重新编码 TIFF —— MakerNote 等厂商段原样保留。
+        exifApp1: function (arrayBuffer) {
+            const ab = new DataView(arrayBuffer);
+            let off = 2;
+            while (off < arrayBuffer.byteLength - 4) {
+                if (ab.getUint8(off) !== 0xFF) { off++; continue; }
+                const marker = ab.getUint8(off + 1);
+                if (marker === 0xD8 || marker === 0xD9 || (marker >= 0xD0 && marker <= 0xD7)) { off += 2; continue; }
+                if (marker === 0xDA) break;
+                const len = ab.getUint16(off + 2);
+                if (len < 10) break;
+                if (marker === 0xE1) {
+                    const sig = "Exif\0\0";
+                    let isExif = true;
+                    for (let i = 0; i < 6; i++) if (ab.getUint8(off + 4 + i) !== sig.charCodeAt(i)) { isExif = false; break; }
+                    if (isExif && off + 2 + len <= arrayBuffer.byteLength) {
+                        return new Uint8Array(arrayBuffer.slice(off, off + 2 + len));
+                    }
+                }
+                off += 2 + len;
+            }
+            return null;
+        },
+
         // 转成展示格式的对象
         exifSummary: function (raw) {
             const num = (a, b) => (a && b) ? (a / b) : null;
@@ -113,6 +147,32 @@
             const isoRaw = raw[T_ISO] != null ? raw[T_ISO] : raw[T_ISO2];
             const isoV = Array.isArray(isoRaw) ? isoRaw[0] : isoRaw;
             if (isoV) out.iso = 'ISO' + isoV;
+            // 拍摄时间:DateTimeOriginal(0x9003),形如 "2024:03:15 12:34:56"
+            const T_DATE = 0x9003, T_DATE_DIG = 0x9004;
+            const dateRaw = raw[T_DATE] != null ? raw[T_DATE] : raw[T_DATE_DIG];
+            if (dateRaw) {
+                const m = /^(\d{4}):(\d{2}):(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(dateRaw));
+                if (m) out.dateTime = m[1] + '-' + m[2] + '-' + m[3] + (m[4] ? ' ' + m[4] + ':' + m[5] : '');
+            }
+            // GPS:parseIFD 把 GPS IFD 的 tag 递归进同一对象。
+            // 0x0001/0x0003 = N/S、E/W 参考;0x0002/0x0004 = 度分秒 rational[3]。
+            const dms = (v) => {
+                if (!Array.isArray(v) || v.length < 3) return null;
+                const part = (r) => (r && r.den) ? (r.num / r.den) : null;
+                const d = part(v[0]), mi = part(v[1]), s = part(v[2]);
+                if (d == null || mi == null || s == null) return null;
+                return d + mi / 60 + s / 3600;
+            };
+            const lat = dms(raw[0x0002]), lon = dms(raw[0x0004]);
+            if (lat != null && lon != null) {
+                const latRef = str(raw[0x0001]) || 'N', lonRef = str(raw[0x0003]) || 'E';
+                const signedLat = /^S/i.test(latRef) ? -lat : lat;
+                const signedLon = /^W/i.test(lonRef) ? -lon : lon;
+                out.latitude = +signedLat.toFixed(6);
+                out.longitude = +signedLon.toFixed(6);
+                out.location = Math.abs(signedLat).toFixed(4) + '°' + latRef.toUpperCase()
+                    + ' ' + Math.abs(signedLon).toFixed(4) + '°' + lonRef.toUpperCase();
+            }
             return out;
         }
     };
@@ -121,6 +181,7 @@
     if (g) {
         g.__parseExif = Exif.parseExif;
         g.__exifSummary = Exif.exifSummary;
+        g.__exifApp1 = Exif.exifApp1;
     }
     if (typeof module !== 'undefined' && module.exports) module.exports = Exif;
 })();

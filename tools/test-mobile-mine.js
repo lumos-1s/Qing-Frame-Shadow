@@ -93,11 +93,13 @@ app.whenReady().then(async () => {
             await wait(120);
             out.exportOpen = !document.getElementById('exportSheet').hidden;
             document.getElementById('btnExportCancel').click();
+            // 导出面板关闭会重绘「我的」摘要；等一拍再点资料行，否则点击落在旧 DOM 上
+            await wait(120);
 
             // 6) 再进资料：已存的值回填，清空昵称不应破坏默认署名
             document.querySelector('#tabbar [data-page="mine"]').click();
             document.getElementById('mineProfileRow').click();
-            await wait(100);
+            await wait(160);
             out.refillName = document.getElementById('profileName').value;
             out.refillSign = document.getElementById('profileSign').value;
             document.getElementById('profileName').value = '';

@@ -282,6 +282,12 @@
         <button class="chip" data-quality="0.75">小体积</button>
       </div>
     </div>
+    <div class="opt-row" id="rowKeepExif" hidden><label>拍摄信息</label>
+      <div class="chips" id="optKeepExif">
+        <button class="chip" data-keepexif="0">不保留</button>
+        <button class="chip" data-keepexif="1">保留拍摄时间</button>
+      </div>
+    </div>
     <p class="panel-note" id="exportHint">—</p>
     <div class="modal-acts">
       <button id="btnExportCancel" type="button">取消</button>
@@ -340,6 +346,7 @@
 <script src="js/icc-embed.js"></script>
 <script src="js/qfs-img.js"></script>
 <script src="js/exif.js"></script>
+<script src="js/exif-write.js"></script>
 <script src="js/focal-eq.js"></script>
 <script src="js/presets.js"></script>
 <script src="js/style-caps.js"></script>

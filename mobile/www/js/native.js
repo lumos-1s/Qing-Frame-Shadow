@@ -94,8 +94,18 @@
     async function readExif(file) {
         if (typeof window.__parseExif !== 'function' || typeof window.__exifSummary !== 'function') return {};
         try {
-            const raw = window.__parseExif(await file.arrayBuffer());
-            return window.__exifSummary(raw) || {};
+            const ab = await file.arrayBuffer();
+            const raw = window.__parseExif(ab);
+            const out = window.__exifSummary(raw) || {};
+            // 原始 APP1 段留作导出写回(保留拍摄时间)。单独存字段,不进 exifSummary,
+            // 免得 JSON.stringify 草稿时被塞进 localStorage。读取失败不影响参数解析。
+            try {
+                if (typeof window.__exifApp1 === 'function') {
+                    const seg = window.__exifApp1(ab);
+                    if (seg && seg.length) out.__app1 = seg;
+                }
+            } catch (_) {}
+            return out;
         } catch (_) { return {}; }
     }
 

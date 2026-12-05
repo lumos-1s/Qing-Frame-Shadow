@@ -1439,6 +1439,10 @@ function stripExifSrc(manual, image) {
         aperture: pick('aperture', 'aperture'),
         iso: pick('iso', 'iso'),
         shutter: pick('shutter', 'shutter'),
+        // 位置/拍摄时间：手动(含从别的照片导入)> 自动识别。只在有值时出现，
+        // 不改变没有这些字段的预设的默认外观。
+        location: pick('location', 'location'),
+        captureTime: pick('captureTime', 'dateTime'),
     };
 }
 
@@ -1455,6 +1459,8 @@ function drawDecoration(ctx, decor, cw, ch, image, template, stripTop, scl) {
         src.brand && src.model ? `${src.brand} ${src.model}` : (src.brand || src.model || ''),
         (src.shutter != null ? src.shutter : ''), (src.aperture != null ? src.aperture : ''),
         (src.iso != null ? src.iso : ''), (src.focal != null ? src.focal : ''),
+        // 位置/拍摄时间只在真的有值时才进参数条，老预设一片空白时外观完全不变
+        (src.captureTime || ''), (src.location || ''),
     ].map(String).filter(Boolean);
     const lines = decor.textLines || [];
     const exifLineIdx = exifOn ? lines.findIndex(l => l.text && (l.align === 'bottom' || l.align === 'exif')) : -1;

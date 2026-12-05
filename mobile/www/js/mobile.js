@@ -1056,7 +1056,11 @@
                 man.focal35 ? '手动' : (auto.focal35 ? '自动' : '')],
             ['光圈', pick('aperture', 'aperture').v, pick('aperture', 'aperture').src],
             ['ISO', pick('iso', 'iso').v, pick('iso', 'iso').src],
-            ['快门', pick('shutter', 'shutter').v, pick('shutter', 'shutter').src]
+            ['快门', pick('shutter', 'shutter').v, pick('shutter', 'shutter').src],
+            ['拍摄时间', man.captureTime || auto.dateTime || '',
+                man.captureTime ? '手动' : (auto.dateTime ? '自动' : '')],
+            ['位置', man.location || auto.location || '',
+                man.location ? '手动' : (auto.location ? '自动' : '')]
         ];
         const known = Object.keys(auto).filter((k) => auto[k] != null && String(auto[k]).trim() !== '').length;
         const manCount = ['brand', 'model', 'focal', 'aperture', 'iso', 'shutter']
@@ -1080,20 +1084,11 @@
                 { label: '编辑水印文字', primary: true, onClick: () => { closeStyleModal(); openExifPanel(); } }
             ]
         });
-        el.querySelectorAll('[data-exif-from]').forEach((b) => b.addEventListener('click', () => {
-            const src = state.images[Number(b.dataset.exifFrom)];
-            if (!src || !src.exif) return;
-            const dst = state.template.manualExif || (state.template.manualExif = {});
-            const map = { brand: 'make', model: 'model', focal: 'focal',
-                aperture: 'aperture', iso: 'iso', shutter: 'shutter', focal35: 'focal35' };
-            Object.keys(map).forEach((k) => {
-                const v = src.exif[map[k]];
-                if (v != null && String(v).trim()) dst[k] = String(v).trim();
-            });
+        // 参数/位置写进 template 后，文字页的输入框是上一次渲染的旧值——
+        // 不重排面板，用户回去看到空框会以为没导入成功。
+        const afterImport = (msg) => {
             closeStyleModal();
-            hint('已从第 ' + (Number(b.dataset.exifFrom) + 1) + ' 张照片导入参数');
-            // 参数写进了 template，但「文字」页的输入框是上一次渲染出来的旧值 ——
-            // 不重排面板的话，用户回去看到的还是空框，以为没导入成功
+            hint(msg);
             if (state.tab === 'edit') {
                 render('edit');
                 setTimeout(() => {
@@ -1107,6 +1102,29 @@
             renderPreviewSoon();
             updateExifBadge();
             setTimeout(openExifInfo, 320);
+        };
+        el.querySelectorAll('[data-exif-from]').forEach((b) => b.addEventListener('click', () => {
+            const src = state.images[Number(b.dataset.exifFrom)];
+            if (!src || !src.exif) return;
+            const dst = state.template.manualExif || (state.template.manualExif = {});
+            const map = { brand: 'make', model: 'model', focal: 'focal',
+                aperture: 'aperture', iso: 'iso', shutter: 'shutter', focal35: 'focal35' };
+            Object.keys(map).forEach((k) => {
+                const v = src.exif[map[k]];
+                if (v != null && String(v).trim()) dst[k] = String(v).trim();
+            });
+            afterImport('已从第 ' + (Number(b.dataset.exifFrom) + 1) + ' 张照片导入参数');
+        }));
+        el.querySelectorAll('[data-exif-geo]').forEach((b) => b.addEventListener('click', () => {
+            const src = state.images[Number(b.dataset.exifGeo)];
+            if (!src || !src.exif) return;
+            const dst = state.template.manualExif || (state.template.manualExif = {});
+            // 位置/时间单独导：只覆盖来源里真的有的字段，不把别的照片的空值写进来
+            if (src.exif.location) dst.location = String(src.exif.location);
+            if (src.exif.dateTime) dst.captureTime = String(src.exif.dateTime);
+            if (src.exif.latitude != null) dst.latitude = src.exif.latitude;
+            if (src.exif.longitude != null) dst.longitude = src.exif.longitude;
+            afterImport('已从第 ' + (Number(b.dataset.exifGeo) + 1) + ' 张照片导入位置 / 时间');
         }));
     }
     // 同一组照片往往只有第一张带 EXIF：允许把别的照片的参数抄过来
@@ -1114,9 +1132,17 @@
         const list = (state.images || []).map((im, i) => ({ im, i }))
             .filter(({ im, i }) => im !== state.image && im.exif && Object.keys(im.exif).length);
         if (!list.length) return '';
-        return `<p class="ctl-hint">从其他照片导入参数</p><div class="chips exif-from">`
+        let html = `<p class="ctl-hint">从其他照片导入参数</p><div class="chips exif-from">`
             + list.map(({ i }) => `<button type="button" class="chip" data-exif-from="${i}">第 ${i + 1} 张</button>`).join('')
             + `</div>`;
+        // 有 GPS 的照片单独列一组：位置不随参数一起导，避免把别的照片的坐标悄悄盖到当前照片
+        const geo = list.filter(({ im }) => im.exif.location || im.exif.dateTime);
+        if (geo.length) {
+            html += `<p class="ctl-hint">从其他照片导入位置 / 拍摄时间</p><div class="chips exif-from">`
+                + geo.map(({ i }) => `<button type="button" class="chip" data-exif-geo="${i}">第 ${i + 1} 张</button>`).join('')
+                + `</div>`;
+        }
+        return html;
     }
     function openExifPanel() {
         if (!state.image) { hint('先导入照片'); return; }
@@ -2325,7 +2351,7 @@
     // ── 导出选项：长边 / 格式 / 画质，记住上次选择 ───────────────────────
     const EXPORT_PREF_KEY = 'qfm_export';
     // scope: current = 当前照片，all = 照片库里每一张都按现在的风格导一遍
-    const exportOpts = { maxEdge: 0, format: 'jpeg', quality: 0.92, scope: 'current', colorSpace: 'srgb' };
+    const exportOpts = { maxEdge: 0, format: 'jpeg', quality: 0.92, scope: 'current', colorSpace: 'srgb', keepExif: 0, keepGps: 0 };
     // 只用于提示文案，不进偏好（免得 localStorage 里多一个会过期的张数）
     let exportAllCount = 0;
     // 「存相册」按钮只影响本次导出：原生直写相册，失败退系统分享；用完即清
@@ -2348,6 +2374,8 @@
     if (['srgb', 'p3', 'adobergb'].indexOf(exportOpts.colorSpace) < 0) exportOpts.colorSpace = 'srgb';
     if (['current', 'all'].indexOf(exportOpts.scope) < 0) exportOpts.scope = 'current';
     if (!(Number(exportOpts.quality) > 0 && Number(exportOpts.quality) <= 1)) exportOpts.quality = 0.92;
+    exportOpts.keepExif = Number(exportOpts.keepExif) === 1 ? 1 : 0;
+    exportOpts.keepGps = Number(exportOpts.keepGps) === 1 ? 1 : 0;
     // 只认弹层里真实存在的档位；旧版本/手改 localStorage 的 1234 会让整排 chip 都没有选中态
     const EXPORT_SIZES = [0, 8192, 4096, 4000, 2000, 1080];
     exportOpts.maxEdge = Math.max(0, Number(exportOpts.maxEdge) || 0);
@@ -2398,7 +2426,7 @@
             catch (_) { resolve(null); }
         });
     }
-    async function encodeImageCanvas(src) {
+    async function encodeImageCanvas(src, image) {
         const cv = canvasForExport(src);
         const mime = exportMime();
         let blob = await canvasToBlob(cv, mime, exportOpts.quality);
@@ -2414,9 +2442,21 @@
                 blob = new Blob([withIcc], { type: 'image/jpeg' });
             } catch (_) { /* 嵌入失败就按原 JPEG 出，不让导出整体失败 */ }
         }
+        // 保留原拍摄时间：把原图 APP1/Exif 整段移植进成品。
+        // GPS 默认剥离（隐私），只有显式勾选 keepGps 才带位置。任何失败都不阻断导出。
+        if (blob && mime === 'image/jpeg' && exportOpts.keepExif === 1 && window.QfsExifWrite) {
+            const app1 = image && image.exif && image.exif.__app1;
+            if (app1) {
+                try {
+                    const bytes = new Uint8Array(await blob.arrayBuffer());
+                    const withExif = window.QfsExifWrite.applyExifToJpeg(bytes, app1, exportOpts.keepGps !== 1);
+                    blob = new Blob([withExif], { type: 'image/jpeg' });
+                } catch (_) { /* 写回失败按原 JPEG 出 */ }
+            }
+        }
         return blob;
     }
-    function encodeCanvas() { return encodeImageCanvas(canvas); }
+    function encodeCanvas(image) { return encodeImageCanvas(canvas, image); }
     // 批量导出写进 CACHE 的文件名带时间戳，避免同名互相覆盖
     let exportSeq = 0;
     function uniqueExportName(base, suffix) {
@@ -2461,6 +2501,14 @@
         document.querySelectorAll('#optQuality .chip').forEach((b) => {
             b.classList.toggle('active', Math.abs(Number(b.dataset.quality) - exportOpts.quality) < 0.001);
         });
+        // 保留拍摄时间只对 JPEG 生效，且要有原图 APP1 才值得给选项
+        const app1 = state.image && state.image.exif && state.image.exif.__app1;
+        const canKeepExif = exportOpts.format === 'jpeg' && !!app1;
+        const rowKeep = document.getElementById('rowKeepExif');
+        if (rowKeep) rowKeep.hidden = !canKeepExif;
+        document.querySelectorAll('#optKeepExif .chip').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.keepexif) === exportOpts.keepExif);
+        });
         const rowQ = document.getElementById('rowQuality');
         if (rowQ) rowQ.hidden = exportOpts.format === 'png';
         const rowCs = document.getElementById('rowColorSpace');
@@ -2486,21 +2534,23 @@
                 : ` · 画质 ${Math.round(exportOpts.quality * 100)}%`;
             const cs = effectiveColorSpace() === 'srgb' ? ''
                 : effectiveColorSpace() === 'p3' ? ' · Display P3' : ' · Adobe RGB';
+            const ex = (exportOpts.keepExif === 1 && exportOpts.format === 'jpeg')
+                ? (exportOpts.keepGps === 1 ? ' · 保留拍摄时间+位置' : ' · 保留拍摄时间') : '';
             let text = '先导入一张照片';
             if (src) {
                 if (tab === 'crop') {
                     // 切图是整张成品按行列切，单块长边约为成片长边的 1/max(rows, cols)
                     const rows = Math.max(1, state.crop.rows), cols = Math.max(1, state.crop.cols);
                     const each = Math.max(1, Math.round(out / Math.max(rows, cols)));
-                    text = `切图 ${rows}×${cols} · 原图长边 ${out}px · 每块约 ${each}px · ${fmt}${quality}${cs}`;
+                    text = `切图 ${rows}×${cols} · 原图长边 ${out}px · 每块约 ${each}px · ${fmt}${quality}${cs}${ex}`;
                 } else if (exportOpts.scope === 'all' && exportAllCount > 1 && tab !== 'puzzle') {
                     // 批量导出每张按自己的尺寸来，不能拿当前照片的长边冒充「每张」
-                    text = exportOpts.maxEdge
+                    text = (exportOpts.maxEdge
                         ? `全部 ${exportAllCount} 张 · 每张长边不超过 ${exportOpts.maxEdge}px · ${fmt}${quality}${cs}`
-                        : `全部 ${exportAllCount} 张 · 每张按原尺寸 · ${fmt}${quality}${cs}`;
+                        : `全部 ${exportAllCount} 张 · 每张按原尺寸 · ${fmt}${quality}${cs}`) + ex;
                 } else {
                     const subject = tab === 'puzzle' ? '拼图' : '成品';
-                    text = `${subject}长边 ${out}px · ${fmt}${quality}${cs}`;
+                    text = `${subject}长边 ${out}px · ${fmt}${quality}${cs}${ex}`;
                 }
             }
             hintEl.textContent = text;
@@ -2546,6 +2596,8 @@
             if (csBtn) { exportOpts.colorSpace = csBtn.dataset.colorspace; saveExportOpts(); paintExportOpts(); return; }
             const qBtn = t.closest('[data-quality]');
             if (qBtn) { exportOpts.quality = Number(qBtn.dataset.quality) || 0.92; saveExportOpts(); paintExportOpts(); return; }
+            const keBtn = t.closest('[data-keepexif]');
+            if (keBtn) { exportOpts.keepExif = Number(keBtn.dataset.keepexif) === 1 ? 1 : 0; saveExportOpts(); paintExportOpts(); return; }
             const scBtn = t.closest('[data-scope]');
             if (scBtn) { exportOpts.scope = scBtn.dataset.scope === 'all' ? 'all' : 'current'; saveExportOpts(); paintExportOpts(); return; }
             if (t.id === 'btnExportGo' || t.id === 'btnExportAlbum') {
@@ -2580,6 +2632,7 @@
                 renderPreview(true, { displayMax: target, uiDprOverride: 1, exportScale: target });
                 if (target !== 4000) note = ` · 长边 ${target}px`;
                 showProgress('正在编码拼图…', 55);
+                // 拼图是跨照片的版式，不属于任何单张的 EXIF，这里不写回
                 try { blob = await encodeCanvas(); }
                 catch (e) { hint('导出失败：' + ((e && e.message) || e), 4200); return; }
             } else {
@@ -2594,7 +2647,7 @@
                     renderPreview(true, { displayMax: out, uiDprOverride: 1, exportScale: out });
                 });
                 showProgress('正在编码…', 65);
-                try { blob = await encodeCanvas(); }
+                try { blob = await encodeCanvas(state.image); }
                 catch (e) { hint('导出失败：' + ((e && e.message) || e), 4200); return; }
             }
             if (!blob || blob.size < 32) { hint('导出失败：画布为空'); return; }
@@ -2669,7 +2722,7 @@
                         const out = Math.max(1, exportTarget(targetPx) || targetPx);
                         renderFrameFor(im, { displayMax: out, uiDprOverride: 1, exportScale: out });
                     });
-                    const data = await encodeCanvas();
+                    const data = await encodeCanvas(im);
                     if (!data || data.size < 32) throw new Error('画布为空');
                     const base = String(im.name || ('photo' + (n + 1)))
                         .replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_');
@@ -3797,7 +3850,7 @@
                 let block = null;
                 try {
                     block = sliceOne(canvas, rows, cols, i, state.crop.pad, state.crop.offX, state.crop.offY);
-                    const data = await encodeImageCanvas(block);
+                    const data = await encodeImageCanvas(block, state.image);
                     const r = await deliverExport(data,
                         uniqueExportName(`${base}_${tag}_${i + 1}`, exportExt()), wantAlbum);
                     if (r && r.canceled) { canceled = true; break; }
