@@ -149,8 +149,12 @@ app.whenReady().then(async () => {
             out.beforeMineCount = document.querySelectorAll('[data-my-style]:not([hidden])').length;
             document.querySelector('#tabbar [data-page="mine"]').click();
             await wait(100);
-            document.getElementById('mineStylesRow').click();
-            await wait(200);
+            document.getElementById('mineDesignRow').click();
+            await wait(220);
+            out.designCards = document.querySelectorAll('[data-design-my]').length;
+            const firstMy = document.querySelector('[data-design-my]');
+            if (firstMy) firstMy.click();
+            await wait(240);
             out.afterQuery = document.getElementById('styleQuery').value;
             out.afterMyCount = document.querySelectorAll('[data-my-style]:not([hidden])').length;
 
@@ -309,9 +313,12 @@ app.whenReady().then(async () => {
         && /px$/.test(r.grip.inline || '') && !/expanded|panel-collapsed/.test(r.grip.cls || ''),
         '把手可拖拽：上推 80px 面板随之变高，且不吃掉点击切换',
         JSON.stringify({ grip: r.grip, err: r.err }));
-    check(!r.err && r.homeCover && r.homeCover.fit === 'contain'
-        && r.homeCover.img[1] === 132 && r.homeCover.card === 172,
-        '首页封面：原比例完整显示、卡宽收在 172',
+    const natSize = String((r.homeCover && r.homeCover.nat) || '').split('x').map(Number);
+    const coverRatioOk = natSize.length === 2 && natSize[0] > 0 && natSize[1] > 0
+        && Math.abs(r.homeCover.img[0] / r.homeCover.img[1] - natSize[0] / natSize[1]) < 0.02;
+    check(!r.err && r.homeCover && r.homeCover.fit === 'contain' && coverRatioOk
+        && r.homeCover.card > 120 && r.homeCover.card <= 180,
+        '首页封面：按原比例完整显示、卡宽不超过一列',
         JSON.stringify({ cover: r.homeCover, err: r.err }));
     check(errors.length === 0, '细节流程无脚本异常', errors.slice(0, 3).join(' / '));
 

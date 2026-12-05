@@ -8,7 +8,7 @@
     const A = window.App;
     const state = {
         image: null, images: [], preset: null, template: window.qfsNative.defaultTemplate(),
-        page: 'home', homeQuery: '',
+        page: 'home', homeQuery: '', homeTag: 'all',
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
         filter: '全部', topic: '全部', activeSlot: 0, importing: false, exporting: false,
         query: '', favOnly: false, pendingDel: -1, panelScroll: {},
@@ -2963,6 +2963,13 @@
         try { Store.set(MY_STYLE_KEY, JSON.stringify(myStyles)); return true; }
         catch (_) { return false; }
     }
+    // 风格列表变化后统一刷新：在设计室就重画设计室，在风格墙才重画面板
+    function afterStyleListChange() {
+        if (state.page === 'design') renderDesign();
+        else render('style');
+        if (state.page === 'home') renderHome();
+        refreshMine();
+    }
     function myStyleNameSet() { return new Set(myStyles.map((x) => x.name)); }
     function nextStyleName() {
         const used = myStyleNameSet();
@@ -3118,7 +3125,7 @@
         else myStyles.unshift(entry);
         if (myStyles.length > MY_STYLE_MAX) myStyles.length = MY_STYLE_MAX;
         if (!saveMyStyles()) { hint('本机存储已满，删掉几个旧风格再试', 4200); return; }
-        render('style');
+        afterStyleListChange();
         hint(`已存为「${finalName}」，换照片也能直接套`);
     }
     // 复制风格：保留原条目，另存一份「XXX 副本」。名字冲突时再加序号，
@@ -3144,8 +3151,7 @@
         myStyles.unshift({ name, tpl, cover: s.cover || renderStyleCover(tpl), at: Date.now() });
         if (myStyles.length > MY_STYLE_MAX) myStyles.length = MY_STYLE_MAX;
         if (!saveMyStyles()) { hint('本机存储已满，复制失败', 4200); return; }
-        render('style');
-        if (state.page === 'home') renderHome();
+        afterStyleListChange();
         hint(`已复制为「${name}」`);
     }
     function applyMyStyle(i) {
@@ -3180,7 +3186,7 @@
         if (!s) return;
         myStyles.splice(i, 1);
         saveMyStyles();
-        render('style');
+        afterStyleListChange();
         hint(`已删除「${s.name}」`);
     }
 
@@ -3232,7 +3238,7 @@
         myStyles.unshift({ name: finalName, tpl, cover: renderStyleCover(tpl), at: Date.now() });
         if (myStyles.length > MY_STYLE_MAX) myStyles.length = MY_STYLE_MAX;
         if (!saveMyStyles()) { hint('本机存储已满，删掉几个旧风格再试', 4200); return false; }
-        render('style');
+        afterStyleListChange();
         hint(`已导入「${finalName}」`);
         return true;
     }
@@ -3359,7 +3365,7 @@
         s.name = finalName;
         if (s.tpl) s.tpl.templateName = finalName;
         saveMyStyles();
-        render('style');
+        afterStyleListChange();
         hint(`已改名为「${finalName}」`);
     }
     function openRenameStyleModal(i) {
@@ -4755,6 +4761,7 @@
     const appEl = document.getElementById('app');
     const pageHome = document.getElementById('pageHome');
     const pageEdit = document.getElementById('pageEdit');
+    const pageDesign = document.getElementById('pageDesign');
     const pageMine = document.getElementById('pageMine');
     let homePrevPage = 'home';
 
@@ -4770,7 +4777,7 @@
         }
     }
     function showPage(page) {
-        if (['home', 'edit', 'mine'].indexOf(page) < 0) page = 'home';
+        if (['home', 'design', 'edit', 'mine'].indexOf(page) < 0) page = 'home';
         if (page !== 'edit') closeSplitCompare();
         if (page !== 'home' && state.page !== page) homePrevPage = state.page || 'home';
         // 离开编辑页要把画布从「只画照片」的取景态还原，否则首页封面会抓到无边框原图
@@ -4779,6 +4786,7 @@
         appEl.dataset.page = page;
         pageHome.hidden = page !== 'home';
         pageEdit.hidden = page !== 'edit';
+        if (pageDesign) pageDesign.hidden = page !== 'design';
         pageMine.hidden = page !== 'mine';
         document.querySelectorAll('#tabbar .nav-item').forEach((b) => {
             b.classList.toggle('active', b.dataset.page === page);
@@ -4786,6 +4794,11 @@
         if (page === 'home') {
             setHeader('清框影', '为摄影爱好者提供最好的边框');
             renderHome();
+            return;
+        }
+        if (page === 'design') {
+            setHeader('设计室', '我的模板 · 只存本机');
+            renderDesign();
             return;
         }
         if (page === 'mine') {
@@ -4893,7 +4906,7 @@
             <div class="home-sec-head"><h3>${esc(title)}</h3>${tag ? `<span class="home-sec-tag${muted ? ' muted' : ''}">${esc(tag)}</span>` : ''}
             ${more ? `<button class="home-sec-more" type="button" data-open-styles data-tag="${esc(filterTag || '')}">${esc(more)}</button>` : ''}</div>
             ${line ? `<p class="home-sec-line">${esc(line)}</p>` : ''}
-            <div class="home-rail">${cards}</div></section>`;
+            <div class="home-grid">${cards}</div></section>`;
     }
     const RECENT_KEY = 'qfm_recent';
     let recentKeys = [];
@@ -4924,20 +4937,39 @@
         const cards = myStyles.slice(0, 8).map((s2, i) => myCardHtml(i, s2)).join('');
         return homeSection('我的风格', `${myStyles.length} 个`, cards, '管理 ›');
     }
-    function homeTagSections() {
+    // 分类清单：按「编辑推荐」而不是纯数量排序，数量排序会让「个性」这种泛分类排最前
+    function homeTagList() {
+        const items = (window.QF_WALL && window.QF_WALL.items) || [];
+        const counts = new Map();
+        items.forEach((it) => { if (it.tag) counts.set(it.tag, (counts.get(it.tag) || 0) + 1); });
+        const pref = ['经典', '胶片', '拍立得', '水印', '极简', '复古', '黑白', '艺术', '个性'];
+        const rank = (t) => { const i = pref.indexOf(t); return i < 0 ? 99 : i; };
+        return Array.from(counts.entries())
+            .sort((a, b) => (rank(a[0]) - rank(b[0])) || (b[1] - a[1]))
+            .map(([tag, n]) => ({ tag, n }));
+    }
+    // 顶部横滑分类条：只做筛选，不替代完整目录
+    function renderHomeTags() {
+        const host = document.getElementById('homeTags');
+        if (!host) return;
+        const cur = state.homeTag || 'all';
+        const chip = (k, label, n) => `<button class="home-tag${k === cur ? ' active' : ''}" type="button"`
+            + ` role="tab" aria-selected="${k === cur}" data-home-tag="${esc(k)}">${esc(label)}`
+            + (n ? `<i>${n}</i>` : '') + '</button>';
+        host.innerHTML = [
+            chip('all', '全部', (window.QF_PRESETS || []).length),
+            recentKeys.length ? chip('recent', '最近', recentKeys.length) : '',
+            myStyles.length ? chip('mine', '我的', myStyles.length) : '',
+            ...homeTagList().map(({ tag, n }) => chip(tag, tag, n))
+        ].filter(Boolean).join('');
+    }
+    function homeTagSections(onlyTag) {
         const presets = window.QF_PRESETS || [];
         const items = (window.QF_WALL && window.QF_WALL.items) || [];
         const byName = new Map(items.map((it) => [it.preset, it]));
-        const counts = new Map();
-        items.forEach((it) => { if (it.tag) counts.set(it.tag, (counts.get(it.tag) || 0) + 1); });
-        // 分类顺序按「编辑推荐」而不是纯数量：数量排序会让「个性」这种泛分类排在最前
-        const pref = ['经典', '胶片', '拍立得', '水印', '极简', '复古', '黑白', '艺术', '个性'];
-        const rank = (t) => { const i = pref.indexOf(t); return i < 0 ? 99 : i; };
-        // 首页就是完整风格目录：所有分类、每组全部预设都要露出。
-        // 横滑 rail 只影响「一屏看到几张」，不该把没滑到的预设直接砍掉。
-        return Array.from(counts.entries())
-            .sort((a, b) => (rank(a[0]) - rank(b[0])) || (b[1] - a[1]))
-            .map(([tag, n]) => {
+        // 首页就是完整风格目录：所有分类、每组全部预设都要露出，网格换行而不是横滑裁掉
+        return homeTagList().filter(({ tag }) => !onlyTag || tag === onlyTag)
+            .map(({ tag, n }) => {
                 const cards = [];
                 presets.forEach((p, i) => {
                     const name = p.templateName || p._fileName || '';
@@ -4983,32 +5015,102 @@
                     </div>
                     <div class="brand-stack">${brandStackHtml(styledCover())}</div>`;
             } else {
-                hero.className = 'home-brand';
+                const n = (window.QF_PRESETS || []).length;
+                // 风格库就绪后品牌区收成一条：首屏应该先看到分类和网格，不是一大块口号
+                hero.className = 'home-brand' + (n ? ' compact' : '');
                 hero.style.backgroundImage = '';
-                // 空态只留一句主张 + 一个动作：首屏优先把风格组露出来
                 hero.innerHTML = `<div class="home-brand-txt">
                         <h1>给照片一个边框</h1>
                         <p class="brand-line">相机参数水印 · 胶片质感 · 本地处理</p>
-                        <p class="brand-meta">${(window.QF_PRESETS || []).length} 款风格</p>
+                        <p class="brand-meta">${n} 款风格</p>
                         <button class="brand-btn" type="button" data-pick>导入照片</button>
                     </div>
-                    <div class="brand-stack">${brandStackHtml('')}</div>`;
+                    ${n ? '' : `<div class="brand-stack">${brandStackHtml('')}</div>`}`;
             }
         }
         const host = document.getElementById('homeSections');
         if (!host) return;
+        renderHomeTags();
         const q = (state.homeQuery || '').trim().toLowerCase();
         if (q) { host.innerHTML = homeSearchHtml(q); return; }
+        const tag = state.homeTag || 'all';
+        if (tag === 'recent') {
+            host.innerHTML = homeRecentHtml() || '<p class="home-empty">还没有最近使用，先挑一个风格试试。</p>';
+            return;
+        }
+        if (tag === 'mine') {
+            host.innerHTML = homeMineHtml() || '<p class="home-empty">还没有保存自己的风格，调好照片后点「保存当前」。</p>';
+            return;
+        }
+        if (tag !== 'all') {
+            host.innerHTML = homeTagSections(tag) || '<p class="home-empty">这个分类还没有风格。</p>';
+            return;
+        }
         host.innerHTML = [homeRecentHtml(), homeMineHtml(), homeTagSections()].filter(Boolean).join('')
             || '<p class="home-empty">风格库还没加载好，稍后再试。</p>';
+    }
+
+    /* ── 设计室：我的模板 / 调色 / 照片库 ───────────────────────── */
+    function renderDesign() {
+        const body = document.getElementById('designBody');
+        if (!body) return;
+        const sum = document.getElementById('designSum');
+        if (sum) {
+            sum.textContent = (myStyles.length || gradePresets.length || state.images.length)
+                ? `${myStyles.length} 个风格 · ${gradePresets.length} 组调色 · ${state.images.length} 张照片`
+                : '还没有保存过风格，调好一张照片就能存下来复用';
+        }
+        const sec = (title, count, inner) => `<section class="home-section design-sec">
+            <div class="home-sec-head"><h3>${esc(title)}</h3><span class="home-sec-tag">${esc(String(count))}</span></div>
+            ${inner}</section>`;
+
+        const myInner = myStyles.length
+            ? `<div class="home-grid">${myStyles.map((s, i) => `
+                <div class="design-card">
+                    <button class="home-card" type="button" data-design-my="${i}" aria-label="套用 ${esc(s.name)}">
+                        ${s.cover ? `<img src="${esc(s.cover)}" alt="">` : ''}
+                        <span class="home-card-name">${esc(s.name)}</span>
+                    </button>
+                    <button class="design-more" type="button" data-design-manage="${i}" aria-label="管理 ${esc(s.name)}">⋯</button>
+                </div>`).join('')}</div>`
+            : '<p class="design-empty">还没有保存的风格。调好照片后点右上「保存当前」，就能在这里复用。</p>';
+
+        const gradeInner = gradePresets.length
+            ? `<div class="design-rows">${gradePresets.map((p, i) => `
+                <div class="design-row">
+                    <button class="design-row-main" type="button" data-design-grade="${i}">${esc(p.name)}</button>
+                    <button class="design-row-del" type="button" data-design-grade-del="${i}" aria-label="删除 ${esc(p.name)}">✕</button>
+                </div>`).join('')}</div>`
+            : '<p class="design-empty">还没有保存的调色。在调色页点「＋ 存当前调色」即可存下来。</p>';
+
+        const photoInner = state.images.length
+            ? `<div class="design-photos">${state.images.map((im, i) => {
+                const cover = coverOf(im, 240);
+                return `<button class="design-photo${im === state.image ? ' active' : ''}" type="button"`
+                    + ` data-design-photo="${i}" aria-label="打开第 ${i + 1} 张">`
+                    + (cover ? `<img src="${esc(cover)}" alt="">` : '<span>—</span>') + '</button>';
+            }).join('')}</div>`
+            : '<p class="design-empty">照片库还是空的。从首页或顶栏「＋」导入照片。</p>';
+
+        body.innerHTML = sec('我的风格', myStyles.length, myInner)
+            + sec('我的调色', gradePresets.length, gradeInner)
+            + sec('照片库', state.images.length, photoInner)
+            + `<section class="home-section design-sec">
+                <div class="home-sec-head"><h3>导入与分享</h3></div>
+                <div class="puzzle-acts">
+                    <button type="button" id="btnDesignSave2">＋ 保存当前风格</button>
+                    <button type="button" id="btnDesignImport">从分享码导入</button>
+                </div>
+                <p class="design-empty">分享码由你手动复制给对方，是否发送完全由你决定。</p>
+            </section>`;
     }
 
     /* ── 我的：资产与设置 ───────────────────────────────────────── */
     function refreshMine() {
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-        set('mineStylesCount', String(myStyles.length));
-        set('mineGradesCount', String(gradePresets.length));
-        set('minePhotosCount', String(state.images.length));
+        set('mineDesignSum', (myStyles.length || gradePresets.length || state.images.length)
+            ? `${myStyles.length} 风格 · ${state.images.length} 照片`
+            : '模板与照片');
         const cs = effectiveColorSpace();
         set('mineExportSum', `${exportOpts.maxEdge ? exportOpts.maxEdge + 'px' : '原图'} · ${exportOpts.format.toUpperCase()}`
             + (cs === 'p3' ? ' · P3' : cs === 'adobergb' ? ' · AdobeRGB' : ''));
@@ -5290,6 +5392,17 @@
             renderHome();
         });
     }
+    const homeTagsEl = document.getElementById('homeTags');
+    if (homeTagsEl) {
+        homeTagsEl.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-home-tag]');
+            if (!b) return;
+            state.homeTag = b.dataset.homeTag || 'all';
+            const sc = document.getElementById('homeScroll');
+            if (sc) sc.scrollTop = 0;
+            renderHome();
+        });
+    }
 
     // 导航 / 顶栏
     document.getElementById('tabbar').addEventListener('click', (e) => {
@@ -5467,13 +5580,49 @@
     document.getElementById('btnOpenExport').addEventListener('click', openExportSheet);
     document.getElementById('btnShareStyle').addEventListener('click', openShareCodeModal);
     document.getElementById('btnImportStyle').addEventListener('click', openImportCodeModal);
-    document.getElementById('mineStylesRow').addEventListener('click', () => {
-        // 上次在风格墙留的搜索/分类/收藏筛选会把手建风格藏起来，这里清掉再落地
-        state.filter = '全部'; state.favOnly = false; state.query = '';
-        showPage('edit'); render('style');
+    const mineDesignRow = document.getElementById('mineDesignRow');
+    if (mineDesignRow) mineDesignRow.addEventListener('click', () => showPage('design'));
+    // 设计室：模板 / 调色 / 照片库的统一入口
+    const designSave = document.getElementById('btnDesignSave');
+    if (designSave) designSave.addEventListener('click', () => {
+        if (!state.template) { hint('先套一个风格再保存'); return; }
+        openSaveStyleModal();
     });
-    document.getElementById('mineGradesRow').addEventListener('click', () => { showPage('edit'); render('grade'); });
-    document.getElementById('minePhotosRow').addEventListener('click', () => { showPage('edit'); render('puzzle'); });
+    const designBody = document.getElementById('designBody');
+    if (designBody) designBody.addEventListener('click', (e) => {
+        const t = e.target;
+        const my = t.closest('[data-design-my]');
+        if (my) {
+            // 从设计室套用：风格墙残留的搜索/收藏筛选会把手建风格藏起来，先清掉
+            state.filter = '全部'; state.favOnly = false; state.query = '';
+            applyMyStyle(Number(my.dataset.designMy));
+            showPage('edit');
+            render('style');
+            return;
+        }
+        const mg = t.closest('[data-design-manage]');
+        if (mg) { openMyStyleActions(Number(mg.dataset.designManage)); return; }
+        const gr = t.closest('[data-design-grade]');
+        if (gr) { showPage('edit'); applyGradePreset(Number(gr.dataset.designGrade)); return; }
+        const gd = t.closest('[data-design-grade-del]');
+        if (gd) {
+            const i = Number(gd.dataset.designGradeDel);
+            const p = gradePresets[i];
+            gradePresets.splice(i, 1);
+            saveGradePresets();
+            renderDesign();
+            if (p) hint(`已删除「${p.name}」`);
+            return;
+        }
+        const ph = t.closest('[data-design-photo]');
+        if (ph) { showPage('edit'); selectCurrent(Number(ph.dataset.designPhoto)); return; }
+        if (t.closest('#btnDesignSave2')) {
+            if (!state.template) { hint('先套一个风格再保存'); return; }
+            openSaveStyleModal();
+            return;
+        }
+        if (t.closest('#btnDesignImport')) { openImportCodeModal(); }
+    });
     document.getElementById('mineProfileRow').addEventListener('click', openProfileModal);
     const signRow = document.getElementById('mineSignRow');
     if (signRow) signRow.addEventListener('click', openSignatureLibrary);

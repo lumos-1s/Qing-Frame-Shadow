@@ -34,8 +34,12 @@
   <!-- ── 首页：发现风格 ─────────────────────────────────────────── -->
   <main id="pageHome" class="page home-page">
     <div class="home-scroll" id="homeScroll">
-      <div class="home-search">
-        <input id="homeQuery" type="search" enterkeyhint="search" placeholder="搜风格或分类，如 拍立得 / 胶片">
+      <div class="home-topbar">
+        <div class="home-search">
+          <input id="homeQuery" type="search" enterkeyhint="search" placeholder="搜风格或分类，如 拍立得 / 胶片">
+        </div>
+        <!-- 分类横滑：点一下只看这一类，不用在长列表里找 -->
+        <div class="home-tags" id="homeTags" role="tablist" aria-label="风格分类"></div>
       </div>
       <div id="homeHero" class="home-hero"></div>
       <div id="homeSections"></div>
@@ -126,6 +130,22 @@
     <section id="panel" aria-live="polite"></section>
   </main>
 
+  <!-- ── 设计室：我的模板 / 调色 / 照片库 ──────────────────────── -->
+  <main id="pageDesign" class="page design-page" hidden>
+    <div class="design-scroll" id="designScroll">
+      <div class="design-head">
+        <div class="design-head-txt">
+          <div class="brand-kicker">设计室</div>
+          <h1>我的模板</h1>
+          <p class="brand-line" id="designSum">还没有保存过风格</p>
+        </div>
+        <button class="brand-btn" id="btnDesignSave" type="button">保存当前</button>
+      </div>
+      <div id="designBody"></div>
+      <p class="home-foot">模板只存本机 · 可随时生成分享码</p>
+    </div>
+  </main>
+
   <!-- ── 我的 ────────────────────────────────────────────────── -->
   <main id="pageMine" class="page mine-page" hidden>
     <div class="mine-scroll">
@@ -150,14 +170,8 @@
 
       <section class="mine-group">
         <h3>我的内容</h3>
-        <button class="mine-row" id="mineStylesRow" type="button">
-          <span class="mine-ico">✦</span><span class="mine-label">我的风格</span><em id="mineStylesCount">0</em><span class="mine-arrow">›</span>
-        </button>
-        <button class="mine-row" id="mineGradesRow" type="button">
-          <span class="mine-ico">◐</span><span class="mine-label">我的调色</span><em id="mineGradesCount">0</em><span class="mine-arrow">›</span>
-        </button>
-        <button class="mine-row" id="minePhotosRow" type="button">
-          <span class="mine-ico">▧</span><span class="mine-label">照片库</span><em id="minePhotosCount">0</em><span class="mine-arrow">›</span>
+        <button class="mine-row" id="mineDesignRow" type="button">
+          <span class="mine-ico">▦</span><span class="mine-label">设计室</span><em id="mineDesignSum">模板与照片</em><span class="mine-arrow">›</span>
         </button>
       </section>
 
@@ -218,6 +232,10 @@
     <button class="nav-item active" data-page="home" type="button">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.6L12 4l8 6.6V20h-5.2v-5.4h-5.6V20H4z"/></svg>
       <span>首页</span>
+    </button>
+    <button class="nav-item" data-page="design" type="button">
+      <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7.2" height="7.2" rx="1.4"/><rect x="12.8" y="4" width="7.2" height="7.2" rx="1.4"/><rect x="4" y="12.8" width="7.2" height="7.2" rx="1.4"/><path d="M12.8 16.4h7.2M16.4 12.8v7.2"/></svg>
+      <span>设计室</span>
     </button>
     <button class="nav-item" data-page="edit" type="button">
       <svg class="nav-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="5" width="17.2" height="14" rx="2"/><path d="M8.4 10h7.2M8.4 14h4.4"/></svg>

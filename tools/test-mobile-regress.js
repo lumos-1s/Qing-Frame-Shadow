@@ -1474,7 +1474,7 @@ app.whenReady().then(async () => {
         '模板绝对边距按代理/原图比例折回（预览边框与成片同厚）',
         JSON.stringify({ full: mFull, proxy: mProxy, expect: mExpect, autofs: r.autofs, err: r.autofsErr }));
 
-    check(!r.layoutErr && r.layout.home.page === 'home' && r.layout.home.nav === 3
+    check(!r.layoutErr && r.layout.home.page === 'home' && r.layout.home.nav === 4
         && r.layout.home.sections >= 3 && r.layout.home.cards > 20 && r.layout.home.hero
         && r.layout.searchCards > 0 && r.layout.searchCards < r.layout.home.cards,
         '首页：分区风格墙 + 搜索收窄 + 胶囊导航',
