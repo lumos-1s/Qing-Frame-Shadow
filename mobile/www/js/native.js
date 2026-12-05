@@ -327,6 +327,27 @@
         }
         return n;
     }
+    // 「我的 → 存储与缓存」用：列目录 + 一次清空。只碰 CACHE，不动照片/风格/偏好。
+    async function listCacheFiles() {
+        if (!isNative) return [];
+        try {
+            const r = await plugin('Filesystem').readdir({ directory: 'CACHE', path: '' });
+            const files = (r && r.files) || [];
+            return files.map((f) => (typeof f === 'string'
+                ? { name: f, size: 0 }
+                : { name: String(f.name || ''), size: Number(f.size) || 0 }))
+                .filter((f) => f.name);
+        } catch (_) { return []; }
+    }
+    async function clearCacheDir() {
+        const files = await listCacheFiles();
+        let n = 0;
+        for (const f of files) {
+            try { await plugin('Filesystem').deleteFile({ directory: 'CACHE', path: f.name }); n++; }
+            catch (_) {}
+        }
+        return n;
+    }
     async function shareFiles(uris, text) {
         const list = (uris || []).filter(Boolean);
         if (!list.length) return { ok: false, error: '没有可分享的文件' };
@@ -689,6 +710,8 @@
         openExternal,
         writeCacheFile,
         removeCacheFiles,
+        listCacheFiles,
+        clearCacheDir,
         shareFiles,
         saveText,
         restoreStashedFiles,

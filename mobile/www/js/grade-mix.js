@@ -31,6 +31,9 @@
     let getGrade = () => ({});
     let panelRef = null;
     let pickCb = null;
+    // 主题色板：记住上次选的主色/方案，切页签重建面板时不会回到默认
+    let mainHue = 210, mainSat = 0.62, mainLight = 0.55, scheme = 'tones';
+    const paletteApi = () => (typeof window !== 'undefined' ? window.QfsPalette : null);
 
     const bands = () => (window.App && window.App.MIX_BANDS && window.App.MIX_BANDS.length)
         ? window.App.MIX_BANDS : DEFAULT_BANDS;
@@ -100,13 +103,11 @@
             `<button type="button" class="chip${m.k === metric ? ' active' : ''}" data-mix-metric="${m.k}">${m.label}</button>`).join('');
         const tabs = [
             `<button type="button" class="chip${tab === 'mix' ? ' active' : ''}" data-mix-tab="mix">混色器</button>`,
-            `<button type="button" class="chip${tab === 'pc' ? ' active' : ''}" data-mix-tab="pc">点颜色</button>`
+            `<button type="button" class="chip${tab === 'pc' ? ' active' : ''}" data-mix-tab="pc">点颜色</button>`,
+            `<button type="button" class="chip${tab === 'palette' ? ' active' : ''}" data-mix-tab="palette">主题色板</button>`
         ].join('');
         const list = samples(grade);
-        const dots = list.map((s, i) =>
-            `<button type="button" class="pc-dot${i === sel ? ' active' : ''}" data-pc-i="${i}"`
-            + ` style="--pc-dot:${dotColor(s)}" title="${Math.round(s.hue)}° · 点选，长按删除">`
-            + `<span>${i + 1}</span></button>`).join('');
+        const dots = pcStripHtml(list, sel);
         const pcRows = PC_ROWS.map((r) => {
             const v = list.length ? num(list[Math.min(sel, list.length - 1)][r.k], r.def) : r.def;
             return `<div class="grade-row"><label>${r.label}</label>`
@@ -114,6 +115,12 @@
                 + `<output data-pc-out="${r.k}">${v}</output></div>`;
         }).join('');
         const gl = (window.QfsMix && window.QfsMix.available && window.QfsMix.available());
+        const pal = paletteApi();
+        const schemeChips = (pal ? pal.SCHEMES : []).map((s) =>
+            `<button type="button" class="chip${s.k === scheme ? ' active' : ''}" data-pal-scheme="${s.k}">${s.label}</button>`).join('');
+        const preview = pal ? pal.makePalette({ hue: mainHue, sat: mainSat, light: mainLight }, scheme, 30) : [];
+        const paletteDots = preview.map((s) =>
+            `<i class="palette-dot" style="background:${pal.hslCss(s)}" title="${Math.round(s.hue)}°"></i>`).join('');
         return `<details class="ctl-group" open><summary>混色器 / 点颜色</summary>
             <div class="chips">${tabs}</div>
             <div data-mix-pane="mix"${tab === 'mix' ? '' : ' hidden'}>
@@ -130,6 +137,23 @@
                 <p class="ctl-sub">最多 6 个样本 · 点圆点切换 · 长按圆点删除</p>
                 <div class="grade-sliders">${pcRows}</div>
                 <div class="puzzle-acts"><button type="button" id="btnPcResetM">清空样本</button></div>
+            </div>
+            <div data-mix-pane="palette"${tab === 'palette' ? '' : ' hidden'}>
+                <p class="ctl-sub">选一个主色，一键生成整组配色；所有用到这组点颜色的地方一起变。</p>
+                <div class="grade-sliders">
+                    <div class="grade-row"><label>色相</label>
+                        <input type="range" id="palHue" min="0" max="360" step="1" value="${Math.round(mainHue)}">
+                        <output id="palHueOut">${Math.round(mainHue)}°</output></div>
+                    <div class="grade-row"><label>饱和</label>
+                        <input type="range" id="palSat" min="5" max="100" step="1" value="${Math.round(mainSat * 100)}">
+                        <output id="palSatOut">${Math.round(mainSat * 100)}%</output></div>
+                    <div class="grade-row"><label>明度</label>
+                        <input type="range" id="palLight" min="20" max="90" step="1" value="${Math.round(mainLight * 100)}">
+                        <output id="palLightOut">${Math.round(mainLight * 100)}%</output></div>
+                </div>
+                <div class="chips palette-schemes">${schemeChips}</div>
+                <div class="palette-strip" id="paletteStrip">${paletteDots}</div>
+                <div class="puzzle-acts"><button type="button" id="btnPaletteApply">应用配色</button></div>
             </div>
         </details>`;
     }
@@ -239,9 +263,7 @@
                     sel = Math.max(0, Math.min(i, list.length - 1));
                     onPatch({ samples: list });
                     const strip = panel.querySelector('#pcStripM');
-                    if (strip) strip.innerHTML = list.map((s, j) =>
-                        `<button type="button" class="pc-dot${j === sel ? ' active' : ''}" data-pc-i="${j}"`
-                        + ` style="--pc-dot:${dotColor(s)}"><span>${j + 1}</span></button>`).join('');
+                    if (strip) strip.innerHTML = pcStripHtml(list, sel);
                     // 重建后按钮没有绑定，直接再绑一轮（数量少，成本可忽略）
                     bindPcDots(panel);
                     syncPc();
@@ -260,7 +282,66 @@
             onPatch({ samples: [] });
             sel = 0; syncPc();
         });
+
+        // ── 主题色板：一个主色 → 一整组点颜色 ──────────────────────────
+        const pal = paletteApi();
+        const palDots = () => {
+            const strip = panel.querySelector('#paletteStrip');
+            if (!strip || !pal) return;
+            const list = pal.makePalette({ hue: mainHue, sat: mainSat, light: mainLight }, scheme, 30);
+            strip.innerHTML = list.map((s) =>
+                `<i class="palette-dot" style="background:${pal.hslCss(s)}" title="${Math.round(s.hue)}°"></i>`).join('');
+        };
+        ['hue', 'sat', 'light'].forEach((k) => {
+            const el = panel.querySelector('#pal' + k.charAt(0).toUpperCase() + k.slice(1));
+            if (!el) return;
+            el.addEventListener('input', () => {
+                const v = num(el.value, 0);
+                if (k === 'hue') mainHue = v; else if (k === 'sat') mainSat = v / 100; else mainLight = v / 100;
+                const out = panel.querySelector('#pal' + k.charAt(0).toUpperCase() + k.slice(1) + 'Out');
+                if (out) out.textContent = k === 'hue' ? v + '°' : v + '%';
+                palDots();
+            });
+        });
+        panel.querySelectorAll('[data-pal-scheme]').forEach((b) => {
+            b.addEventListener('click', () => {
+                scheme = b.dataset.palScheme;
+                panel.querySelectorAll('[data-pal-scheme]').forEach((x) =>
+                    x.classList.toggle('active', x.dataset.palScheme === scheme));
+                palDots();
+            });
+        });
+        const pa = panel.querySelector('#btnPaletteApply');
+        if (pa) pa.addEventListener('click', () => {
+            if (!pal) return;
+            const list = pal.makePalette({ hue: mainHue, sat: mainSat, light: mainLight }, scheme, 30);
+            if (!list.length) return;
+            onPatch({ samples: list });
+            sel = 0;
+            const strip = panel.querySelector('#pcStripM');
+            if (strip) strip.innerHTML = pcStripHtml(list, sel);
+            bindPcDots(panel);
+            // 不读 getGrade()：setGrade 落到 state.image.grade 可能晚一拍，
+            // 这里直接用刚生成的色板点亮滑杆，避免「应用了但还是灰的」
+            panel.querySelectorAll('[data-pc]').forEach((el) => {
+                const v = num(list[0][el.dataset.pc], el.dataset.pc === 'range' ? 30 : 0);
+                el.value = String(v);
+                el.disabled = false;
+                const out = panel.querySelector(`[data-pc-out="${el.dataset.pc}"]`);
+                if (out) out.textContent = String(v);
+            });
+            pa.classList.add('active');
+            setTimeout(() => pa.classList.remove('active'), 600);
+        });
+
         syncMix(); syncPc();
+    }
+    // 点颜色圆点条：清空/长按删除/套用色板后都要整段重建
+    function pcStripHtml(list, cur) {
+        return list.map((s, i) =>
+            `<button type="button" class="pc-dot${i === cur ? ' active' : ''}" data-pc-i="${i}"`
+            + ` style="--pc-dot:${dotColor(s)}" title="${Math.round(s.hue)}° · 点选，长按删除">`
+            + `<span>${i + 1}</span></button>`).join('');
     }
     function bindPcDots(panel) {
         panel.querySelectorAll('[data-pc-i]').forEach((x) => {

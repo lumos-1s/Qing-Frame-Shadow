@@ -961,6 +961,21 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .modal-input.name-input { min-height: 0; height: 44px; }
 .modal-input.code-box { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
 .modal-note { font-size: 11px; line-height: 1.6; color: var(--text-3); margin-top: 8px; }
+/* 签名库：已存条目 + 新增表单 */
+.sign-lib-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; max-height: 38dvh; overflow-y: auto; }
+.sign-lib-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface-alt);
+}
+.sign-lib-item.active { border-color: var(--primary); }
+.sign-lib-text {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14px; color: var(--text);
+}
+.sign-lib-item .chip { flex: 0 0 auto; }
+.sign-lib-del { color: var(--text-3); }
+.sign-new-font { min-height: 0; height: 40px; margin-top: 8px; }
 .legal-text {
   flex: 1 1 auto; min-height: 0; max-height: 46dvh; overflow-y: auto; padding-right: 6px;
   font-size: 12px; line-height: 1.75; color: var(--text-2);
@@ -1229,3 +1244,16 @@ input[type="color"] { cursor: pointer; }
   display: flex; align-items: center; justify-content: center;
 }
 .pc-dot.active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+/* 主题色板：主色生成的整组配色，圆点只做预览不可点 */
+.palette-schemes { margin: 10px 0 8px; }
+.palette-strip {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-2);
+}
+.palette-dot {
+  width: 30px; height: 30px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.16);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.18);
+}
+#btnPaletteApply.active { border-color: var(--primary); color: var(--primary); }

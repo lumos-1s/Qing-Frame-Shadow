@@ -5014,9 +5014,13 @@
             + (cs === 'p3' ? ' · P3' : cs === 'adobergb' ? ' · AdobeRGB' : ''));
         const nick = getUserName(), sig = getUserSignature();
         set('mineProfileSum', [nick, sig && sig !== nick ? sig : ''].filter(Boolean).join(' · ') || '未设置');
+        const sigs = getSignatures();
+        set('mineSignSum', sigs.length ? `${sigs.length} 条` : '未添加');
         set('mineFocalSum', (state.template && state.template.focalEq === 1) ? '等效焦距' : '原始焦距');
         const logos = (state.template && state.template.logoElements) || [];
         set('mineLogoSum', logos.length ? `${logos.length} 个 · 可管理` : '到元素页添加');
+        const plat = window.qfsNative.platform();
+        set('mineCacheSum', plat === 'android' || plat === 'ios' ? '查看与清理' : '无本机缓存');
         set('minePlatform', window.qfsNative.platform());
     }
 
@@ -5081,8 +5085,115 @@
         hint(name || signature ? '昵称与署名已保存到本机' : '已清空昵称与署名');
     }
 
-    function toggleFocalType() {
-        if (!state.template) { hint('先套一个风格'); return; }
+    /* ── 签名库：多条常用署名，一键套到当前风格 ─────────────────── */
+    const SIG_LIB_KEY = 'qfm_signatures';
+    const SIGN_FONTS = [
+        { v: 'Courier New', label: '等宽 Courier' },
+        { v: 'Georgia, serif', label: '衬线 Georgia' },
+        { v: 'system-ui, sans-serif', label: '无衬线' },
+        { v: 'KaiTi, STKaiti, serif', label: '楷体（系统）' }
+    ];
+    function getSignatures() {
+        try {
+            const raw = Store.get(SIG_LIB_KEY, '');
+            const list = raw ? JSON.parse(raw) : [];
+            if (!Array.isArray(list)) return [];
+            return list.filter((s) => s && String(s.text || '').trim())
+                .map((s) => ({ text: String(s.text).trim().slice(0, 24), font: s.font || '' }));
+        } catch (_) { return []; }
+    }
+    function saveSignatures(list) {
+        try { Store.set(SIG_LIB_KEY, JSON.stringify(list.slice(0, 20))); } catch (_) {}
+    }
+    function applySignature(s) {
+        if (!s || !s.text) return;
+        setUserSignature(s.text);
+        if (state.template) {
+            state.template.userSignature = s.text;
+            if (s.font) state.template.signFont = s.font;
+            A.template = state.template;
+            renderPreview(true);
+        }
+        refreshMine();
+        hint(`已套用签名「${s.text}」`);
+    }
+    function openSignatureLibrary() {
+        const list = getSignatures();
+        const cur = getUserSignature();
+        const items = list.length ? list.map((s, i) => `
+            <div class="sign-lib-item${s.text === cur ? ' active' : ''}" data-sign-i="${i}">
+                <span class="sign-lib-text" style="font-family:${esc(s.font || 'Courier New')}">${esc(s.text)}</span>
+                <button type="button" class="chip" data-sign-use="${i}">套用</button>
+                <button type="button" class="chip sign-lib-del" data-sign-del="${i}" aria-label="删除 ${esc(s.text)}">✕</button>
+            </div>`).join('') : '<p class="modal-note">还没有签名。在下面输入一个，点「存入库」。</p>';
+        const fonts = SIGN_FONTS.map((f) => `<option value="${esc(f.v)}">${esc(f.label)}</option>`).join('');
+        const el = openStyleModal({
+            title: '签名库',
+            body: `<div class="sign-lib-list">${items}</div>`
+                + `<input id="signNewText" class="modal-input" maxlength="24" placeholder="新签名，如 © 2026 张三">`
+                + `<select id="signNewFont" class="modal-input sign-new-font">${fonts}</select>`
+                + `<p class="modal-note">签名只存在本机；套用后写进当前风格，供「签名 + 头像」等预设使用。</p>`,
+            actions: [
+                { label: '关闭' },
+                { label: '存入库', primary: true, onClick: (root) => {
+                    const text = (root.querySelector('#signNewText').value || '').trim().slice(0, 24);
+                    if (!text) { hint('先输入签名内容'); return; }
+                    const font = root.querySelector('#signNewFont').value || '';
+                    const arr = getSignatures().filter((s) => s.text !== text);
+                    arr.unshift({ text, font });
+                    saveSignatures(arr);
+                    closeStyleModal();
+                    refreshMine();
+                    openSignatureLibrary();
+                    hint('已存入签名库');
+                } }
+            ]
+        });
+        el.querySelectorAll('[data-sign-use]').forEach((b) => b.addEventListener('click', () => {
+            const s = getSignatures()[Number(b.dataset.signUse)];
+            if (!s) return;
+            closeStyleModal();
+            applySignature(s);
+        }));
+        el.querySelectorAll('[data-sign-del]').forEach((b) => b.addEventListener('click', () => {
+            const arr = getSignatures();
+            arr.splice(Number(b.dataset.signDel), 1);
+            saveSignatures(arr);
+            closeStyleModal();
+            refreshMine();
+            openSignatureLibrary();
+            hint('已删除签名');
+        }));
+    }
+
+    /* ── 存储与缓存：只清 CACHE 目录里的导出临时文件 ─────────────── */
+    async function openCacheModal() {
+        const plat = window.qfsNative.platform();
+        const native = plat === 'android' || plat === 'ios';
+        let files = [];
+        if (native && typeof window.qfsNative.listCacheFiles === 'function') {
+            try { files = await window.qfsNative.listCacheFiles(); } catch (_) { files = []; }
+        }
+        const bytes = files.reduce((a, f) => a + (Number(f.size) || 0), 0);
+        const human = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB'
+            : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
+        const body = native
+            ? `<p class="panel-note">导出临时文件 <b>${files.length}</b> 个，共 <b>${human(bytes)}</b>。`
+                + '清理只删这些临时文件，不动照片、风格、调色和偏好设置。</p>'
+                + (files.length ? '' : '<p class="panel-note">目前没有可清理的缓存。</p>')
+            : '<p class="panel-note">浏览器版没有本机缓存目录，导出直接走下载，不会留下临时文件。</p>';
+        const acts = [{ label: '关闭', onClick: () => closeStyleModal() }];
+        if (native) acts.push({ label: '清理缓存', primary: true, onClick: async () => {
+            let n = 0;
+            try { n = await window.qfsNative.clearCacheDir(); } catch (_) {}
+            closeStyleModal();
+            hint(n ? `已清理 ${n} 个缓存文件` : '没有可清理的缓存');
+            refreshMine();
+        } });
+        openStyleModal({ title: '存储与缓存', body, actions: acts });
+    }
+
+    function toggleFocalType() {        if (!state.template) { hint('先套一个风格'); return; }
         pushUndo();
         state.template.focalEq = state.template.focalEq === 1 ? 0 : 1;
         A.template = state.template;
@@ -5364,6 +5475,10 @@
     document.getElementById('mineGradesRow').addEventListener('click', () => { showPage('edit'); render('grade'); });
     document.getElementById('minePhotosRow').addEventListener('click', () => { showPage('edit'); render('puzzle'); });
     document.getElementById('mineProfileRow').addEventListener('click', openProfileModal);
+    const signRow = document.getElementById('mineSignRow');
+    if (signRow) signRow.addEventListener('click', openSignatureLibrary);
+    const cacheRow = document.getElementById('mineCacheRow');
+    if (cacheRow) cacheRow.addEventListener('click', openCacheModal);
     document.getElementById('mineFocalRow').addEventListener('click', toggleFocalType);
     document.getElementById('mineLogoRow').addEventListener('click', () => {
         showPage('edit');
@@ -5464,7 +5579,8 @@
                         + (r.canDownload
                             ? '<p class="panel-note">点「更新」下载安装包，校验 SHA-512 通过后交给系统安装器。</p>'
                             : '<p class="panel-note">当前版本清单未提供校验值，请打开 Releases 手动下载。</p>')
-                    : '<p class="panel-note">已是最新版本。</p>')
+                    : '<p class="panel-note">没有新更新需要下载，当前已是最新版本。</p>'
+                        + '<p class="panel-note">新版本通过 GitHub Releases 分发，应用商店里的版本可能滞后。</p>')
             : `<p class="panel-note">暂时无法连接版本服务器（${esc(r.error || '网络不可用')}）。可以打开 Releases 页面查看。</p>`;
         const acts = [{ label: '关闭', onClick: () => closeStyleModal() }];
         if (r.ok && r.hasUpdate) {
