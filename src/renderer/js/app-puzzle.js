@@ -1738,6 +1738,23 @@ window.App = Object.assign(window.App || {}, {
         const ext = fmt === 'jpeg' ? 'jpg' : fmt;
         const qRaw = this.dom.slExportQuality ? parseInt(this.dom.slExportQuality.value, 10) : 92;
         const quality = fmt === 'png' ? 1 : Math.min(1, Math.max(0.6, (qRaw || 92) / 100));
+        const im0 = this.images && this.images.length ? this.images[this.currentIdx != null ? this.currentIdx : 0] : null;
+        const pzName = im0 ? (im0.name || 'photo').replace(/\.[^.]+$/, '') : '';
+        const filename = pzName ? `${pzName}_拼图.${ext}` : `拼图.${ext}`;
+
+        // ① 先弹保存位置。以前是「先渲 4000px + toDataURL 同步编码，再弹框」——
+        //    4000px 整图合成 + base64 编码要 0.5~2 秒，这段时间保存框根本不出现，
+        //    用户看到的就是「点了导出，几秒钟没反应」。顺序换过来，弹框立刻出来，
+        //    等用户选完路径再干活（和主导出 exportImage 的口径一致）。
+        const api = window.qingframe;
+        if (!api || typeof api.pickExportLocation !== 'function' || typeof api.writeExportFiles !== 'function') {
+            this.setStatus('当前环境不支持导出'); return;
+        }
+        let loc;
+        try { loc = await api.pickExportLocation({ count: 1, hintName: filename }); }
+        catch (e) { loc = null; }
+        if (!loc || loc.canceled) { this.setStatus('已取消导出'); return; }
+
         // 槽位里如果有 RAW，先把参与合成的照片补到全尺寸：拼图成品是 4000px，
         // 用 1600px 代理画进去那几格会明显糊。
         if (this.rawPrepareOutput) await this.rawPrepareOutput([this.image], [this.template]);
@@ -1763,7 +1780,10 @@ window.App = Object.assign(window.App || {}, {
                         bgx.drawImage(src, 0, 0);
                         src = bg;
                     }
-                    return this.applyExportColorSpace(src).toDataURL(mime, quality).split(',')[1];
+                    // ② 编码走 toBlob + 字节直传（和主导出同一条 _encodeExportCanvas）：
+                    //    toDataURL 是同步的、要占住主线程，还要把结果拼成 base64 字符串
+                    //    （体积 +33%），主进程再 decode 回来 —— 4000px 图上这一来一回就是几百 ms。
+                    return await this._encodeExportCanvas(this.applyExportColorSpace(src), mime, quality);
                 } catch (e) {
                     console.error('[exportPuzzle] render failed', e);
                     this.setStatus('导出失败');
@@ -1781,18 +1801,30 @@ window.App = Object.assign(window.App || {}, {
         };
         // 4000px 整图合成 + 编码实测约 690ms，这段时间界面完全不动。
         // 先把「正在导出」画上屏再干活，否则用户以为按钮没响应。
-        const base64 = await this.busyRun('正在导出 4000px 拼图…', () => exportPuzzleNow());
-        if (!base64) {
+        const enc = await this.busyRun('正在导出 4000px 拼图…', () => exportPuzzleNow());
+        if (!enc || (!enc.bytes && !enc.data)) {
             // 导出档渲染的最后一帧还留在 canvas 上,重排一帧把预览画回正常档位
             if (this.image) this.scheduleRender(true);
+            if (enc !== false) this.setStatus('导出失败：没有生成图像数据');
             return;
         }
-        const im0 = this.images && this.images.length ? this.images[this.currentIdx != null ? this.currentIdx : 0] : null;
-        const pzName = im0 ? (im0.name || 'photo').replace(/\.[^.]+$/, '') : '';
-        const filename = pzName ? `${pzName}_拼图.${ext}` : `拼图.${ext}`;
-        const r = await window.qingframe.saveImage(base64, filename, this.exportColorSpace());
-        if (r) this.setStatus('拼图已导出');
-        else this.setStatus('导出失败');
+        let r;
+        try {
+            r = await api.writeExportFiles({
+                location: loc,
+                files: [Object.assign({ filename, ext, colorSpace: this.exportColorSpace() }, enc)]
+            }) || {};
+        } catch (e) { r = { ok: 0, error: String((e && e.message) || e) }; }
+        if (r.ok) {
+            this.setStatus('拼图已导出');
+            // 导出成功后留一个「打开位置」入口，和主导出的补救动作对齐
+            const dir = loc.mode === 'dir' ? loc.dir
+                : String(loc.filePath || '').replace(/[\\/][^\\/]+$/, '');
+            if (dir) { this._lastExportDest = dir; this._syncExportActions(); }
+        } else {
+            const why = (r.failures && r.failures[0] && r.failures[0].reason) || r.error || '写入失败';
+            this.setStatus('导出失败：' + why);
+        }
         if (this.image) this.scheduleRender(true);
     }
 });

@@ -26,13 +26,30 @@ const ROOT = path.resolve(__dirname, '..');
 const TMP_UD = path.join(os.tmpdir(), 'qfs-test-puzzlekeep-' + process.pid);
 app.setPath('userData', TMP_UD);
 process.on('exit', () => { try { fs.rmSync(TMP_UD, { recursive: true, force: true }); } catch (e) {} });
-const NO_OP = ['save-template', 'load-template', 'delete-template', 'rename-template', 'export-template', 'export-qfs', 'save-user', 'logout-user', 'read-exif', 'save-image-base64', 'save-images-batch', 'check-for-updates', 'start-update-download', 'quit-and-install', 'write-export-files'];
+const NO_OP = ['save-template', 'load-template', 'delete-template', 'rename-template', 'export-template', 'export-qfs', 'save-user', 'logout-user', 'read-exif', 'save-image-base64', 'save-images-batch', 'check-for-updates', 'start-update-download', 'quit-and-install'];
 for (const c of ['list-logos', 'list-textures', 'list-marks', 'list-templates', 'list-custom-icons', 'list-presets']) ipcMain.handle(c, () => []);
 ipcMain.handle('get-prefs', () => ({}));
 ipcMain.handle('get-user', () => null);
 ipcMain.handle('save-prefs', () => ({ ok: true }));
 for (const c of NO_OP) ipcMain.handle(c, () => ({ ok: true }));
-for (const c of ['open-image', 'open-images', 'open-sticker-image', 'import-template', 'open-qfs', 'pick-export-location']) ipcMain.handle(c, () => ({ canceled: true }));
+for (const c of ['open-image', 'open-images', 'open-sticker-image', 'import-template', 'open-qfs']) ipcMain.handle(c, () => ({ canceled: true }));
+// 导出位置：exportPuzzle 现在**先弹位置再渲染**（见 app-puzzle.js 的注释），
+// 所以这里必须给一个有效令牌，否则走不到渲染那一步、抛错用例永远测不到。
+ipcMain.handle('pick-export-location', () => ({
+    mode: 'file', filePath: path.join(os.tmpdir(), 'qf-puzzle-export.jpg'), token: 'test'
+}));
+// 记录写盘负载：用来断言拼图导出走的是 bytes 直传，而不是几 MB 的 base64 字符串
+let lastExportWrite = null;
+ipcMain.handle('write-export-files', (_e, p) => {
+    lastExportWrite = (p && p.files && p.files[0]) ? {
+        hasBytes: !!(p.files[0].bytes && p.files[0].bytes.byteLength),
+        bytesLen: p.files[0].bytes ? p.files[0].bytes.byteLength : 0,
+        dataLen: p.files[0].data ? p.files[0].data.length : 0,
+        filename: p.files[0].filename || '',
+        ext: p.files[0].ext || ''
+    } : null;
+    return { ok: (p && p.files ? p.files.length : 0), fail: 0 };
+});
 
 const RUN = `(async () => {
   const A = window.App;
@@ -47,6 +64,21 @@ const RUN = `(async () => {
   };
 
   try {
+    // 导出通道桩：② 的 exportPuzzle 与 ⑤ 的 exportImage 共用。
+    // exportPuzzle 现在是「先弹位置 → 再渲染 → 写盘」，没有这个桩连位置都拿不到。
+    let EXPORTED = null;
+    window.qingframe = Object.assign({}, window.qingframe || {}, {
+      pickExportLocation: async () => ({ mode: 'dir', dir: 'qfs-test-export' }),
+      writeExportFiles: async (payload) => {
+        // 渲染层写盘成功后会就地清空同一批 file 对象的 data/bytes 释放内存
+        // (app-export.js 的 pending.forEach)，桩若只存数组引用，第⑤项读尺寸时
+        // 手里只剩空壳。这里浅拷贝一层，把编码结果留在自己手里。
+        EXPORTED = ((payload && payload.files) || []).map(f => ({ ...f }));
+        return { ok: EXPORTED.length, fail: 0 };
+      },
+      showItemInFolder: async () => ({ ok: true })
+    });
+
     // ── 布景:一张主图 + 启用中的拼图模板 ──
     const img = new Image();
     {
@@ -146,6 +178,21 @@ const RUN = `(async () => {
       '② exportPuzzle 临时档位(4000 档)已还原', 'displayMax=' + A.displayMax + ' dpr=' + A.uiDprOverride + ' scale=' + A.exportScale);
     add(/导出失败/.test(A.statusMsg), '② exportPuzzle 抛错给出失败提示', A.statusMsg);
 
+    // ── ②' 成功路径：先拿位置再渲染，写盘走 bytes 直传 ──
+    // 旧实现是「渲染 + toDataURL 同步编码 → 再弹保存框」，用户点下去要等几百 ms 才见框，
+    // 而且 base64 要跨进程再 decode 一次。这里守死两点：能导出、负载是字节不是 base64。
+    EXPORTED = null;
+    const tExp = Date.now();
+    await A.exportPuzzle();
+    const expMs = Date.now() - tExp;
+    add(/拼图已导出/.test(A.statusMsg), '② 拼图导出成功并给出提示', A.statusMsg);
+    add(!!(EXPORTED && EXPORTED[0] && EXPORTED[0].bytes && EXPORTED[0].bytes.byteLength > 0),
+      '② 拼图导出走字节直传(不再 toDataURL/base64)',
+      EXPORTED && EXPORTED[0] ? 'bytes=' + (EXPORTED[0].bytes ? EXPORTED[0].bytes.byteLength : 0) + ' data=' + (EXPORTED[0].data ? EXPORTED[0].data.length : 0) : '未捕获');
+    add(!!(EXPORTED && EXPORTED[0] && /_拼图\.jpg$/.test(EXPORTED[0].filename || '')),
+      '② 拼图导出文件名带 _拼图 与正确扩展名', EXPORTED && EXPORTED[0] && EXPORTED[0].filename);
+    add(expMs < 4000, '② 拼图导出整体不拖沓', expMs + 'ms');
+
     // ── ③ 草稿:脏写 / 剥 data: / 超限跳过 ──
     A.template = JSON.parse(JSON.stringify(im0.customSettings || A.template));
     A._draftDirty = false; A._draftTimer = null;
@@ -180,20 +227,8 @@ const RUN = `(async () => {
       '③ 剥离后仍超 8MB:跳过写入并记诊断日志', 'skip=' + skipMs + 'ms ' + (logs.find(l => /跳过/.test(l)) || logs.join('|').slice(0, 80)));
 
     // ── ⑤ 主导出拼图:原图尺寸档 → 4000px 长边 ──
-    // 本用例无 preload,window.qingframe 不存在;在渲染进程里补一个最小桩接住
-    // 保存位置/写盘,让 exportImage 走完整真实流程。
-    let EXPORTED = null;
-    window.qingframe = Object.assign({}, window.qingframe || {}, {
-      pickExportLocation: async () => ({ mode: 'dir', dir: 'qfs-test-export' }),
-      writeExportFiles: async (payload) => {
-        // 渲染层写盘成功后会就地清空同一批 file 对象的 data/bytes 释放内存
-        // (app-export.js 的 pending.forEach)，桩若只存数组引用，第⑤项读尺寸时
-        // 手里只剩空壳。这里浅拷贝一层，把编码结果留在自己手里。
-        EXPORTED = ((payload && payload.files) || []).map(f => ({ ...f }));
-        return { ok: EXPORTED.length, fail: 0 };
-      },
-      showItemInFolder: async () => ({ ok: true })
-    });
+    // 位置/写盘桩已在 try 开头注入，这里只清掉上一轮的捕获结果。
+    EXPORTED = null;
     const tpl5 = A.defaultTemplate();
     tpl5.puzzle.enabled = 1;
     tpl5.puzzle.layout = 'grid4';
