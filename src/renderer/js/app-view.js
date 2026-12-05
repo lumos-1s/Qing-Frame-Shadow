@@ -122,6 +122,9 @@ window.App = Object.assign(window.App || {}, {
     },
 
     switchTab(name) {
+        // 导出期间模板正被导出流程临时改写（元素按倍率放大、拼图可能被临时关掉）。
+        // 切页签会触发 disablePuzzle() 把 enabled 置 0，后面几张就丢拼图了。
+        if (this._exporting) { this.setStatus('正在导出，完成后再切换页签'); return; }
         // 边框不再是独立主页签，而是「画布」页里的第二个子页。
         // 旧调用方（测试 / 元素跳转）仍可 switchTab('border')，这里统一转到子页。
         let wantSub = null;

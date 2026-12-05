@@ -1881,7 +1881,7 @@
             setStatus('已应用', 'ok');
             return;
         }
-        inst.applyPresetToCurrent(p.t);
+        if (inst.applyPresetToCurrent(p.t) === false) { setStatus('应用失败', 'bad'); return; }
         applied = null; refreshTweakPanel(true);
         setStatus('已应用', 'ok');
     }

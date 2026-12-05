@@ -736,7 +736,7 @@ window.App = Object.assign(window.App || {}, {
         this.onSettingCommit();
         // 走 applyPreset 统一入口,保留用户的 logo/贴纸/自由文字(见 applyPreset 注释)。
         // undo 快照已由上面的 onSettingCommit() 压入,这里不要重复 pushUndo。
-        this.applyPreset(p);
+        if (this.applyPreset(p) === false) return;
         this.setStatus(`已应用预设「${p.templateName}」`);
     },
 
@@ -1232,16 +1232,22 @@ window.App = Object.assign(window.App || {}, {
     // 有照片：走 selectPreset（撤销栈 + 保留用户 logo/贴纸 + 侧栏高亮 + 重建树）；
     // 没照片：记成 pendingPreset 并铺到空画布上，导入时由 importPicked 复制给每张新图。
     // 之前墙和侧栏各写一套分支，才会出现「墙选了、导入没了」这种不一致。
+    // 预设能不能套到当前工作区：返回 '' 表示可以，否则是给人看的原因。
+    // 所有入口（侧栏点击 / 预设墙 / 随机边框 / 启动恢复）先问这一条：
+    // 免得「先压撤销步再失败」留下空记录，也免得失败提示被后面的「已应用」覆盖。
+    presetGate(p) {
+        if (p && p.puzzle && p.puzzle.layout === 'flow') {
+            const min = Math.max(8, Math.min(120, Math.round(Number(p.puzzle.flowMinPhotos) || 8)));
+            const have = (this.images || []).length;
+            if (have < min) return `年度照片墙至少需要 ${min} 张照片，当前 ${have} 张；先多导入一些再套用`;
+        }
+        return '';
+    },
+
     applyPresetToCurrent(preset) {
         if (!preset) return false;
-        if (preset.puzzle && preset.puzzle.layout === 'flow') {
-            const min = Math.max(8, Math.min(120, Math.round(Number(preset.puzzle.flowMinPhotos) || 20)));
-            const have = (this.images || []).length;
-            if (have < min) {
-                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${have} 张；先多导入一些再套用`);
-                return false;
-            }
-        }
+        const why = this.presetGate ? this.presetGate(preset) : '';
+        if (why) { this.setStatus(why); return false; }
         if (this.images && this.images.length) {
             return this.selectPreset(preset) !== false;
         }
@@ -1263,6 +1269,10 @@ window.App = Object.assign(window.App || {}, {
     },
 
     selectPreset(p, itemEl) {
+        // 先做无副作用的门槛校验：pushUndo 之后再失败，撤销栈会多一条与当前状态
+        // 完全相同的快照，重做栈也被清空，用户按一次 Ctrl+Z 画面不动。
+        const why = this.presetGate ? this.presetGate(p) : '';
+        if (why) { this.setStatus(why); return false; }
         this.pushUndo();
         if (this.applyPreset(p) === false) return false;
         this.pushRecent(p.templateName);
@@ -1324,7 +1334,7 @@ window.App = Object.assign(window.App || {}, {
         // 之外的「预设自带值」跑的)。预设显式写出来 = 预设说了算,哪怕写的是空串——
         // 票根/电影票四款用 userSignature:"" + avatarShow:0 表达「本预设默认不带签名/头像」,
         // 此时不能被上一份模板的签名盖回去。0 / '#fff' / 0.85 这些显式值本来就会保留。
-        for (const k of ['userSignature', 'signFont', 'signColor', 'avatarScale', 'signSize', 'signIncludeModel', 'avatarShow', 'creditMode']) {
+        for (const k of ['userSignature', 'signFont', 'signColor', 'avatarScale', 'signSize', 'signIncludeModel', 'avatarShow', 'creditMode', 'signBgBlur']) {
             if (prev[k] === undefined) continue;
             if (next[k] === undefined || next[k] === null) next[k] = prev[k];
         }
@@ -1340,19 +1350,16 @@ window.App = Object.assign(window.App || {}, {
     },
 
     applyPreset(p) {
-        if (p && p.puzzle && p.puzzle.layout === 'flow') {
-            const min = Math.max(8, Math.min(120, Math.round(Number(p.puzzle.flowMinPhotos) || 20)));
-            const have = (this.images || []).length;
-            if (have < min) {
-                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${have} 张；先多导入一些再套用`);
-                return false;
-            }
-        }
+        const why = this.presetGate ? this.presetGate(p) : '';
+        if (why) { this.setStatus(why); return false; }
         const next = this.mergePreset(this.template, p);
         this.template = next;
         this.normalizeTemplate();
         // 照片墙预设不固化格子坐标：套用时按当前胶片条照片实时排版并铺满。
-        if (next.puzzle && next.puzzle.layout === 'flow') {
+        // 只对「预设自己带 puzzle」的情况重排 —— mergePreset 会把用户已有的拼图原样搬过来，
+        // 那是「换边框不清拼图」，不该顺手把排好的格子顺序、缩放、填充方式全部重置。
+        const incomingPuzzle = !!(p && p.puzzle && p.puzzle.enabled);
+        if (incomingPuzzle && next.puzzle && next.puzzle.layout === 'flow') {
             const pk = next.puzzle;
             if (!pk.flowCount) pk.flowCount = 72;
             if (!pk.flowCols) pk.flowCols = 10;
@@ -1474,10 +1481,14 @@ window.App = Object.assign(window.App || {}, {
 
     randomBorder() {
         if (!this.presets.length) return;
+        // 随机也要跳过当前套不上的（照片不够年度照片墙）：否则压完撤销步才失败，
+        // 状态栏刚说完原因又被「已应用随机边框」盖掉。
+        const pool = this.presets.filter(p => !(this.presetGate && this.presetGate(p)));
+        if (!pool.length) { this.setStatus('当前照片数量下没有可用的随机边框'); return; }
         this.pushUndo();
-        let p = this.presets[Math.floor(Math.random() * this.presets.length)];
+        const p = pool[Math.floor(Math.random() * pool.length)];
         // 同样保留用户的 logo/贴纸/自由文字,理由见 applyPreset 注释
-        this.applyPreset(p);
+        if (this.applyPreset(p) === false) return;
         this.setStatus(`已应用随机边框：${p.templateName}`);
     },
 

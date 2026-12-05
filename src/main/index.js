@@ -140,10 +140,14 @@ const onIpc = (channel, fn) => {
 
 // 批量写盘期间用户可能关掉窗口；此时 sender 已销毁，直接 send 会抛异常并把
 // 剩余文件的写入流程整条中断。进度推送失败只影响 UI，绝不能影响导出本身。
-const sendExportProgress = (sender, payload) => {
+const sendExportProgress = (sender, payload, silent) => {
     try {
         if (sender && !sender.isDestroyed()) sender.send('export-progress', payload);
     } catch (_) { /* 窗口关闭 / 渲染进程已退出 */ }
+    // 批量切图是「一张照片调一次 write-export-files」：每次 total 都是本张的块数，
+    // 不静默的话导 10 张会连弹 10 条「导出完成：9 张」，任务栏进度也在批次中途反复归零。
+    // 渲染层只让最后一批发声，并用 batchTotal 报整批的真实张数。
+    if (silent) return;
     // 任务栏进度：用户切到别的窗口时也能看到批量写盘走到哪一步。
     // 只在最后一张完成时弹通知，单张导出不打扰。
     try {
@@ -154,8 +158,9 @@ const sendExportProgress = (sender, payload) => {
         if (!total) return;
         if (done >= total) {
             win.setProgressBar(-1);
-            if (total > 1 && Notification.isSupported()) {
-                new Notification({ title: '清框影', body: `导出完成：${done} 张` }).show();
+            const shown = Number(payload && payload.batchTotal) || done;
+            if (shown > 1 && Notification.isSupported()) {
+                new Notification({ title: '清框影', body: `导出完成：${shown} 张` }).show();
             }
         } else {
             win.setProgressBar(Math.min(0.99, done / total));
@@ -1642,7 +1647,17 @@ const cleanupQfsSession = (id) => {
     try { fs.rmSync(s.tmpDir, { recursive: true, force: true }); } catch (e) { /* ignore */ }
 };
 const cleanupQfsTmpRoot = () => {
-    try { fs.rmSync(qfsTmpRoot(), { recursive: true, force: true }); } catch (e) { /* ignore */ }
+    const root = qfsTmpRoot();
+    // 正在导出的会话目录不能删：清缓存/退出可能发生在 qfs-finish-export 写盘之前，
+    // 删掉后 qfs-add-image 会写 ENOENT、finish 也读不回来，用户白等一场。
+    const active = new Set(Array.from(qfsExports.values()).map((s) => s.tmpDir));
+    try {
+        for (const n of fs.readdirSync(root)) {
+            const p = path.join(root, n);
+            if (active.has(p)) continue;
+            fs.rmSync(p, { recursive: true, force: true });
+        }
+    } catch (e) { /* 目录不存在时忽略 */ }
 };
 
 // 导入 Lightroom / Camera Raw 的 XMP 调色预设:只读文本回渲染层,解析与映射在渲染端做
@@ -1728,7 +1743,10 @@ handleIpc('qfs-finish-export', async (_e, id) => {
     if (!isTrustedFrame(_e)) return BLOCKED;
     const s = id && qfsExports.get(id);
     if (!s) return { ok: false, error: '导出会话已失效' };
-    const out = fs.createWriteStream(s.filePath, { encoding: 'utf-8' });
+    // 先写 .part 再改名：createWriteStream 一打开就会把目标截成 0 字节，
+    // 万一中途失败，旧逻辑还会 unlink 目标 —— 用户原来那份可用的 .qfs 就没了。
+    const partPath = s.filePath + '.part';
+    const out = fs.createWriteStream(partPath, { encoding: 'utf-8' });
     const write = (chunk) => new Promise((resolve, reject) => {
         const onError = (e) => { out.off('drain', onDrain); reject(e); };
         const onDrain = () => { out.off('error', onError); resolve(); };
@@ -1752,11 +1770,13 @@ handleIpc('qfs-finish-export', async (_e, id) => {
             out.end(() => resolve());
             out.once('error', reject);
         });
+        // 全部写完才替换目标文件；rename 在同盘内是原子的。
+        fs.renameSync(partPath, s.filePath);
         cleanupQfsSession(id);
         return { ok: true, name: s.header.name };
     } catch (e) {
         try { out.destroy(); } catch (_) { /* ignore */ }
-        try { fs.unlinkSync(s.filePath); } catch (_) { /* ignore */ }
+        try { fs.unlinkSync(partPath); } catch (_) { /* ignore */ }
         cleanupQfsSession(id);
         return { ok: false, error: String(e) };
     }
@@ -1959,7 +1979,10 @@ handleIpc('open-images', async () => {
         allowImagePath(fp);
         return { name: path.basename(fp), path: fp, size, raw: isRaw(fp), exif: await readPhotoExif(fp) };
     }))).filter(Boolean);
-    return items.length ? items : null;
+    // 全部被拒时以前返回 null，渲染层当成「用户取消」静默退出：
+    // 用户选了图却什么都没发生，也不知道是尺寸/体积超限。给一条能读的原因。
+    if (!items.length) return { error: `所选 ${filePaths.length} 张都超过大小或像素上限，已跳过` };
+    return items;
 });
 
 // 拖放:渲染进程只拿得到 File 对象,这里把路径交给主进程统一递归收集(含文件夹)
@@ -2245,7 +2268,7 @@ handleIpc('write-export-files', async (event, payload) => {
             }
             // 目录分支原来不发这个事件,渲染层 onExportProgress 永远收不到 →
             // 九宫格批量导出的进度条永远停在 2% / 「写盘 0/N」。逐张上报。
-            sendExportProgress(event.sender, { done: ok + failures.length, total: files.length });
+            sendExportProgress(event.sender, { done: ok + failures.length, total: files.length }, payload && payload.silent);
         }
     } catch (e) { return { ok, fail: failures.length, error: String(e), failures }; }
     return { ok, fail: failures.length, failures };

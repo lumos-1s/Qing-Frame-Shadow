@@ -188,6 +188,9 @@ window.App = Object.assign(window.App || {}, {
         });
         const btnCancel = document.getElementById('btnExportCancel');
         try {
+            // 导出期间 this.template 是专用副本（元素尺寸会按导出倍率放大）。
+            // 置上标志，让 saveCurrentTemplate 拒绝把它写回用户模板。
+            this._exporting = true;
             // 导出按逻辑像素渲染(不乘 devicePixelRatio),保证导出分辨率与该选项/“原图尺寸”一致
             this.uiDprOverride = 1;
             this._exportAbort = false;
@@ -346,6 +349,7 @@ window.App = Object.assign(window.App || {}, {
             this._exportRetry = canRetry ? { loc, files: retryFiles } : null;
             this._syncExportActions();
         } finally {
+            this._exporting = false;
             if (btnCancel) btnCancel.style.display = 'none';
             delete this.uiDprOverride;
             delete this.exportScale;
@@ -608,7 +612,9 @@ window.App = Object.assign(window.App || {}, {
         const label = this.gridLabel();
         const cs = this.exportColorSpace();
         const all = this._gridBlocks || [];
-        const idxs = (pick && pick.length) ? pick : all.map((_, i) => i);
+        // pick 为 null = 没开过预览 / 全部勾选；[] = 用户明确一个都没勾。
+        // 以前用 `pick && pick.length`，空数组会被当成「没传」而导出全部 —— 取消勾选反而全导了。
+        const idxs = Array.isArray(pick) ? pick : all.map((_, i) => i);
         return idxs.map(i => {
             const cv = all[i];
             if (!cv) return null;
@@ -747,6 +753,8 @@ window.App = Object.assign(window.App || {}, {
         const cacheKey = this.gridCacheKey(this.image);
         let offWrite = null;
         try {
+            // 切图也会临时切换 this.image / this.template：同样不许期间的自动保存落盘。
+            this._exporting = true;
             if (targets.length > 1) {
                 const targetIdxs = targets.filter(i => this.images[i]);
                 const totalCount = targetIdxs.length * gridCount;
@@ -791,7 +799,14 @@ window.App = Object.assign(window.App || {}, {
                         this._gridBlocks = null;
                         this.setStatus('正在批量切图 ' + (k + 1) + '/' + targetIdxs.length + '…');
                         writeBase = okCount + failCount;
-                        const wr = await window.qingframe.writeExportFiles({ location: loc, files }) || {};
+                        // 只有最后一张照片的写盘才弹系统通知；batchTotal 让通知报整批张数，
+                        // 而不是最后一张的 9 块。
+                        const wr = await window.qingframe.writeExportFiles({
+                            location: loc,
+                            files,
+                            silent: k < targetIdxs.length - 1,
+                            batchTotal: totalCount,
+                        }) || {};
                         okCount += wr.ok || 0;
                         failCount += wr.fail || 0;
                     }
@@ -820,6 +835,9 @@ window.App = Object.assign(window.App || {}, {
             // 预览里取消勾选的块不写盘；没开过预览就按全部导出
             const picked = this.gridPickedIndexes();
             const files = this._gridFiles(baseName, this.gridSubdir() ? baseName : '', this.image, picked);
+            // 预览里把块全部取消勾选时 files 是空数组：不能再往下走，
+            // 否则会弹一次保存框、写 0 个文件，最后报「切图导出失败」。
+            if (!files.length) { this.setStatus('没有勾选任何切图块，先在上方预览里勾选要导出的块'); return; }
             const loc = await window.qingframe.pickExportLocation({ count: files.length, hintName: baseName + '_' + gridLabel });
             if (!loc || loc.canceled) { this.setStatus('已取消切图'); this.scheduleRender(true); return; }
             {
@@ -845,6 +863,7 @@ window.App = Object.assign(window.App || {}, {
             this.setStatus('切图导出失败:' + (e && e.message || ''));
         } finally {
             this._gridBusy = false;
+            this._exporting = false;
             // 收尾必须放在 finally:批量/单张各有 4 处提前 return(空结果、取消目录…),
             // 放在 try 之后会被全部绕过 —— 导出成功后状态栏仍留着「写盘 n/N」和取消按钮。
             if (offWrite) { offWrite(); offWrite = null; }

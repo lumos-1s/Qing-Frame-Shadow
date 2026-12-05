@@ -2637,6 +2637,9 @@ window.App = {
         if (!this.image) return;
         // 悬停预览期间 this.template 是借来的：任何自动保存/参数提交都不能把它落成这张图的模板。
         if (this._presetHover) return;
+        // 导出期间 this.template 是导出专用副本：元素尺寸已按导出倍率放大，拼图也可能被临时改动。
+        // 导出要几秒，期间用户点页签/拖滑块都会走到这里 —— 放行一次，Logo 尺寸和拼图就会被永久改坏。
+        if (this._exporting) return;
         // 单一存取口(见 app-state.js):Map 与 customSettings 恒为同一对象。
         // 写入的是 cloneTemplate 快照,this.template 本体引用不变,selectedEls 不受影响
         this.setTpl(this.image, this.cloneTemplate());
@@ -2675,6 +2678,9 @@ window.App = {
     },
 
     selectImage(idx) {
+        // 导出期间 this.image / this.template 被导出循环临时借用：这时切图，
+        // 后续帧会渲成另一张照片、套上别人的模板，文件名却还是原来的。
+        if (this._exporting) { this.setStatus('正在导出，完成后再切换照片'); return; }
         // 离开带拼图的照片时记下旧图:拼图只保存在旧图自己的预设里,切走会在状态栏提示去向
         const prevIm = this.image;
         const prevHadPuzzle = !!(prevIm && this.images[idx] !== prevIm && this.tplPuzzle && this.tplPuzzle());
@@ -3400,6 +3406,13 @@ window.App = {
     async openImage() {
         const res = await window.qingframe.openImage();
         if (!res) return;
+        // 单张被拒（超 512MB / 像素上限）时主进程返回 { error }，不是图片对象。
+        // 以前直接丢给 appendImageFromPick，最后只报「图片加载失败」，真实原因丢了。
+        if (res.error) {
+            this.setStatus(res.error);
+            if (typeof window.__showErrToast === 'function') window.__showErrToast(res.error, true);
+            return;
+        }
         const idx = await this.appendImageFromPick(res);
         if (idx < 0) { this.setStatus('图片加载失败'); return; }
         // 示例图刚被顶替时当前图会为空，拼图得落到这张新图上（与 openSlotImage 一致）
@@ -3425,6 +3438,12 @@ window.App = {
     // 多选导入:第一张成为当前主图,其余按所选顺序追加进胶片条
     async openImages() {
         const res = await window.qingframe.openImages();
+        // 全部被拒时主进程返回 { error }（不再是 null 静默取消）
+        if (res && res.error) {
+            this.setStatus(res.error);
+            if (typeof window.__showErrToast === 'function') window.__showErrToast(res.error, true);
+            return;
+        }
         if (!res || !res.length) return;
         await this.importPicked(res, 0);
     },

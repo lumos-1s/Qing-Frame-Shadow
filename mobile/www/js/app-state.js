@@ -100,6 +100,15 @@ window.App = Object.assign(window.App || {}, {
     // 手势结束:pointerup / blur
     endGesture() {
         if (this._gesture) this._gesture = false;
+        // 手势期间什么都没改（点一下滑块没拖 / 文本框点进又点出）：把 beginGesture 刚压的
+        // 快照退回去。否则撤销栈里多一条「按了 Ctrl+Z 画面不动」的空步，重做栈也被清空。
+        if (this._gesturePushed && this.undoStack.length && this._templateEquals) {
+            if (this._templateEquals(this.undoStack[this.undoStack.length - 1], this.template)) {
+                this.undoStack.pop();
+                if (this._gestureRedo) this.redoStack = this._gestureRedo;
+                this.updateHistoryButtons();
+            }
+        }
         this._gesturePushed = false;
         this._gestureRedo = null;
         this._restorePuzzleGestureCap();
@@ -182,6 +191,10 @@ window.App = Object.assign(window.App || {}, {
     },
 
     undo() {
+        // 悬停预览期间 this.template 是借来的：直接撤销会把预览态压进重做栈，
+        // 而 120ms 后 _endPresetHover 又把画面弹回预览前 —— 用户看到「撤销了但没变」，
+        // 被 pop 掉的撤销步还救不回来。先把预览落回提交态，再走正常撤销。
+        if (this._presetHover && typeof this._endPresetHover === 'function') this._endPresetHover();
         if (!this.undoStack.length) { this.setStatus('没有可撤销的操作'); return; }
         if (!this._topHistoryBelongs(this.undoStack)) {
             this.setStatus('撤销记录属于另一张照片，已跳过');
@@ -203,6 +216,7 @@ window.App = Object.assign(window.App || {}, {
     },
 
     redo() {
+        if (this._presetHover && typeof this._endPresetHover === 'function') this._endPresetHover();
         if (!this.redoStack.length) { this.setStatus('没有可重做的操作'); return; }
         if (!this._topHistoryBelongs(this.redoStack)) {
             this.setStatus('重做记录属于另一张照片，已跳过');
@@ -251,6 +265,21 @@ window.App = Object.assign(window.App || {}, {
         // 记录快照属于哪张图。非枚举，不会被 setTpl/JSON 序列化带进模板文件。
         Object.defineProperty(t, '__image', { value: image || null, enumerable: false, configurable: true, writable: true });
         return t;
+    },
+
+    // 两份模板是否等价（用于判断一次手势到底改了东西没有）。
+    // __grade/__raw/__geo/__image 都是非枚举字段，JSON 序列化天然忽略；
+    // _draftText 是输入框草稿，不属于模板内容，比较前要剔除。
+    _templateEquals(a, b) {
+        const norm = (t) => {
+            if (!t) return '';
+            try {
+                const c = JSON.parse(JSON.stringify(t));
+                delete c._draftText;
+                return JSON.stringify(c);
+            } catch (_) { return String(Math.random()); }   // 序列化失败就当作不相等，宁可留快照
+        };
+        return norm(a) === norm(b);
     },
 
     // 给指定照片压一条撤销步。批量套用会一次改多张图，每张都得有自己的历史，

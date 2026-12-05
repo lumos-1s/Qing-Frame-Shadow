@@ -321,8 +321,12 @@ window.App = Object.assign(window.App || {}, {
             b.setAttribute('aria-pressed', 'false');
             b.innerHTML = this.puzzleLayoutIcon(val) + `<span class="pz-layout-name">${label}</span>`;
             b.addEventListener('click', () => {
+                const t = this.layoutTypeOf(val);
+                // 门槛先问一次：setPuzzleLayout 里再失败的话，撤销步已经压进去了，
+                // 会留下一条「撤销了但画面不动」的空记录。
+                if (this.puzzleLayoutGate && !this.puzzleLayoutGate(t)) return;
                 this.onSettingCommit();
-                this.setPuzzleLayout(this.layoutTypeOf(val));
+                if (this.setPuzzleLayout(t, true) === false) return;
                 this.setStatus(`已启用拼图布局「${label}」`);
             });
             box.appendChild(b);
@@ -332,16 +336,24 @@ window.App = Object.assign(window.App || {}, {
     // 切换布局：按阅读顺序把已放好的照片重新排进新布局，而不是让它们卡在旧槽位号上。
     // 例：4 宫格 → 9 宫格，旧 4 张应落在新布局的 1–4 格；否则会因为槽位编号/列优先
     // 看起来像"照片全堆在左边一列"。每格自己的缩放/偏移/旋转跟着照片走，字幕也跟图走。
-    setPuzzleLayout(layoutType) {
-        if (!this.template) return;
-        const pk = this.template.puzzle || (this.template.puzzle = this.defaultTemplate().puzzle);
-        if (this.layoutKeyOf(layoutType) === 'flow') {
-            const min = this.flowMinPhotosOf(pk);
-            if ((this.images || []).length < min) {
-                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${(this.images || []).length} 张`);
-                return;
-            }
+    // 版式门槛：年度照片墙（flow）要够照片数才铺得起来。按钮 / 预设 / 恢复共用同一条规则，
+    // 失败时在这里统一说明原因，调用方据此决定要不要继续（别再各自 setStatus 一遍）。
+    puzzleLayoutGate(layoutType) {
+        if (this.layoutKeyOf(layoutType) !== 'flow') return true;
+        const pk = (this.template && this.template.puzzle) || {};
+        const min = this.flowMinPhotosOf(pk);
+        const have = (this.images || []).length;
+        if (have < min) {
+            this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${have} 张；先多导入一些再套用`);
+            return false;
         }
+        return true;
+    },
+
+    setPuzzleLayout(layoutType, gated) {
+        if (!this.template) return false;
+        if (!gated && this.puzzleLayoutGate && !this.puzzleLayoutGate(layoutType)) return false;
+        const pk = this.template.puzzle || (this.template.puzzle = this.defaultTemplate().puzzle);
         this.migratePuzzle();
         const oldN = this.puzzleSlotCount(pk.layout || 'single');
         const carried = this.collectPuzzleSlotContent(pk, oldN);
@@ -361,7 +373,7 @@ window.App = Object.assign(window.App || {}, {
         if (pk.layout === 'flow') {
             if (!pk.flowCount) pk.flowCount = 72;
             if (!pk.flowCols) pk.flowCols = 10;
-            if (!pk.flowMinPhotos) pk.flowMinPhotos = 20;
+            if (!pk.flowMinPhotos) pk.flowMinPhotos = 8;
             if (!pk.canvasRatio || pk.canvasRatio === 'auto') pk.canvasRatio = '16:9';
             if (pk.gap == null || pk.gap > 8) pk.gap = 1;
             if (pk.borderColor == null) pk.borderColor = '000000';
@@ -390,6 +402,7 @@ window.App = Object.assign(window.App || {}, {
         this.refreshPuzzleUI();
         this.buildThumbnails();
         this._renderPuzzleHeavy();    // 预热进行中时这里只是补一次渲染请求
+        return true;
     },
 
     // 收集当前布局里"有图"的格子（连同该格字幕），用于换布局时按顺序重排。
@@ -510,7 +523,8 @@ window.App = Object.assign(window.App || {}, {
     },
 
     flowMinPhotosOf(pk) {
-        return Math.max(8, Math.min(120, Math.round(Number(pk && pk.flowMinPhotos) || 20)));
+        // 默认值与预设 JSON 保持一致（8）：版式按钮和预设墙入口不能有两套门槛
+        return Math.max(8, Math.min(120, Math.round(Number(pk && pk.flowMinPhotos) || 8)));
     },
 
     // 按当前胶片条照片重算照片墙格子的相对坐标。
@@ -1137,6 +1151,9 @@ window.App = Object.assign(window.App || {}, {
         if (/^[vh]\d+$/.test(key)) { if (pk.gapCaptions) delete pk.gapCaptions[key]; }
         else if (pk.captions) delete pk.captions[parseInt(key.substring(1), 10)];
         if (this._editingGap === key.toUpperCase()) this._editingGap = null;
+        // 删除也要落盘：导出取的是 getTpl() 的存档快照，不保存的话预览里字幕没了、
+        // 导出成品里还在，切走再切回也会"复活"。（相邻的 rotate/clear/assign 都调了。）
+        this.saveCurrentTemplate();
         this.refreshPuzzleUI();
         this.scheduleRender(true);
         this.setStatus('已删除字幕 ' + key.toUpperCase());
