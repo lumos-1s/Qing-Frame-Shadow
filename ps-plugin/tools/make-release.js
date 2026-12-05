@@ -47,6 +47,11 @@ const GUIDE = `清框影 · Photoshop 面板 安装说明
   HKCU\\Software\\Adobe\\CSXS.9-12 → PlayerDebugMode = 1
 只写当前用户，不碰 Photoshop 安装目录，也不改系统设置。
 
+【安全说明】
+install.bat / tools\\install.ps1 都是纯文本，可以用记事本打开逐行核对；
+它们只做两件事：复制文件、写上面那一个用户级注册表值。
+如果被安全软件拦截，选「仍要运行」即可，或者按上面的「手动兜底」自己复制。
+
 【卸载】
 双击 uninstall.bat，然后重启 Photoshop。
 
