@@ -332,25 +332,6 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #historyDock button:disabled { opacity: .25; }
 #stage.cropping #historyDock { display: none; }
 
-/* 预设强度浮条：左右让开参考线按钮与撤销/重做，只占画布底部一条 */
-#presetStrengthDock {
-  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
-  z-index: 8; display: flex; align-items: center; gap: 8px;
-  width: min(290px, calc(100% - 118px));
-  padding: 6px 12px;
-  border: 1px solid var(--border); border-radius: var(--r-pill);
-  background: rgba(19, 21, 19, .82);
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-}
-#presetStrengthDock[hidden] { display: none; }
-#presetStrengthDock label { flex: 0 0 auto; font-size: 11px; color: var(--text-3); }
-#presetStrengthDock input[type="range"] { flex: 1 1 auto; min-width: 0; }
-#presetStrengthDock output {
-  flex: 0 0 38px; text-align: right; font-size: 11px; color: var(--primary);
-  font-variant-numeric: tabular-nums;
-}
-#stage.cropping #presetStrengthDock { display: none; }
-
 /* 构图参考线：只覆盖照片本身，压一层极淡的白线，不抢画面 */
 #gridOverlay {
   position: absolute; inset: 0; z-index: 5; pointer-events: none;

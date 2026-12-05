@@ -1044,7 +1044,7 @@ app.whenReady().then(async () => {
     const uiErrors = errors.slice(uiErrBase).filter((x) => !/GL Driver Message|GPU stall|WebGL/i.test(x));
     check(uiErrors.length === 0, '调色/水印接线无脚本异常', uiErrors.slice(0, 3).join(' / '));
 
-    // P0 五项：预设强度 / 随机配方 / 导出比例 / 风格专题 / 显影动画
+    // P0 四项：随机配方 / 导出比例 / 风格专题 / 显影动画（另校验强度滑杆已删除）
     const p0 = await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise((r) => setTimeout(r, ms));
         const o = {};
@@ -1053,27 +1053,10 @@ app.whenReady().then(async () => {
         const allTopic = document.querySelector('[data-topic="全部"]');
         if (allTopic) allTopic.click();
         await wait(250);
-        // 0% 的基准是「套预设前的模板」；先回原图，基准才是零边距
-        const plain = document.getElementById('btnPlainStyle');
-        if (plain) plain.click();
-        await wait(300);
-        // 1) 强度：挑一个边框边距非零的预设
+        // 1) 强度滑杆已删除，确认 DOM 不再残留
+        o.noStrength = !document.getElementById('presetStrength')
+            && !document.getElementById('presetStrengthDock');
         const ps = window.QF_PRESETS || [];
-        let idx = ps.findIndex((p) => p.templateName === '双胶片条');
-        if (idx < 0) idx = ps.findIndex((p) => p.baseMargin && Number(p.baseMargin.marginLeft) > 0);
-        const card = document.querySelector('[data-preset="' + idx + '"]');
-        if (card) card.click();
-        await wait(350);
-        const sl = document.getElementById('presetStrength');
-        const dock = document.getElementById('presetStrengthDock');
-        const full = Number(window.App.template.baseMargin.marginLeft) || 0;
-        if (sl) { sl.value = '0'; sl.dispatchEvent(new Event('input', { bubbles: true })); }
-        await wait(220);
-        const zero = Number(window.App.template.baseMargin.marginLeft) || 0;
-        if (sl) { sl.value = '100'; sl.dispatchEvent(new Event('input', { bubbles: true })); }
-        await wait(220);
-        const back = Number(window.App.template.baseMargin.marginLeft) || 0;
-        o.strength = { dock: !!dock && !dock.hidden, full, zero, back };
         // 2) 随机配方
         document.querySelector('[data-tab="grade"]').click();
         await wait(280);
@@ -1124,9 +1107,7 @@ app.whenReady().then(async () => {
         o.develop = !!first && document.getElementById('previewCanvas').classList.contains('dev-anim');
         return o;
     })()`);
-    check(p0.strength.dock && p0.strength.full > 0 && p0.strength.zero === 0
-        && Math.abs(p0.strength.back - p0.strength.full) < 0.01,
-        '预设强度滑杆：0% 去掉边框、100% 还原', JSON.stringify(p0.strength));
+    check(p0.noStrength, '强度滑杆已移除', String(p0.noStrength));
     check(p0.random.btn && p0.random.changed,
         '随机配方能生成一组新参数', JSON.stringify(p0.random));
     check(p0.ratio.chips.length === 5 && p0.ratio.active === '3:4' && p0.ratio.h > p0.ratio.w,

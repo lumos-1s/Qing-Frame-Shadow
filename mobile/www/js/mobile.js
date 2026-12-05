@@ -12,9 +12,6 @@
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
         filter: '全部', topic: '全部', activeSlot: 0, importing: false, exporting: false,
         query: '', favOnly: false, pendingDel: -1, panelScroll: {},
-        // 预设强度：套预设前/后的模板各存一份，滑杆在两者间插值。
-        // 只混视觉参数（边框/圆角/颗粒/光效），文字与图层仍按预设走。
-        presetStrength: 1, presetBase: null, presetFull: null,
         puzzle: { enabled: 1, layout: 'grid4', gap: 6, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff', slots: {} },
         crop: { rows: 3, cols: 3, pad: 0, offX: 0, offY: 0, picked: new Set(), blocks: [], touched: false }
     };
@@ -2166,9 +2163,6 @@
         // 「头像纪念 / 签名+参数」等预设显式写 avatarShow:1，表示这套风格要带头像；
         // 票根类显式写 avatarShow:0，表示默认不带，不能被上一份模板盖回去。
         const prevT = state.template;
-        // 强度滑杆的 0% 基准：套预设前的模板。「恢复预设默认」不该把基准冲掉，
-        // 否则用户把强度拖到 40% 再点恢复，0% 会变成上一版 40% 的样子。
-        const baseTpl = (opts && opts.reset) ? state.presetBase : clone(prevT);
         state.preset = p;
         state.template = clone(p);
         state.template.templateName = p.templateName || p._fileName || '';
@@ -2231,10 +2225,6 @@
                 jumpPuzzle = true;
             }
         }
-        // 记下「完整预设」与「基准」，滑杆拖动时用两者插值；新套预设一律回到 100%。
-        state.presetBase = baseTpl || null;
-        state.presetFull = clone(state.template);
-        state.presetStrength = 1;
         const name = p.templateName || p._fileName || '已套用风格';
         if (state.image) {
             const b = stageEmpty.querySelector('b');
@@ -2256,64 +2246,7 @@
         });
         const plainBtn = document.getElementById('btnPlainStyle');
         if (plainBtn) plainBtn.classList.remove('active');
-        syncStrengthDock();
         if (jumpPuzzle) render('puzzle');
-    }
-
-    // 预设强度：只插值「视觉浓度」相关的数值，文字/图层/Logo 仍按预设走。
-    // 这样 0% 是「去掉边框与颗粒、保留排版」，而不是把整份预设撤销掉。
-    function mixTemplate(base, applied, t) {
-        const out = clone(applied);
-        if (!base || t >= 0.999) return out;
-        if (t <= 0.001) t = 0;
-        const mix = (a, b) => a * (1 - t) + b * t;
-        ['baseMargin', 'cornerConfig', 'lightEffect'].forEach((k) => {
-            const b0 = base[k], a0 = applied[k];
-            if (!b0 || !a0 || typeof b0 !== 'object' || typeof a0 !== 'object') return;
-            out[k] = Object.assign({}, a0);
-            Object.keys(a0).forEach((f) => {
-                if (typeof a0[f] === 'number' && typeof b0[f] === 'number') {
-                    out[k][f] = mix(b0[f], a0[f]);
-                }
-            });
-        });
-        ['photoFrameBorderSize', 'blurIntensity', 'paramFontSize'].forEach((k) => {
-            if (typeof applied[k] === 'number' && typeof base[k] === 'number') {
-                out[k] = mix(base[k], applied[k]);
-            }
-        });
-        // 开关类没有中间态：过半才亮，避免 30% 时出现「半开的漏光」。
-        ['bgBlurEnable', 'vignetteEnable', 'lightLeakEnable', 'filmGrainEnable'].forEach((k) => {
-            if (out.baseMargin && out.baseMargin[k] !== undefined) {
-                out.baseMargin[k] = (t < 0.5 && base.baseMargin) ? base.baseMargin[k] : applied.baseMargin[k];
-            }
-            if (out.lightEffect && out.lightEffect[k] !== undefined) {
-                out.lightEffect[k] = (t < 0.5 && base.lightEffect) ? base.lightEffect[k] : applied.lightEffect[k];
-            }
-        });
-        return out;
-    }
-    function applyPresetStrength(t) {
-        if (!state.presetFull) return;
-        const v = Math.min(1, Math.max(0, Number(t) || 0));
-        state.presetStrength = v;
-        state.template = mixTemplate(state.presetBase, state.presetFull, v);
-        A.template = state.template;
-        renderPreviewSoon();
-    }
-    // 强度浮条：编辑页、非拼图、且套了预设才出现；切页签/回到原图即时收起。
-    function syncStrengthDock() {
-        const dock = document.getElementById('presetStrengthDock');
-        if (!dock) return;
-        const show = !!(state.preset && state.presetFull
-            && state.page === 'edit' && state.tab !== 'puzzle');
-        dock.hidden = !show;
-        if (!show) return;
-        const v = Math.round((Number(state.presetStrength) || 0) * 100);
-        const sl = document.getElementById('presetStrength');
-        const out = document.getElementById('presetStrengthOut');
-        if (sl) sl.value = String(v);
-        if (out) out.textContent = v + '%';
     }
 
     // 回到原图：清空边框/文字/Logo，但保留拼图配置——用户可能只是想去掉相框
@@ -2323,9 +2256,6 @@
         const t = window.qfsNative.defaultTemplate();
         if (keepPuzzle) t.puzzle = keepPuzzle;
         state.preset = null;
-        state.presetBase = null;
-        state.presetFull = null;
-        state.presetStrength = 1;
         state.template = t;
         A.template = t;
         if (state.image) {
@@ -2340,7 +2270,6 @@
         panel.querySelectorAll('[data-preset]').forEach((b) => b.classList.remove('active'));
         const plain = document.getElementById('btnPlainStyle');
         if (plain) plain.classList.add('active');
-        syncStrengthDock();
     }
 
     // 临时把当前照片换成全尺寸源，渲染导出帧后立即还原。
@@ -3772,16 +3701,12 @@
             white: ri(-6, 6), black: ri(-6, 8), gam: ri(-6, 6),
             det
         });
-        // 颗粒/晕影是模板字段，顺手随机一下；同步进 presetFull，
-        // 免得之后拖预设强度时把刚随机出来的效果冲掉。
+        // 颗粒/晕影是模板字段，顺手随机一下
         const le = state.template.lightEffect || (state.template.lightEffect = {});
         const grain = Math.random() < 0.55;
         if (grain) { le.filmGrainEnable = 1; le.filmGrainIntensity = ri(6, 22); }
         if (Math.random() < 0.5) { le.vignetteEnable = 1; le.vignetteStrength = ri(10, 30); }
         A.template = state.template;
-        if (state.presetFull) {
-            state.presetFull.lightEffect = clone(le);
-        }
         renderPreview(true);
         const tone = state.image.grade && state.image.grade.temp > 4 ? '暖调'
             : state.image.grade && state.image.grade.temp < -4 ? '冷调' : '中性';
@@ -4036,7 +3961,6 @@
         const oldTab = state.tab;
         if (panel && panel.scrollTop) state.panelScroll[oldTab] = panel.scrollTop;
         state.tab = name || state.tab;
-        syncStrengthDock();
         scheduleDraftSave();
         if (state.tab === 'puzzle') clampActiveSlot();
         // 切页签先把画布画回当前照片，否则从拼图切回风格/调色时会继续显示拼图，
@@ -4677,7 +4601,6 @@
         // 离开编辑页要把画布从「只画照片」的取景态还原，否则首页封面会抓到无边框原图
         if (page !== 'edit' && cropEdit) closeCropEdit(true);
         state.page = page;
-        syncStrengthDock();
         appEl.dataset.page = page;
         pageHome.hidden = page !== 'home';
         pageEdit.hidden = page !== 'edit';
@@ -5411,16 +5334,6 @@
         checkUpdateRun(false);
     }
     document.getElementById('btnCheckUpdate').addEventListener('click', () => checkUpdateRun(true));
-    // 强度滑杆只绑一次：浮条是常驻 DOM，不随面板重建
-    const strengthSlider = document.getElementById('presetStrength');
-    if (strengthSlider) {
-        strengthSlider.addEventListener('input', () => {
-            const v = Number(strengthSlider.value) || 0;
-            const out = document.getElementById('presetStrengthOut');
-            if (out) out.textContent = v + '%';
-            applyPresetStrength(v / 100);
-        });
-    }
     setTimeout(autoCheckOnBoot, 1500);
 
     // 分屏对比：原图与当前效果并排，中线可拖动；与「长按看原图」互不冲突。
