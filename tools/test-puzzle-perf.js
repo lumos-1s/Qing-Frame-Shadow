@@ -166,12 +166,16 @@ const RUN = `(async () => {
       seen = {
         display: el ? el.style.display : '(无元素)',
         text: A.dom.importProgressText ? A.dom.importProgressText.textContent : '',
+        cls: el ? el.className : '',
       };
       return { ok: 42 };
     });
     add(seen && seen.display === 'flex' && /正在导出/.test(seen.text),
       '导出提示在执行前已上屏（display=flex + 文案）',
       seen ? seen.display + ' / ' + seen.text : '未进入回调');
+    add(seen && /indeterminate/.test(seen.cls || ''),
+      '导出提示走不确定动画（不是钉死的假百分比）',
+      seen ? (seen.cls || '(无 class)') : '未进入回调');
     add(got && got.ok === 42, 'busyRun 把回调返回值透传出来', got && got.ok);
     await new Promise(r => setTimeout(r, 320));   // 等淡出，避免干扰后续
 
@@ -181,6 +185,50 @@ const RUN = `(async () => {
     catch (e) { caught = (e && e.message) || String(e); }
     add(caught === 'boom', 'busyRun 不吞回调异常', caught || '(未抛出)');
     await new Promise(r => setTimeout(r, 320));
+
+    // ── 拼图准备提示：换照片进格子 / 换版式时画面会停在旧状态几百毫秒，
+    //    没提示用户就以为卡死了。守三件事：短的别闪、长的要出现、出现要说清在准备什么 ──
+    {
+      const prog = A.dom.importProgress;
+
+      // ① 短操作不闪：delay 内就结束 → 提示根本不出现
+      const endShort = A.puzzleBusyHint('短操作', { delay: 120, minShow: 200 });
+      endShort();
+      await new Promise(r => setTimeout(r, 220));
+      add(!prog || prog.style.display === 'none',
+        '极短操作不弹提示（避免闪一下）', prog ? prog.style.display || '(空)' : '(无元素)');
+
+      // ② 长操作出现：文案 + 不确定动画
+      const endLong = A.puzzleBusyHint('正在准备照片墙 · 72 格…', { delay: 20, minShow: 60 });
+      await new Promise(r => setTimeout(r, 90));
+      add(!!prog && prog.style.display === 'flex' && prog.classList.contains('indeterminate'),
+        '预热超过阈值时提示出现，且走不确定动画', prog ? prog.style.display + ' / ' + prog.className : '(无元素)');
+      add(/照片墙/.test(A.dom.importProgressText ? A.dom.importProgressText.textContent : ''),
+        '提示文案说明在准备什么', A.dom.importProgressText ? A.dom.importProgressText.textContent : '(空)');
+
+      // ③ 收尾撤干净：不残留 indeterminate，否则下一次导入进度条会一直滚
+      endLong();
+      await new Promise(r => setTimeout(r, 420));
+      add(!prog.classList.contains('indeterminate'), '提示收尾撤掉不确定动画', prog.className || '(空)');
+
+      // ④ 文案带版式与格数（这里是 4 宫格）
+      //    前面「退出拼图后单图恢复全量后备」的用例把开关关了，这里恢复回来
+      A.template.puzzle.enabled = 1;
+      A.template.puzzle.layout = 'grid4';
+      A.template.puzzle.layoutType = 6;
+      A.template.puzzle.slots = { 0: { imageIndex: 0 }, 1: { imageIndex: 1 }, 2: { imageIndex: 2 }, 3: { imageIndex: 3 } };
+      const lbl = A.puzzleWarmLabel();
+      add(/宫格/.test(lbl) && /4/.test(lbl), '预热文案含版式与格数', lbl);
+    }
+
+    // ⑤ 铺满必须走预热路径：直接 scheduleRender 会在首帧里同步建 72 个 canvas 代理
+    //    （实测 1148ms 同步块，界面整段冻住）。预热是异步的，主线程能响应。
+    {
+      A.rePuzzleFill();
+      add(A._puzzleWarming === true, '铺满走预热路径，不再同步建代理', 'warm=' + A._puzzleWarming);
+      await new Promise(r => setTimeout(r, 900));
+      add(A._puzzleWarming === false, '预热结束后解除渲染等待', 'warm=' + A._puzzleWarming);
+    }
   } catch (e) {
     add(false, '探针执行异常', (e && e.message) || String(e));
   }

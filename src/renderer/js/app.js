@@ -2912,6 +2912,12 @@ window.App = {
     showImportProgress(total, verb) {
         const prog = this.dom.importProgress;
         if (!prog) return;
+        // 接管这条提示：拼图的「正在准备…」如果正显示着，让它立刻失效。
+        // 否则它的收尾定时器会在导入进度条上执行 display:none，进度条凭空消失；
+        // 残留的 indeterminate 动画也会让百分比滑块一直滚。
+        this._hintToken = 0;
+        this._hintShown = false;
+        prog.classList.remove('indeterminate');
         this._importTotal = total;
         this._importDone = 0;
         this._importVerb = verb || '正在导入';

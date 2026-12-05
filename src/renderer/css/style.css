@@ -903,6 +903,23 @@ html.dark .import-progress { background: rgba(30,32,40,.94); }
     font-size: var(--fs-12); color: var(--text-2);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* 不确定进度：只知道"在忙"、不知道还剩多久时用。
+   一块滑块循环滚过 —— 会动就等于"没死"，比一个静止的 34% 更能压住
+   "软件是不是卡了"的疑虑。拼图预热（等代理建好）走这个态。 */
+.import-progress.indeterminate .ip-fill {
+    width: 38%; transition: none;
+    animation: ip-indeterminate 1.05s cubic-bezier(.45, .15, .55, .85) infinite;
+}
+@keyframes ip-indeterminate {
+    0%   { transform: translateX(-105%); }
+    100% { transform: translateX(295%); }
+}
+/* 系统开了"减少动效"就别转：静止的 38% 仍然能表示在忙，只是不晃。 */
+@media (prefers-reduced-motion: reduce) {
+    .import-progress.indeterminate .ip-fill {
+        width: 100%; opacity: .55; animation: none; transform: none;
+    }
+}
 
 /* ── 右侧:参数(分段页签) ── */
 #inspector {

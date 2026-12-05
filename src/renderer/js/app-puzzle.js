@@ -13,8 +13,12 @@ window.App = Object.assign(window.App || {}, {
         if (!prog) return Promise.resolve().then(fn);
         if (this._busyOn) return Promise.resolve().then(fn);
         this._busyOn = true;
+        // 这条进度条没有真实百分比（不知道编码还剩多久），走不确定动画：
+        // 会动的滑块才说明程序没死，一个钉死的 34% 反而像卡住了。
+        this._hintToken = 0;
+        this._hintShown = false;
+        prog.classList.add('indeterminate');
         if (this.dom.importProgressText) this.dom.importProgressText.textContent = label;
-        if (this.dom.importProgressFill) this.dom.importProgressFill.style.width = '34%';
         prog.style.transition = 'opacity .18s ease';
         prog.style.opacity = '0';
         prog.style.display = 'flex';
@@ -26,10 +30,87 @@ window.App = Object.assign(window.App || {}, {
                 setTimeout(() => {
                     prog.style.display = 'none';
                     prog.style.opacity = '';
+                    prog.classList.remove('indeterminate');
                     this._busyOn = false;
                 }, 200);
             }
         });
+    },
+
+    /* ══ 拼图准备提示 ══
+       进拼图页 / 换版式 / 一键铺满时，真正花时间的是「给每张照片建绘制代理」
+       （createImageBitmap 走浏览器内部线程，主线程其实空闲）。问题是这期间画面
+       停在旧状态，用户看到的就是"点了没反应"。
+
+       与 busyRun 的分工：
+       - busyRun：同步长任务，必须先 paint 提示再执行（延迟两帧），用于导出。
+       - 本方法：调用方本身就是异步的，只负责"显示 / 撤掉"，不改变执行时序。
+
+       防闪烁两条：
+       1) 短于 delay 的活儿根本不显示 —— 4 宫格 60ms 就好的操作不该闪一下；
+       2) 显示过的至少停留 minShow —— 否则一闪而过比不提示更让人分心。 */
+    puzzleBusyHint(label, opts) {
+        const prog = this.dom && this.dom.importProgress;
+        if (!prog) return () => {};
+        // 导出占着这条提示（它有自己的文案和更重要的进度）：让位，别抢
+        if (this._busyOn) return () => {};
+        const delay = (opts && opts.delay != null) ? opts.delay : 140;
+        const minShow = (opts && opts.minShow != null) ? opts.minShow : 420;
+        const token = (this._hintToken || 0) + 1;
+        this._hintToken = token;
+        let shownAt = 0;
+        const timer = setTimeout(() => {
+            if (this._hintToken !== token || this._busyOn) return;
+            // 导入 / 恢复进度正占着同一条（它有真实百分比，信息更足）：让位
+            if (prog.style.display !== 'none' && !this._hintShown) return;
+            shownAt = performance.now();
+            this._hintShown = true;
+            if (this.dom.importProgressText) this.dom.importProgressText.textContent = label;
+            prog.classList.add('indeterminate');
+            prog.style.transition = 'opacity .18s ease';
+            prog.style.opacity = '0';
+            prog.style.display = 'flex';
+            requestAnimationFrame(() => {
+                if (this._hintToken === token) prog.style.opacity = '1';
+            });
+        }, delay);
+        return () => {
+            clearTimeout(timer);
+            if (this._hintToken !== token) return;   // 已被更新的提示接管
+            this._hintToken = 0;
+            if (!shownAt) return;                    // 根本没显示过，不用收尾
+            if (this._busyOn) { this._hintShown = false; return; }  // 导出接管了
+            const wait = Math.max(0, minShow - (performance.now() - shownAt));
+            setTimeout(() => {
+                if (this._hintToken || this._busyOn) return;   // 期间又被接管
+                prog.style.opacity = '0';
+                setTimeout(() => {
+                    if (this._hintToken || this._busyOn) return;
+                    prog.style.display = 'none';
+                    prog.style.opacity = '';
+                    prog.classList.remove('indeterminate');
+                    this._hintShown = false;
+                }, 200);
+            }, wait);
+        };
+    },
+
+    // 预热提示的文案：说清"在准备哪个版式、多少格"，比一句"请稍候"有用
+    puzzleWarmLabel() {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk) return '正在准备拼图…';
+        const n = this.puzzleSlotCount(pk.layout || 'single');
+        return `正在准备${this.puzzleLayoutLabel(pk.layout || 'single')} · ${n} 格…`;
+    },
+
+    // 「换了一批照片进格子 / 换了版式」之后的渲染入口。
+    // 不能直接 scheduleRender：首帧里会给每张照片同步建 canvas 代理
+    // （72 张实测 1148ms 同步块，界面整段冻住，看起来就是卡死）。
+    // 改走预热：createImageBitmap 在浏览器内部线程建好，期间主线程可响应，
+    // 顺便把「正在准备…」的提示画上屏。
+    _renderPuzzleHeavy() {
+        if (typeof this._warmPuzzleThenRender === 'function') this._warmPuzzleThenRender();
+        else this.scheduleRender(true);
     },
     /* ══ 拼图页签 ══ */
     puzzleLayouts() {
@@ -305,10 +386,10 @@ window.App = Object.assign(window.App || {}, {
         // 布局按钮只管版式：以前这里会吃掉胶片条勾选并把所有格子重填一遍，
         // 和「一键铺满 / 补满空位」语义重叠，用户分不清。填图统一走那两个显式按钮。
         this.saveCurrentTemplate();
-        this.switchTab('puzzle');
+        this.switchTab('puzzle');     // 切页签里已经走预热（会显示「正在准备…」）
         this.refreshPuzzleUI();
         this.buildThumbnails();
-        this.scheduleRender(true);
+        this._renderPuzzleHeavy();    // 预热进行中时这里只是补一次渲染请求
     },
 
     // 收集当前布局里"有图"的格子（连同该格字幕），用于换布局时按顺序重排。
@@ -1145,7 +1226,7 @@ window.App = Object.assign(window.App || {}, {
             this.saveCurrentTemplate();
             this.refreshPuzzleUI();
             this.buildThumbnails();
-            this.scheduleRender(true);
+            this._renderPuzzleHeavy();
             this.setStatus(`拼贴墙已铺满 ${n} 块${picked.length < n ? '（照片不足，已循环填充）' : ''}`);
             return;
         }
@@ -1180,7 +1261,7 @@ window.App = Object.assign(window.App || {}, {
             this.saveCurrentTemplate();
             this.refreshPuzzleUI();
             this.buildThumbnails();
-            this.scheduleRender(true);
+            this._renderPuzzleHeavy();
             this.setStatus(`照片墙已铺满 ${n} 张照片，每张只出现一次`);
             return;
         }
@@ -1203,7 +1284,7 @@ window.App = Object.assign(window.App || {}, {
         this.saveCurrentTemplate();
         this.refreshPuzzleUI();
         this.buildThumbnails();
-        this.scheduleRender(true);
+        this._renderPuzzleHeavy();
         this.setStatus(order.length ? `已按勾选照片顺序重新拼接 ${n} 个格子，位置/缩放/旋转已重置` : `无勾选照片，已用当前主图铺满 ${n} 个格子，位置/缩放/旋转已重置`);
     },
 
@@ -1248,7 +1329,7 @@ window.App = Object.assign(window.App || {}, {
         this.saveCurrentTemplate();
         this.refreshPuzzleUI();
         this.buildThumbnails();
-        this.scheduleRender(true);
+        this._renderPuzzleHeavy();
         this.setStatus(filled ? `已补满 ${filled} 个空格` : '没有空格需要补');
     },
 

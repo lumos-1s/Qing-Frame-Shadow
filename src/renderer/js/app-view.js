@@ -177,11 +177,26 @@ window.App = Object.assign(window.App || {}, {
         const warm = window.__prewarmPuzzleProxies;
         if (typeof warm !== 'function') { this.scheduleRender(true); return; }
         this._puzzleWarming = true;
+        // 预热期间画面停在旧状态（_drainRenderQueue 会让位等它），主线程虽然空闲，
+        // 但用户看到的就是"点了没反应"。给一条会动的提示说明在准备什么。
+        const endHint = (this.puzzleBusyHint && this.puzzleBusyHint(this.puzzleWarmLabel()))
+            || (() => {});
         let guard = 0;
+        let closed = false;
         const done = () => {
+            if (closed) return;          // 兜底定时器与预热完成可能都会进来，只收一次尾
+            closed = true;
             clearTimeout(guard);
             this._puzzleWarming = false;
-            if (this.scheduleRender) this.scheduleRender(true);
+            // 预热只是把代理建好，画面要等下一帧才更新。代理齐全时那一帧是 0ms 量级，
+            // 但万一没建全（老机器 / 超大图）仍会同步补建 —— 所以等这一帧真的画完
+            // 再撤提示，而不是 scheduleRender 一提交就撤。
+            const fin = () => { try { endHint(); } catch (_) {} };
+            try {
+                const p = this.flushRender && this.flushRender();
+                if (p && typeof p.then === 'function') p.then(fin, fin);
+                else { this.scheduleRender(true); fin(); }
+            } catch (_) { fin(); }
         };
         // 兜底：预热万一卡住（老机器 / 超大图），1.5s 后放行渲染，绝不把界面一直吊着
         guard = setTimeout(done, 1500);
