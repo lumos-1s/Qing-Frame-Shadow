@@ -47,13 +47,14 @@ window.App = Object.assign(window.App || {}, {
         }
     },
 
-    // 命中检测:logo/贴纸/自由文字/AI 边框图层
+    // 命中检测:logo/贴纸/自由文字/AI 边框图层 + 风格内建文字
     pickElement(pt) {
         const hitLogo = this.hitTestLogos(pt);
         const hitStk = this.hitTestStickers(pt);
         const hitTxt = this.hitTestTexts(pt);
         const hitAi = this.hitTestAiLayers(pt);
-        const cands = [hitLogo, hitStk, hitTxt, hitAi].filter(Boolean);
+        const hitStyle = this.hitTestStyleTexts(pt);
+        const cands = [hitLogo, hitStk, hitTxt, hitAi, hitStyle].filter(Boolean);
         if (!cands.length) return null;
         cands.sort((a, b) => (b.z || 0) - (a.z || 0));
         return cands[0];
@@ -278,6 +279,65 @@ window.App = Object.assign(window.App || {}, {
         return idx >= 0 && lines[idx] === el;
     },
 
+    // 风格内建文字（VINTAGE / VHS 等写死在引擎里的字）的命中与编辑。
+    // 它们不在 decorConfig.textLines 里，所以单独走 EngineStyles.styleTextHits。
+    styleTextContext() {
+        const t = this.template;
+        const im = this.image;
+        if (!t || !im || !window.EngineStyles || typeof window.EngineStyles.styleTextHits !== 'function') return null;
+        const src = (typeof window.photoSrc === 'function' ? window.photoSrc(im) : null) || im.el;
+        if (!src) return null;
+        const iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height;
+        const size = Math.max(5, Number(t.photoFrameBorderSize) || 5);
+        // scaledSize 是引擎内部的换算，这里按同一公式复算（见 engine-styles.js）
+        const scaled = Math.max(5, Math.floor(size * 2.0));
+        const ref = Math.min(iw, ih);
+        const sz = Math.max(5, Math.floor(scaled * ref / 1000));
+        const cv = this.dom && this.dom.canvas;
+        const k = this.textSpaceScale();
+        const runs = window.EngineStyles.styleTextHits(
+            t.photoFrameStyle, iw, ih, sz, { styleText: t.styleText || {} }) || [];
+        return { runs, cw: (cv && (cv._logW || cv.width)) || 0, ch: (cv && (cv._logH || cv.height)) || 0, k };
+    },
+
+    hitTestStyleTexts(pt) {
+        const ctx = this.styleTextContext();
+        if (!ctx || !ctx.runs.length) return null;
+        const px = pt.x / ctx.k, py = pt.y / ctx.k;
+        for (let i = ctx.runs.length - 1; i >= 0; i--) {
+            const r = ctx.runs[i];
+            const pad = Math.max(4, r.fs * 0.25);
+            if (px >= r.x - pad && px <= r.x + r.w + pad && py >= r.y - pad && py <= r.y + r.h + pad) {
+                return { kind: 'styleText', obj: r, x0: r.cx, y0: r.cy, z: 4 + i };
+            }
+        }
+        return null;
+    },
+
+    // 用一个带 getter/setter 的代理对象接进现成的文字编辑器：
+    // 读 = 当前覆盖值或引擎默认字，写 = 落到 template.styleText[id]。
+    // 这样输入、提交、撤销、Esc 取消全部复用已有逻辑，不另起一套编辑器。
+    editStyleText(hit) {
+        const run = hit && hit.obj;
+        if (!run || !this.template) return;
+        const holder = this.template.styleText || (this.template.styleText = {});
+        const proxy = {
+            text: run.text,
+            fontFamily: run.family, fontSize: run.fs, fontWeight: run.bold ? 700 : 400,
+            letterSpacing: run.track, align: 'free', x: run.cx, y: run.cy,
+            colorHex: '#ffffff', opacity: 100, direction: 'h', rotation: 0
+        };
+        Object.defineProperty(proxy, 'text', {
+            enumerable: true,
+            get() { const v = holder[run.id]; return (typeof v === 'string' && v.length) ? v : run.text; },
+            set(v) {
+                if (v === run.text || !String(v).trim()) delete holder[run.id];
+                else holder[run.id] = v;
+            }
+        });
+        this.openTextEditor(proxy, { noElList: true, styleSel: true });
+    },
+
     hitTestTexts(pt) {
         const decor = (this.template && this.template.decorConfig) || {};
         const lines = decor.textLines || [];
@@ -470,11 +530,14 @@ window.App = Object.assign(window.App || {}, {
         const ai = !!aiSel || (opts && opts.aiLayer === true);
         const m = this._textEditorMetrics(el, ai);
         if (!m) return;
-        this.selectedEls = [aiSel || { kind: 'text', obj: el }];
-        this.refreshElList();
+        const noElList = !!(opts && opts.noElList);
+        if (!noElList) {
+            this.selectedEls = [aiSel || { kind: 'text', obj: el }];
+            this.refreshElList();
+        }
         // 双击画布上的文字/新建文字时，把「文字」页签翻出来：字体/字号/描边就在眼前。
-        // AI 图层没有对应面板（属性在 AI 造型里），不要乱翻页签。
-        if (!ai && typeof this.switchTab === 'function') this.switchTab('text');
+        // AI 图层 / 风格内建文字没有对应面板，不要乱翻页签。
+        if (!noElList && !ai && typeof this.switchTab === 'function') this.switchTab('text');
         const pushedUndo = !(opts && opts.pushedUndo);
         if (pushedUndo) this.pushUndo();
         const ta = document.createElement('textarea');
@@ -498,7 +561,7 @@ window.App = Object.assign(window.App || {}, {
         ta.style.caretColor = '#00e5a0';
         ta.style.whiteSpace = 'pre';
         const state = {
-            el, ta, ai,
+            el, ta, ai, noElList,
             initial: ta.value,
             isNew: !!(opts && opts.isNew),
             pushedUndo: true,
@@ -590,7 +653,7 @@ window.App = Object.assign(window.App || {}, {
             }
             this._removeTextEl(el);
             if (st.pushedUndo) this._dropUndo();
-            this.refreshElList();
+            if (!st.noElList) this.refreshElList();
             this.saveCurrentTemplate();
             this.scheduleRender(true);
             this.setStatus('文字为空，已移除');
@@ -600,7 +663,7 @@ window.App = Object.assign(window.App || {}, {
             // 新建后没改占位字：当作取消，别留下一个“文字”层
             this._removeTextEl(el);
             if (st.pushedUndo) this._dropUndo();
-            this.refreshElList();
+            if (!st.noElList) this.refreshElList();
             this.saveCurrentTemplate();
             this.scheduleRender(true);
             this.setStatus('已取消添加文字');
@@ -608,7 +671,7 @@ window.App = Object.assign(window.App || {}, {
         }
         el.text = text;
         if (text === st.initial && st.pushedUndo) this._dropUndo();
-        this.refreshElList();
+        if (!st.noElList) this.refreshElList();
         this.saveCurrentTemplate();
         this.scheduleRender(true);
         this.setStatus(st.ai ? 'AI 边框文字已更新' : '文字已更新');
@@ -624,7 +687,7 @@ window.App = Object.assign(window.App || {}, {
         st.el.text = st.initial;
         if (st.isNew) this._removeTextEl(st.el);
         if (st.pushedUndo) this._dropUndo();
-        this.refreshElList();
+        if (!st.noElList) this.refreshElList();
         this.saveCurrentTemplate();
         this.scheduleRender(true);
         this.setStatus(st.isNew ? '已取消添加文字' : '已取消编辑');
@@ -1268,6 +1331,7 @@ window.App = Object.assign(window.App || {}, {
         this._skipAiLayer = null;
         this._skipUserEl = null;
         this._backingCap = 0;
+        this._puzzleCapPrev = null;
         this._aiGuides = null; this._aiSnap = null; this._aiSnapOff = false;
         this._logoSnapV = null; this._logoSnapH = null;
         this._logoSnapEdgeV = null; this._logoSnapEdgeH = null;

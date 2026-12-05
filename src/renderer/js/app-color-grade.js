@@ -301,6 +301,10 @@
     ].join('\n');
 
     let gl = null, glc = null, prog = null, uni = null, quad = null, tex = null;
+    // glc 是全模块共享的 GL 输出缓冲：缩略图 / 模板库 / 导出三路都可能调用 pass。
+    // JS 单线程本来不会"同时"跑，但嵌套调用（pass 里再触发一次同步渲染）会踩踏同一张
+    // glc 的 drawing buffer 和 program 状态。嵌套时直接退回 2D，宁可慢一帧也不串图。
+    let glBusy = false;
     let lutTex = null, lutKey = '';
     // 阴影通道的两张浮点纹理。没有 OES_texture_float 就没有它们，
     // 这时 canShadow() 报 false，调用方退回 app-acr-shadows 的逐像素实现。
@@ -463,7 +467,10 @@
     }
 
     function passGL(src, p, w, h, lut, haze, sh) {
+        // 可重入保护：嵌套调用不能碰共享 glc，交给 2D 兜底（函数声明提升，此处可用）。
+        if (glBusy) return pass2d(src, p, w, h, haze);
         if (!initGL()) return null;
+        glBusy = true;
         try {
             if (gl.isContextLost && gl.isContextLost()) return null;
             if (glc.width !== w || glc.height !== h) {
@@ -560,6 +567,8 @@
             return glc;
         } catch (_) {
             return null;
+        } finally {
+            glBusy = false;
         }
     }
 
@@ -900,6 +909,20 @@
             // 否则这一帧会整片漏掉阴影（画面突然变平，像没调过色）。
             if (sh && window.QfsShadows) window.QfsShadows.applyCanvas(src, sh.amount, sh.key);
             return pass2d(src, p, w, h, haze);
+        },
+        // 显式输出目标：调用方自己持有画布，不再拿到模块级共享的 glc。
+        // dest === src 是允许的：pass 先把 src 上传成纹理，画完再拷回同一张。
+        passInto(src, p, w, h, lut, haze, sh, dest) {
+            const out = this.pass(src, p, w, h, lut, haze, sh);
+            if (!out) return null;
+            if (!dest || out === dest) return out || dest;
+            if (dest.width !== w || dest.height !== h) { dest.width = w; dest.height = h; }
+            const g = dest.getContext && dest.getContext('2d');
+            if (!g) return out;
+            g.setTransform(1, 0, 0, 1, 0, 0);
+            g.clearRect(0, 0, w, h);
+            g.drawImage(out, 0, 0);
+            return dest;
         },
         available() { return true; },
         usingGL() { return initGL(); },

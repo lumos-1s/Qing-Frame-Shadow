@@ -91,10 +91,10 @@
     }
 
     // 字号：>1 视为像素，否则相对画布高；硬夹到 6..20% 画布高，AI 给错单位也不会画出天际。
-    function sizePx(raw, H) {
+    function sizePx(raw, H, maxFrac) {
         const n = Number(raw);
         const px = n > 1 ? n : (n > 0 ? n * H : 0.04 * H);
-        return clamp(px, 6, H * 0.2);
+        return clamp(px, 6, H * clamp(Number(maxFrac) || 0.2, 0.05, 1));
     }
 
     function maxWidthPx(raw, W, fallback) {
@@ -131,11 +131,20 @@
     function drawLayer(ctx, raw, W, H, imageCache) {
         const l = normalize(raw);
         if (!l || l.type === 'photo') return;
-        const px = (v) => clamp01(v) * W;
-        const py = (v) => clamp01(v) * H;
+        // allowBleed：年份大字要左右出血，坐标允许 0..1 之外；画布本身仍会裁掉画外的部分。
+        const lo = l.allowBleed ? -0.5 : 0;
+        const hi = l.allowBleed ? 1.5 : 1;
+        const px = (v) => clamp(Number(v) || 0, lo, hi) * W;
+        const py = (v) => clamp(Number(v) || 0, lo, hi) * H;
         const alpha = l.opacity != null ? clamp01(l.opacity) : 1;
         ctx.save();
         try {
+            const BLENDS = ['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
+                'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference',
+                'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
+            if (l.blend && BLENDS.indexOf(String(l.blend).toLowerCase()) >= 0) {
+                ctx.globalCompositeOperation = String(l.blend).toLowerCase();
+            }
             if (l.type === 'rect') {
                 const x = px(l.x || 0), y = py(l.y || 0), w = px(l.w || 0), h = py(l.h || 0);
                 if (w <= 0 || h <= 0) return;
@@ -210,7 +219,7 @@
         const x = clamp01(l.x || 0) * W;
         const y = clamp01(l.y || 0) * H;
         const align = ['left', 'center', 'right'].includes(l.align) ? l.align : 'left';
-        let size = sizePx(l.size, H);
+        let size = sizePx(l.size, H, l.maxSizeFrac);
         const weight = l.weight || 400;
         const fontFamily = l.font || 'sans-serif';
         const font = () => `${weight} ${size}px ${fontFamily}`;
@@ -249,8 +258,11 @@
             return out ? out + ell : '';
         };
 
-        const maxW = maxWidthPx(l.maxW, W,
-            align === 'center' ? Math.min(x, W - x) * 2 : align === 'right' ? x : W - x);
+        // 出血文字的 maxW 按「画布宽的倍数」解释，不受 maxWidthPx 的 0..1 像素口径限制。
+        const maxW = l.allowBleed
+            ? clamp((Number(l.maxW) > 0 ? Number(l.maxW) : 1.2) * W, 1, W * 4)
+            : maxWidthPx(l.maxW, W,
+                align === 'center' ? Math.min(x, W - x) * 2 : align === 'right' ? x : W - x);
         const maxLines = Math.max(1, Math.floor(Number(l.maxLines) || 3));
         let lines = [];
         // 先缩字号，再截断；保证最终每一行都放得进 maxW，整块放得进画布。
@@ -276,7 +288,7 @@
         const perLine = lines.map((ln, i) => {
             const w = measure(ln);
             let sx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
-            sx = w <= W ? clamp(sx, 0, W - w) : 0;
+            if (!l.allowBleed) sx = w <= W ? clamp(sx, 0, W - w) : 0;
             return { text: ln, x: sx, w, y: clamp(firstY + i * lineH, minY, maxY) };
         });
         const left = Math.min(...perLine.map((p) => p.x));
@@ -297,6 +309,7 @@
     function drawText(ctx, raw, W, H) {
         const m = textLayout(ctx, raw, W, H);
         if (!m) return;
+        const l = normalize(raw);
         ctx.save();
         try {
             ctx.beginPath();
@@ -305,7 +318,21 @@
             ctx.font = m.font;
             ctx.textAlign = 'left';
             ctx.textBaseline = 'alphabetic';
-            ctx.fillStyle = withAlpha(m.color, m.opacity);
+            const gr = l && l.gradient;
+            if (gr && gr.from && gr.to) {
+                // 渐变沿文字块本身铺开，不随画布尺寸漂移；角度 90 = 上到下。
+                const rad = (Number(gr.angle) || 90) * Math.PI / 180;
+                const dx = Math.cos(rad), dy = Math.sin(rad);
+                const len = Math.max(2, Math.abs(dx) * m.lw + Math.abs(dy) * m.lh);
+                const grad = ctx.createLinearGradient(
+                    m.cx - dx * len / 2, m.cy - dy * len / 2,
+                    m.cx + dx * len / 2, m.cy + dy * len / 2);
+                grad.addColorStop(0, withAlpha(gr.from, m.opacity));
+                grad.addColorStop(1, withAlpha(gr.to, m.opacity));
+                ctx.fillStyle = grad;
+            } else {
+                ctx.fillStyle = withAlpha(m.color, m.opacity);
+            }
             for (const p of m.perLine) {
                 if (!m.tracking) {
                     // 没有额外字距时整行绘制，浏览器保留连字与组合字符

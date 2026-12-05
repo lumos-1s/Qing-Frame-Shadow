@@ -24,6 +24,72 @@
         return c;
     }
 
+    // ── 风格内建文字的可编辑覆盖 ──
+    // 这些字原本是引擎里写死的（VINTAGE / VHS 等），不属于 decorConfig.textLines，
+    // 所以双击命中不了。现在给每个内建字一个 id，用户改的词存进 tpl.styleText[id]；
+    // 没改过时完全走原字面量，视觉回归零差异。
+    function styleTextOf(S, id, def) {
+        const v = S && S.styleText && S.styleText[id];
+        return (typeof v === 'string' && v.length) ? v : def;
+    }
+    let _styleTextCtx = null;
+    function styleTextMeasure(text, px, mono, bold, track, family) {
+        if (!_styleTextCtx) _styleTextCtx = newCanvas(1, 1).getContext('2d');
+        return textMetricsF(_styleTextCtx, text, px, mono, bold, track || 0, family);
+    }
+    function run(id, text, x, baseline, fs, family, mono, bold, track, align) {
+        if (!text) return null;
+        const m = styleTextMeasure(text, fs, mono, bold, track, family);
+        const cx = align === 'center' ? x : (align === 'right' ? x - m.w / 2 : x + m.w / 2);
+        return { id, text, cx, cy: baseline - m.ascent / 2,
+            x: cx - m.w / 2, y: baseline - m.ascent, w: m.w, h: m.height,
+            fs, family, mono, bold, track: track || 0 };
+    }
+    // 只登记「画面上能看见的字」。新增风格时在这里加一条，并在绘制处用 styleTextOf 包一层。
+    const STYLE_TEXT_RUNS = {
+        VINTAGE(iw, ih, size, S) {
+            const { frame, h, w } = vintageGeom(iw, ih, size);
+            return [
+                run('VINTAGE_EST', styleTextOf(S, 'VINTAGE_EST', 'EST. 1974'),
+                    w / 2, h - Math.round(frame * 0.47), Math.max(6, Math.round(frame * 0.075)),
+                    '"Georgia", serif', false, true, 0, 'center'),
+                run('VINTAGE_TITLE', styleTextOf(S, 'VINTAGE_TITLE', 'V I N T A G E'),
+                    w / 2, h - Math.round(frame * 0.30), Math.max(8, Math.round(frame * 0.13)),
+                    '"Courier New", monospace', true, true, 0, 'center')
+            ].filter(Boolean);
+        },
+        VHS_TAPE(iw, ih, size, S) {
+            const padX = Math.max(14, Math.round(iw * 0.022), Math.round(size * 0.24));
+            const topH = Math.max(46, Math.round(iw * 0.065), Math.round(size * 1.05));
+            const botH = Math.max(64, Math.round(iw * 0.105), Math.round(size * 1.55));
+            const w = iw + padX * 2;
+            const logoFs = Math.max(15, Math.round(topH * 0.42));
+            const logoBase = Math.round(topH * 0.60), logoX = padX + Math.round(logoFs * 0.28);
+            const subFs = Math.max(7, Math.round(topH * 0.14));
+            const pillW = Math.max(30, Math.round(topH * 0.62)), pillH = Math.max(16, Math.round(topH * 0.36));
+            const pillX = w - padX - pillW, pillY = Math.round(topH * 0.20);
+            const osdFs = Math.max(10, Math.round(iw * 0.016));
+            const playTxt = styleTextOf(S, 'VHS_PLAY', 'PLAY');
+            const playW = styleTextMeasure(playTxt, osdFs, true, false, 0).w;
+            const playX = padX + iw - playW - Math.round(osdFs * 1.5), playY = topH + Math.round(osdFs * 1.7);
+            const labelY = topH + ih + Math.max(8, Math.round(botH * 0.12));
+            const labelH = botH - (labelY - (topH + ih)) - Math.max(6, Math.round(botH * 0.10));
+            const handFs = Math.max(10, Math.round(labelH * 0.30));
+            const handFs2 = Math.max(8, Math.round(labelH * 0.20));
+            const handFam = '"Segoe Print", "Comic Sans MS", cursive';
+            return [
+                run('VHS_LOGO', styleTextOf(S, 'VHS_LOGO', 'VHS'), logoX, logoBase, logoFs, '"Arial Black", Impact, sans-serif', false, true, 0, 'left'),
+                run('VHS_SUB', styleTextOf(S, 'VHS_SUB', 'VIDEO CASSETTE'), logoX, logoBase + Math.round(subFs * 1.45), subFs, '"Courier New", monospace', true, true, 0, 'left'),
+                run('VHS_SP', styleTextOf(S, 'VHS_SP', 'SP'), pillX + pillW / 2, pillY + pillH / 2 + 1 + Math.round(Math.max(8, Math.round(pillH * 0.55)) * 0.36), Math.max(8, Math.round(pillH * 0.55)), 'monospace', true, true, 0, 'center'),
+                run('VHS_T120', styleTextOf(S, 'VHS_T120', 'T-120'), w - padX, Math.round(topH * 0.78), Math.max(8, Math.round(topH * 0.18)), 'monospace', true, true, 0, 'right'),
+                run('VHS_TIME', styleTextOf(S, 'VHS_TIME', 'SP  12:34:56'), padX + Math.round(osdFs * 0.8), topH + ih - Math.round(osdFs * 1.1), osdFs, 'monospace', true, true, 0, 'left'),
+                run('VHS_PLAY', playTxt, playX, playY, osdFs, 'monospace', true, false, 0, 'left'),
+                run('VHS_TITLE', styleTextOf(S, 'VHS_TITLE', 'HOME VIDEO'), padX + 10, labelY + labelH * 0.47, handFs, handFam, false, true, 0, 'left'),
+                run('VHS_SUBTITLE', styleTextOf(S, 'VHS_SUBTITLE', "SUMMER '98  ·  SP"), padX + 11, labelY + labelH * 0.76, handFs2, handFam, false, true, 0, 'left')
+            ].filter(Boolean);
+        }
+    };
+
     // 原版 apply(): scaled = max(5, size*2.0); ref=min(w,h); scaled = max(5, scaled*ref/1000)
     // iw/ih 是「排版口径」的逻辑尺寸(手机代理图要传原图尺寸,不能传位图尺寸),缺省退回位图。
     function scaledSize(iw, ih, size) {
@@ -372,7 +438,7 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         g.lineWidth = Math.max(2, Math.floor(outer / 5));
         g.strokeRect(Math.floor(gap / 2), Math.floor(gap / 2), w - gap - 1, h - gap - 1);
     }
-    function styleVintage(img, size, g, iw, ih) {
+    function styleVintage(img, size, g, iw, ih, S) {
         const G = vintageGeom(iw, ih, size);
         const { frame, band, lineGap, w, h } = G;
         const cream = '#f4e6cb', terra = '#b24f2f', mustard = '#d89a3f', teal = '#2f6f66', ink = '#6b3522';
@@ -438,10 +504,10 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         g.textAlign = 'center'; g.textBaseline = 'alphabetic';
         g.font = '700 ' + Math.max(6, Math.round(frame * 0.075)) + 'px Georgia, serif';
         g.fillStyle = 'rgba(107,53,34,0.62)';
-        g.fillText('EST. 1974', w / 2, h - Math.round(frame * 0.47));
+        g.fillText(styleTextOf(S, 'VINTAGE_EST', 'EST. 1974'), w / 2, h - Math.round(frame * 0.47));
         g.fillStyle = ink;
         g.font = '700 ' + Math.max(8, Math.round(frame * 0.13)) + 'px "Courier New", monospace';
-        g.fillText('V I N T A G E', w / 2, h - Math.round(frame * 0.30));
+        g.fillText(styleTextOf(S, 'VINTAGE_TITLE', 'V I N T A G E'), w / 2, h - Math.round(frame * 0.30));
         g.restore();
     }
     function styleGradient(img, size, g, iw, ih) {
@@ -1049,7 +1115,7 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         drawTape(g, w / 2, h - size + Math.floor(th * 0.3), Math.floor(len * 0.7), th, 0.04, 'rgba(190,168,190,0.5)');
     }
     // ── 四格创新边框:VHS录像带 / 老相册角贴 / 撕边电影票 / 水彩晕染 ──
-    function styleVhsTape(img, size, g, iw, ih) {
+    function styleVhsTape(img, size, g, iw, ih, S) {
         const padX = Math.max(14, Math.round(iw * 0.022), Math.round(size * 0.24));
         const topH = Math.max(46, Math.round(iw * 0.065), Math.round(size * 1.05));
         const botH = Math.max(64, Math.round(iw * 0.105), Math.round(size * 1.55));
@@ -1082,11 +1148,11 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         g.fillRect(logoX, logoBase - Math.round(logoFs * 0.74), Math.max(3, Math.round(logoFs * 0.11)), Math.round(logoFs * 0.82));
         g.font = '900 ' + logoFs + 'px "Arial Black", Impact, sans-serif';
         g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillStyle = '#f4f0e4';
-        g.fillText('VHS', logoX + Math.round(logoFs * 0.28), logoBase);
+        g.fillText(styleTextOf(S, 'VHS_LOGO', 'VHS'), logoX + Math.round(logoFs * 0.28), logoBase);
         const subFs = Math.max(7, Math.round(topH * 0.14));
         g.font = 'bold ' + subFs + 'px "Courier New", monospace';
         g.fillStyle = 'rgba(220,215,200,0.55)';
-        g.fillText('VIDEO CASSETTE', logoX + Math.round(logoFs * 0.28), logoBase + Math.round(subFs * 1.45));
+        g.fillText(styleTextOf(S, 'VHS_SUB', 'VIDEO CASSETTE'), logoX + Math.round(logoFs * 0.28), logoBase + Math.round(subFs * 1.45));
 
         const pillW = Math.max(30, Math.round(topH * 0.62));
         const pillH = Math.max(16, Math.round(topH * 0.36));
@@ -1095,11 +1161,11 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         fillRoundRectCtx(g, pillX, pillY, pillW, pillH, Math.max(3, pillH * 0.25));
         g.font = 'bold ' + Math.max(8, Math.round(pillH * 0.55)) + 'px monospace';
         g.fillStyle = '#b9ffd0'; g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.fillText('SP', pillX + pillW / 2, pillY + pillH / 2 + 1);
+        g.fillText(styleTextOf(S, 'VHS_SP', 'SP'), pillX + pillW / 2, pillY + pillH / 2 + 1);
         g.textAlign = 'right'; g.textBaseline = 'alphabetic';
         g.font = 'bold ' + Math.max(8, Math.round(topH * 0.18)) + 'px monospace';
         g.fillStyle = 'rgba(220,215,200,0.65)';
-        g.fillText('T-120', w - padX, Math.round(topH * 0.78));
+        g.fillText(styleTextOf(S, 'VHS_T120', 'T-120'), w - padX, Math.round(topH * 0.78));
         g.textAlign = 'left';
 
         // 相纸标签:照片四周留一圈旧纸边,让它像贴在磁带上的打印照片。
@@ -1130,8 +1196,8 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         const osdFs = Math.max(10, Math.round(iw * 0.016));
         g.save();
         g.shadowColor = 'rgba(0,0,0,0.85)'; g.shadowBlur = 3; g.shadowOffsetX = 1; g.shadowOffsetY = 1;
-        drawTextL(g, 'SP  12:34:56', padX + Math.round(osdFs * 0.8), topH + ih - Math.round(osdFs * 1.1), '#8dffb0', osdFs, true, true, 0);
-        const playTxt = 'PLAY';
+        drawTextL(g, styleTextOf(S, 'VHS_TIME', 'SP  12:34:56'), padX + Math.round(osdFs * 0.8), topH + ih - Math.round(osdFs * 1.1), '#8dffb0', osdFs, true, true, 0);
+        const playTxt = styleTextOf(S, 'VHS_PLAY', 'PLAY');
         const playW = textMetrics(g, playTxt, osdFs, true, false, 0).w;
         const playX = padX + iw - playW - Math.round(osdFs * 1.5);
         const playY = topH + Math.round(osdFs * 1.7);
@@ -1162,11 +1228,11 @@ ctx.font = px + 'px ' + (mono ? 'monospace' : 'sans-serif');
         const handFs = Math.max(10, Math.round(labelH * 0.30));
         g.font = 'bold ' + handFs + 'px "Segoe Print", "Comic Sans MS", cursive';
         g.fillStyle = '#2f2a22'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
-        g.fillText('HOME VIDEO', padX + 10, labelY + labelH * 0.47);
+        g.fillText(styleTextOf(S, 'VHS_TITLE', 'HOME VIDEO'), padX + 10, labelY + labelH * 0.47);
         const handFs2 = Math.max(8, Math.round(labelH * 0.20));
         g.font = 'bold ' + handFs2 + 'px "Segoe Print", "Comic Sans MS", cursive';
         g.fillStyle = 'rgba(55,45,35,0.78)';
-        g.fillText("SUMMER '98  ·  SP", padX + 11, labelY + labelH * 0.76);
+        g.fillText(styleTextOf(S, 'VHS_SUBTITLE', "SUMMER '98  ·  SP"), padX + 11, labelY + labelH * 0.76);
 
         const bcX = padX + labelW + Math.max(10, Math.round(iw * 0.025));
         const bcW = Math.max(18, w - padX - bcX);
@@ -3656,7 +3722,11 @@ AV_OVERLAY_BC2:67, GALLERY_MAT:68, BOARDING_PASS:69, FILM_TEAR:70, PARAM_STRIP:7
         const colors = extractPalette(img, 5);
         const dotD = Math.round(barH * 0.44);
         const cy = by + Math.round(barH * 0.36);
-        const gap = Math.max(40, Math.round(iw * 0.12));
+        // 色球间距比原来放宽一档（12% → 15%，下限 40 → 48）；
+        // 同时夹住上限，窄图也不会把最边的球挤出白卡。
+        const wantGap = Math.max(48, Math.round(iw * 0.15));
+        const maxGap = Math.max(12, Math.floor((w - colors.length * dotD - 24) / Math.max(1, colors.length - 1)));
+        const gap = Math.min(wantGap, maxGap);
         const totalW = colors.length * dotD + (colors.length - 1) * gap;
         let x = (w - totalW) / 2 + dotD / 2;
         g.textAlign = 'center';
@@ -5537,6 +5607,8 @@ const w = natW;
 
     function buildState(app, styleName, iw, ih, size, proxyK) {
         const t = app.template;
+        // 风格内建文字的用户覆盖（双击画布上那些字写回这里）
+        const styleText = (t && t.styleText && typeof t.styleText === 'object') ? t.styleText : {};
         const cc = t.cornerConfig || {};
         const clampP = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v == null ? 0 : v)));
         // 合并 EXIF:面板手动(manualExif:brand/model/focal/aperture/iso/shutter)优先,缺失项用照片自动识别 exif
@@ -5606,6 +5678,7 @@ const w = natW;
         }
         return {
             size,
+            styleText,
             exif,
             cam,
             appleCard: appleCfg,
@@ -8971,5 +9044,12 @@ const w = natW;
         }
     }
 
-    window.EngineStyles = { renderPhotoFrame, extractDominant, gaussianFilter, clearCaches: clearStyleCaches };
+    window.EngineStyles = {
+        renderPhotoFrame, extractDominant, gaussianFilter, clearCaches: clearStyleCaches,
+        // 双击命中用：返回当前风格内建文字的可点击矩形（逻辑画布坐标）。
+        styleTextHits(styleName, iw, ih, size, S) {
+            const fn = STYLE_TEXT_RUNS[String(styleName || '').toUpperCase()];
+            return fn ? fn(iw, ih, size, S) : [];
+        }
+    };
 })();

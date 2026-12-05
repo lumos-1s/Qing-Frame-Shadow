@@ -76,12 +76,33 @@ window.App = Object.assign(window.App || {}, {
             this._gesturePrevMax = this.displayMax !== undefined ? this.displayMax : 1800;
             this.displayMax = 900;
         }
+        this._capForPuzzleGesture();
     },
+
+    // 拼图版式一帧要铺几十格，填充率是单图的几十倍：displayMax=900 在 DPR 2 下
+    // 仍是 1800 后备像素，实测手势态 35ms/帧（单图约 6ms），拖滑块明显拖影。
+    // 这里再按「像素长边」封顶 —— 只压后备缓冲，_logW/_logH 仍按 displayScale 算，
+    // 所以画面尺寸不变，只是拖动中糊一点，松手 endGesture 立刻恢复全清。
+    _capForPuzzleGesture() {
+        if (this._puzzleCapPrev != null) return;
+        const pk = this.template && this.template.puzzle;
+        if (!pk || !pk.enabled) return;
+        this._puzzleCapPrev = typeof this._backingCap === 'number' ? this._backingCap : 0;
+        this._backingCap = 1000;
+    },
+
+    _restorePuzzleGestureCap() {
+        if (this._puzzleCapPrev == null) return;
+        this._backingCap = this._puzzleCapPrev || 0;
+        this._puzzleCapPrev = null;
+    },
+
     // 手势结束:pointerup / blur
     endGesture() {
         if (this._gesture) this._gesture = false;
         this._gesturePushed = false;
         this._gestureRedo = null;
+        this._restorePuzzleGestureCap();
         if (this._gesturePrevMax != null) {
             this.displayMax = this._gesturePrevMax;
             this._gesturePrevMax = null;
@@ -98,6 +119,7 @@ window.App = Object.assign(window.App || {}, {
         }
         this._gesture = false;
         this._gesturePushed = false;
+        this._restorePuzzleGestureCap();
         if (this._gestureRedo) {
             this.redoStack = this._gestureRedo;
             this._gestureRedo = null;
