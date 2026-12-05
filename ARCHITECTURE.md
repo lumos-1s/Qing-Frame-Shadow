@@ -111,7 +111,7 @@
 
 **草稿**（`app-draft.js`）：1.5s 去抖 + 30s 定时 + `pagehide`/`visibilitychange` 写 localStorage；启动**只提示不自动恢复**（`btnRestoreDraft`）；`errguard.js` 捕获未处理异常时立即落盘。
 
-**拼图**（`app-puzzle.js`）：12 种布局、`axisVals`、`slots{i:{imageIndex,zoom,offsetX,offsetY,rotate,fillMode}}`、格字幕与间隙字幕、轴线拖动与整格 swap；导出恒 **4000px PNG**，不读导出尺寸档。
+**拼图**（`app-puzzle.js`）：14 种布局（含照片墙/拼贴墙）、`axisVals`、`slots{i:{imageIndex,zoom,offsetX,offsetY,rotate,fillMode}}`、格字幕与间隙字幕、轴线拖动与整格 swap；导出恒 **4000px PNG**，不读导出尺寸档。
 
 **调色**（`app-grade.js` + `app-curve.js` + `app-mix.js`，第一行页签「调色」，与画布/文字/边框同族）：9 档滑块（曝/对/饱/色温/色调/高光/阴影/白色/黑色，±100，0 为不变）+ **曲线编辑器**（RGB/R/G/B 四条，单调三次插值 Fritsch–Carlson 防过冲）都挂在 `im.grade` 上、随草稿持久化，属**记录值**而非破坏性编辑。渲染链零改动：`photoSrcOf(im) = im._grade.canvas || im._grade.low || im.el`，只把取源换成烘焙画布。烘焙用原生 `ctx.filter`（`brightness/contrast/saturate/hue-rotate` + `url(#qfsGradeLut)` 的 `feComponentTransfer` 256 项 LUT，必须 `sRGB`），不逐像素、不上 WebGL —— 实测 2400×1600 一次全滤镜约 25ms，逐像素 JS 同尺寸 300ms+。曲线不单独走像素：在 `buildTables` 里串联在色温/高光/阴影的表输出之后（与 PS 复合顺序一致），开曲线不增加烘焙成本。数据只存控制点（`curve:{rgb:[…],r:[…]}`），应用到全部时**深拷贝**。两级缓存：拖动中 1600px 降采样、松手后原尺寸（`ensureFullGrade`），LRU 4 张；中性时不烘焙、不占内存；烘焙画布的 `naturalWidth/Height` 恒等于原图（自适应 EXIF 字号按它算，报像素尺寸会让文字随拖动跳变）。高光/阴影用**平滑窗**（`smoothstep`）：高光只吃 0.45 以上、阴影只吃 0.55 以下，中灰 128 在 ±100 时位移 ≤4 级 （旧版用钟形 `v(1-v)²`，翼太宽 —— −100 把 128 压到 37、+100 抬到 218，导入 XMP 预设后整张「大相径庭」）；白色/黑色是端点操作（白点内移 `v/(1-w·0.25)`、黑点抬升 `v(1-b·0.22)+b·0.22` 或压死 `(v+b·0.22)/(1+b·0.22)`），分别按 `v³`/`(1-v)³` 加权只吃端点，故意允许端点溢出（曲线也可以突破锚点）。曝光按 **EV** 存（±5），在线性光空间乘 `2^EV` 再编码回 sRGB：sRGB 128 +1EV = 175，与 LR 一致。
 

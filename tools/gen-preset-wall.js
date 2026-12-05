@@ -197,9 +197,63 @@ ipcMain.handle('get-app-info', () => ({
 // ── 渲染进程里执行的封面渲染函数（离屏 canvas + 真实预设，不碰主画布）──
 function renderWallCover(options) {
     return new Promise((resolve, reject) => {
-        const preset = (window.App.presets || []).find(p => p._fileName === options.presetFile);
-        if (!preset) { reject(new Error('missing preset: ' + options.presetFile)); return; }
-        const img = new Image();
+    const preset = (window.App.presets || []).find(p => p._fileName === options.presetFile);
+    if (!preset) { reject(new Error('missing preset: ' + options.presetFile)); return; }
+
+    // 照片墙/拼贴墙：用多张样片走拼图管线出封面，而不是单图模板的白块。
+    if (preset.puzzle && (preset.puzzle.layout === 'flow' || preset.puzzle.layout === 'collage')) {
+        const urls = (options.sampleDataList && options.sampleDataList.length)
+            ? options.sampleDataList : [options.sampleData];
+        const load = (src) => new Promise((ok, no) => {
+            const im = new Image();
+            im.onload = () => ok(im);
+            im.onerror = () => no(new Error('sample load failed'));
+            im.src = src;
+        });
+        Promise.all(urls.map(load)).then((imgs) => {
+            try {
+                const cv = document.createElement('canvas');
+                cv.width = 1; cv.height = 1;
+                const imOf = (im) => ({ el: im, w: im.naturalWidth, h: im.naturalHeight,
+                    exif: {}, name: 'wall-sample' });
+                const renderApp = {
+                    dom: { canvas: cv },
+                    image: imOf(imgs[0]),
+                    images: imgs.map(imOf),
+                    template: JSON.parse(JSON.stringify(preset)),
+                    displayMax: options.max || 560,
+                    uiDprOverride: 1,
+                    textures: [],
+                    selectedEls: [],
+                    logos: (window.App && window.App.logos) || [],
+                    logoImgCache: options.logoCache,
+                    applyZoomStyle() {},
+                    requestRender() {}
+                };
+                const pk = renderApp.template.puzzle;
+                if ((!Array.isArray(pk.flowRects) || !pk.flowRects.length)
+                    && typeof window.__buildFlowRects === 'function') {
+                    pk.flowRects = window.__buildFlowRects(pk, renderApp.images);
+                }
+                pk.slots = {};
+                const slotN = pk.layout === 'collage' && typeof window.__collageRects === 'function'
+                    ? window.__collageRects(pk).length
+                    : (pk.flowCount || 1);
+                for (let i = 0; i < slotN; i++) {
+                    pk.slots[i] = { imageIndex: i % renderApp.images.length };
+                }
+                window.__renderPuzzle(renderApp, false, true);
+                resolve({
+                    dataUrl: cv.toDataURL('image/webp', options.quality || 0.86),
+                    width: cv.width,
+                    height: cv.height
+                });
+            } catch (error) { reject(error); }
+        }).catch(reject);
+        return;
+    }
+
+    const img = new Image();
         img.onload = async () => {
             try {
                 const makeApp = () => {
@@ -287,6 +341,7 @@ async function main() {
     const items = [];
     let bytes = 0;
     const logoCache = {};   // 全程共享:品牌 Logo 只加载一次
+    const sampleDataList = Object.keys(SAMPLES).slice(0, 16).map((k) => sampleDataUrl(SAMPLES[k]));
     const renderOne = async (p) => {
         const sample = sampleForTag(p.tag);
         const cover = await exec(`window.__renderWallCover(${JSON.stringify({
@@ -295,6 +350,7 @@ async function main() {
             max: COVER_MAX,
             quality: QUALITY,
             sampleData: sampleDataUrl(sample),
+            sampleDataList,
             logoCache
         })})`);
         return { sample, cover, buf: Buffer.from(cover.dataUrl.split(',')[1], 'base64') };

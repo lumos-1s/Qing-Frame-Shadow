@@ -1,0 +1,27 @@
+{
+  "templateName": "年度照片墙",
+  "templateTag": "工作室",
+  "puzzle": {
+    "enabled": 1,
+    "layout": "flow",
+    "flowCount": 72,
+    "flowCols": 10,
+    "flowMinPhotos": 8,
+    "gap": 1,
+    "cornerRadius": 0,
+    "bgMode": 0,
+    "canvasRatio": "16:9",
+    "borderColor": "000000",
+    "colsMode": "auto",
+    "flowYear": {
+      "text": "2026",
+      "auto": 1,
+      "width": 0.8,
+      "from": "#ff7898",
+      "to": "#ffc94f",
+      "pos": "middle",
+      "opacity": 100,
+      "outline": 0
+    }
+  }
+}

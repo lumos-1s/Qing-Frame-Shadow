@@ -1299,6 +1299,30 @@
                             </div>
                         </div>
 
+                        <div class="param-group" id="collageParamGroup" hidden>
+                            <div class="pg-title collapsible">拼贴墙</div>
+                            <div class="param-row"><label>拼贴模板</label><select id="cbCollageTemplate" class="ctl-sel"></select></div>
+                            <div class="param-row"><label>拼贴缝隙</label><input type="range" id="slCollageGap" class="ctl-rng" min="0" max="40" step="1" value="0" /><span class="pval" id="lblCollageGap">0</span></div>
+                            <div class="param-row"><label>外边框</label><input type="range" id="slCollageBorder" class="ctl-rng" min="0" max="40" step="1" value="0" /><span class="pval" id="lblCollageBorder">0</span></div>
+                            <div class="pz-hint">整屏无缝铺满，块大小不一；图片按 cover 居中裁切，不拉伸。</div>
+                        </div>
+
+                        <div class="param-group" id="wallParamGroup" hidden>
+                            <div class="pg-title collapsible">年度照片墙</div>
+                            <div class="param-row chk-row"><label>跟随今年</label><input type="checkbox" id="chkWallAuto" class="ctl-chk" checked title="跨年后自动更新为当前年份；取消后可手填任意四位数字" /></div>
+                            <div class="param-row"><label>年份数字</label><input type="text" id="tfWallYear" class="ctl-tx" value="2026" maxlength="4" placeholder="四位数字" disabled /></div>
+                            <div class="param-row"><label>数字占宽</label><input type="range" id="slWallSize" class="ctl-rng" min="50" max="85" step="1" value="80" /><span class="pval" id="lblWallSize">80%</span></div>
+                            <div class="param-row"><label>位置</label><select id="selWallPos" class="ctl-sel"><option value="top">靠上</option><option value="middle" selected>居中</option><option value="bottom">靠下</option></select></div>
+                            <div class="param-row"><label>不透明度</label><input type="range" id="slWallOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" /><span class="pval" id="lblWallOpacity">100%</span></div>
+                            <div class="param-row chk-row"><label>只描边</label><input type="checkbox" id="chkWallOutline" class="ctl-chk" title="只留渐变轮廓，字腔透出照片" /></div>
+                            <div class="param-row"><label>渐变起色</label><input type="color" id="cpWallFrom" class="ctl-color" value="#ff7898" /><label>终色</label><input type="color" id="cpWallTo" class="ctl-color" value="#ffc94f" /></div>
+                            <div class="param-row"><label>最多用图</label><input type="range" id="slWallCount" class="ctl-rng" min="8" max="120" step="1" value="72" /><span class="pval" id="lblWallCount">72</span></div>
+                            <div class="param-row chk-row"><label>列数优先</label><input type="checkbox" id="chkWallColsPriority" class="ctl-chk" title="默认按照片数自适应；勾选后按下面滑块值排，不超过照片数" /></div>
+                            <div class="param-row"><label>最多列数</label><input type="range" id="slWallCols" class="ctl-rng" min="4" max="12" step="1" value="10" /><span class="pval" id="lblWallCols">10</span></div>
+                            <div class="btn-row"><button class="mini-btn" id="btnWallReflow" title="按当前照片重新计算数字与背景照片排版">按照片重排照片墙</button></div>
+                            <div class="pz-hint" id="wallHint">至少导入 20 张；当前 0 张，实际铺 0 张，每张只出现一次。</div>
+                        </div>
+
                         <div class="param-group">
                             <div class="pg-title collapsible">间距与字幕</div>
                             <div class="param-row"><label>格子间距</label><input type="range" id="slPuzzleGap" class="ctl-rng" min="0" max="200" value="6" /><span class="pval" id="lblPuzzleGap"></span></div>
@@ -2281,7 +2305,7 @@
                             </div>
                         </div>
 
-                        <div class="about-desc"><span id="aboutStatsText">91 款边框、96 种风格</span>、EXIF 参数识别、拼图与批量导出，全本地渲染。</div>
+                        <div class="about-desc"><span id="aboutStatsText">92 款边框、96 种风格</span>、EXIF 参数识别、拼图与批量导出，全本地渲染。</div>
 
                         <div class="about-actions">
                             <button class="about-link" id="btnAboutCheck" title="检查是否有新版本">检查更新</button>
@@ -2644,7 +2668,7 @@
                         <span class="intro-num" aria-hidden="true">01</span>
                         <div class="intro-step-text">
                             <div class="intro-step-title">挑一个边框</div>
-                            <p class="intro-step-desc">启动页就是风格墙，现成样式直接套用（<span id="introStatsText">91 款边框</span>）；点卡片进入编辑。</p>
+                            <p class="intro-step-desc">启动页就是风格墙，现成样式直接套用（<span id="introStatsText">92 款边框</span>）；点卡片进入编辑。</p>
                         </div>
                     </li>
                     <li class="intro-step">

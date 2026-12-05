@@ -77,6 +77,12 @@ const warnings = [];
 const notes = [];
 
 function classify(data) {
+    // 年度照片墙：多图拼图 + 巨大渐变数字，桌面/手机专属，不套经典预设必填字段。
+    if (data && data.puzzle && data.puzzle.layout === 'flow') return 'wall';
+    // 工作室产出的图层边框：画布由 layers 里的 photo 槽位决定，不读 baseMargin/layerList。
+    // 这类文档也要进预设库（三端同一份），因此不能按经典预设的必填字段去卡它。
+    if ((Array.isArray(data.layers) && data.layers.length)
+        || (Array.isArray(data.aiLayers) && data.aiLayers.length)) return 'ai';
     const raw = data.photoFrameStyle;
     const hasStyle = raw !== undefined && raw !== null && String(raw).trim() !== '';
     if (hasStyle) return 'style';
@@ -84,9 +90,77 @@ function classify(data) {
     return 'layer';
 }
 
+function checkAiDoc(file, data) {
+    const name = file.replace(/\.json$/, '');
+    const where = (k) => `${name}.json → ${k}`;
+    if (typeof data.templateName !== 'string' || !data.templateName.trim()) {
+        errors.push(`${where('templateName')}: 缺失或不是非空字符串`);
+    }
+    const layers = Array.isArray(data.layers) ? data.layers : data.aiLayers;
+    if (!Array.isArray(layers) || !layers.length) {
+        errors.push(`${where('layers')}: 必须是非空数组`);
+        return;
+    }
+    // 与引擎同源的规范化：未知图元会被引擎跳过，这里提前报出来。
+    let AiLayers = null;
+    try { AiLayers = require(path.join(ROOT, 'src', 'renderer', 'js', 'app-ai-layers.js')); }
+    catch (_) { /* 缺模块时退化成结构检查，不让校验自己崩 */ }
+    let photos = 0;
+    layers.forEach((l, i) => {
+        if (!l || typeof l !== 'object' || Array.isArray(l)) {
+            errors.push(`${where(`layers[${i}]`)}: 不是对象`);
+            return;
+        }
+        const type = String(l.type || '').toLowerCase();
+        if (!AiLayers || !AiLayers.TYPES.includes(type)) {
+            if (AiLayers) errors.push(`${where(`layers[${i}].type`)}: "${l.type}" 不是已知图元（${AiLayers.TYPES.join(' / ')}）`);
+        }
+        if (type === 'photo') photos++;
+        if (type === 'text') {
+            if (l.maxW == null || l.maxLines == null) {
+                errors.push(`${where(`layers[${i}]`)}: 文字缺 maxW / maxLines（硬规则）`);
+            }
+        }
+    });
+    if (photos !== 1) errors.push(`${where('layers')}: 必须有且只有一个 photo 图层（当前 ${photos} 个）`);
+}
+
+function checkWallDoc(file, data) {
+    const name = file.replace(/\.json$/, '');
+    const where = (k) => `${name}.json → ${k}`;
+    if (typeof data.templateName !== 'string' || !data.templateName.trim()) {
+        errors.push(`${where('templateName')}: 缺失或不是非空字符串`);
+    }
+    const p = data.puzzle || {};
+    if (!p.enabled) errors.push(`${where('puzzle.enabled')}: 照片墙必须启用拼图管线`);
+    if (!(Number(p.flowCount) >= 20 && Number(p.flowCount) <= 120)) {
+        errors.push(`${where('puzzle.flowCount')}: 必须在 20–120 之间`);
+    }
+    if (!(Number(p.flowCols) >= 4 && Number(p.flowCols) <= 12)) {
+        errors.push(`${where('puzzle.flowCols')}: 必须在 4–12 之间`);
+    }
+    if (!(Number(p.flowMinPhotos) >= 8 && Number(p.flowMinPhotos) <= 120)) {
+        errors.push(`${where('puzzle.flowMinPhotos')}: 必须在 8–120 之间`);
+    }
+    const y = p.flowYear;
+    if (!y || typeof y !== 'object') {
+        errors.push(`${where('puzzle.flowYear')}: 缺巨大数字配置`);
+        return;
+    }
+    if (!/^\d{4}$/.test(String(y.text || ''))) {
+        errors.push(`${where('puzzle.flowYear.text')}: 必须是四位数字`);
+    }
+    if (y.width != null && !(Number(y.width) >= 0.5 && Number(y.width) <= 0.85)) {
+        errors.push(`${where('puzzle.flowYear.width')}: 必须在 0.50–0.85 之间`);
+    }
+}
+
 function checkPreset(file, data) {
     const name = file.replace(/\.json$/, '');
     const where = (k) => `${name}.json → ${k}`;
+
+    if (classify(data) === 'wall') { checkWallDoc(file, data); return; }
+    if (classify(data) === 'ai') { checkAiDoc(file, data); return; }
 
     for (const [k, kind2] of Object.entries(REQUIRED_KEYS)) {
         const v = data[k];
@@ -161,7 +235,7 @@ if (!files.length) {
     process.exit(1);
 }
 
-const byPath = { style: [], card: [], layer: [] };
+const byPath = { style: [], card: [], layer: [], ai: [], wall: [] };
 const usedStyles = new Set();
 // 预设实际用到的分类(templateTag,合并前的原始值),供下面的「分组顺序表」反向校验
 const usedTags = new Set();
@@ -239,6 +313,8 @@ console.log(`预设         ${files.length} 个  (${PRESETS_DIR})`);
 console.log(`  路线1 风格引擎 photoFrameStyle   ${byPath.style.length}`);
 console.log(`  路线2 卡片管线 bgBlurEnable      ${byPath.card.length}`);
 console.log(`  路线3 通用图层模板               ${byPath.layer.length}`);
+console.log(`  路线4 工作室图层边框 layers      ${byPath.ai.length}`);
+console.log(`  路线5 年度照片墙 flow            ${byPath.wall.length}`);
 console.log('─'.repeat(56));
 
 // 反向检查:引擎实现了但当前没有被任何预设使用的风格(正常现象,仅供了解)

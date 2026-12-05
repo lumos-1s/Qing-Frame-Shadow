@@ -8,7 +8,7 @@
   给照片一副好框，给参数一个位置。
 </p>
 
-<p align="center"><sub>A local-first Windows desktop app — 91 presets and 96 frame styles, live grading, RAW developing, watermarks and batch export. No account, no uploads.</sub></p>
+<p align="center"><sub>A local-first Windows desktop app — 92 presets and 96 frame styles, live grading, RAW developing, watermarks and batch export. No account, no uploads.</sub></p>
 
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
@@ -45,10 +45,10 @@
 <a id="features"></a>
 ## 能做什么 · What it does
 
-清框影把「加框 → 调色 → 写参数 → 出图」收进一个离线工作台。91 款边框、96 种风格，每一款都还能继续改：
+清框影把「加框 → 调色 → 写参数 → 出图」收进一个离线工作台。92 款边框、96 种风格，每一款都还能继续改：
 
 - **边框与排版** — 杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停先预览，点选即套用。
-- **一句话选框（AI 导演 · 兜底入口 · 未随本版发布）** — 和「AI 破框」一起待在同一个 AI 窗口里，本版整窗关闭（`src/renderer/js/app-features.js` 的 `aiPanel`），代码与测试都保留。打开后的行为：说一句「做成旅行手账」或「给妈妈的生日卡」，模型先看一眼缩略图，再从 91 款边框里挑 4 款、写好标题与副标题，并附一句为什么选它。模型只负责「挑哪款 + 写什么字」，坐标、版式、渲染仍由引擎计算，所以最坏情况是挑错框，不会画出跑版的东西。它不在主路径上——进面板默认还是「生成 4 款」，只有不知道要什么时才点这一行小字，也不记住上次的选择。需要先在「AI 设置」里填一个兼容 OpenAI 的接口，本机跑的或云端的都行。
+- **一句话选框（AI 导演 · 兜底入口 · 未随本版发布）** — 和「AI 破框」一起待在同一个 AI 窗口里，本版整窗关闭（`src/renderer/js/app-features.js` 的 `aiPanel`），代码与测试都保留。打开后的行为：说一句「做成旅行手账」或「给妈妈的生日卡」，模型先看一眼缩略图，再从 92 款边框里挑 4 款、写好标题与副标题，并附一句为什么选它。模型只负责「挑哪款 + 写什么字」，坐标、版式、渲染仍由引擎计算，所以最坏情况是挑错框，不会画出跑版的东西。它不在主路径上——进面板默认还是「生成 4 款」，只有不知道要什么时才点这一行小字，也不记住上次的选择。需要先在「AI 设置」里填一个兼容 OpenAI 的接口，本机跑的或云端的都行。
 - **AI 破框（图像模型直出 · 未随本版发布）** — 代码已就绪，随整个 AI 窗口一起关闭（外层 `aiPanel`，内层 `aiBreak`），等真实 Key 下验过保脸、耗时与网关兼容再打开。打开后的行为：把当前照片连同一段装裱描述交给图像模型，直接生成一张「3D 破框」成片：相框立在米白纸面上，主体元素越框而出、在纸面投下同向阴影。尺寸跟着原图方向走（横图 1536×1024 / 竖图 1024×1536 / 方图 1024×1024），输入框里写的字会作为「补充要求」一起发过去，不用改代码就能调纸色、框宽、留白。回来的是位图，作为一张新照片入库（状态栏写明成片尺寸），能继续调色、加字、导出——但没有图层，改不了那几笔「溢出」。入口在「AI 造型」面板里的一枚小胶囊，一次约 30–90 秒。<br>要单独填**图像模型**（如 `gpt-image-1`、`doubao-seedream-4-0-20260415`、`qwen-image-3.0`）：对话模型出不了图，拿它去请求画图接口只会换回 404，所以留空时不会拿上面的模型名顶上，而是直接告诉你还差这一项。地址本身没有画图接口的（DeepSeek、Kimi、Anthropic）会在发请求之前就拦下来，并说清该换成什么；只有对话接口的网关，界面上也会在「AI 设置」里提前标出来。带参考图的请求先走 `/images/edits`，网关没这个接口（火山方舟、阿里百炼、硅基流动这类）就自动退到 `/images/generations` 的 `image` 字段重试，成片时会注明是改道来的。模型不保证原样保留人物细节，重要片子先用小图试。
 - **调色** — 直方图、曲线、混色器、校准、蒙版、黑白与锐化，按「亮 / 颜色 / 效果」分段；色温/色调带吸管，点一下画面里的灰墙或白纸就定白平衡；按 J 开「溢出警示」，过曝的地方涂红、死黑的地方涂蓝，一眼看出该拉哪一块；一键自动调色，全程本地计算、可撤销。
 - **RAW 直读** — arw / cr2 / cr3 / nef / raf / dng 等三十余种格式，先出代理图，切到该张时自动补齐全尺寸。
@@ -60,7 +60,7 @@
 - **拼图字幕** — 每个格子、每条缝（含底部通栏）都能挂一行标题 + 一行副标题，两行字号与字体各自独立；可左中右对齐、贴顶/居中/贴底、逐字竖排。「字幕带高度」与「格子间距」分开：想给标题留一条高带子就调它，不必把整张拼图的缝隙一起加宽，字号也不再被间距压住。
 - **切图** — 2×2 / 3×3 / 4×4 与自定义列 × 行（各 1–12）；渲染长边 3000 / 4000 / 6000 / 原图真实生效，留白按长边显示百分比，水平/垂直偏移可把主体从切分线上挪开。预览里逐块勾选导出，放大看到的按真实导出格式与画质。进入切图页签会自动退出拼图（避免把拼图成品切碎），切回拼图页签时版式原样恢复。
 
-> **English** — 91 built-in preset templates with live frame, light and logo controls; per-photo grading with curves, masks and XMP presets; collage, grid slicing, immersive presentation and batch export up to 8192px. Everything stays local. (The AI studio — director and break-frame — is held back from this release.)
+> **English** — 92 built-in preset templates with live frame, light and logo controls; per-photo grading with curves, masks and XMP presets; collage, grid slicing, immersive presentation and batch export up to 8192px. Everything stays local. (The AI studio — director and break-frame — is held back from this release.)
 
 <a id="how-it-works"></a>
 ## 工作流程 · How it works
@@ -151,7 +151,7 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 ```
 ├─ src/main/          # Electron 主进程：窗口、菜单、文件 IPC、模板读写
 ├─ src/renderer/      # 渲染进程：UI 与 Canvas 2D 渲染引擎
-├─ shared/presets/    # 91 款内置边框模板（JSON）
+├─ shared/presets/    # 92 款内置边框模板（JSON）
 ├─ shared/textures/   # 纹理素材（10）
 ├─ assets/readme/     # README 首图、流程图、界面截图与预设效果墙
 ├─ tools/             # 构建、校验与 Electron 测试辅助脚本

@@ -1,0 +1,137 @@
+// 年度照片墙优化回归：年份跟随、低照片数可用、实际列数、渐变色与大字样式。
+// 用法: node tools/run-electron.js tools/test-year-wall.js
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { app, BrowserWindow, ipcMain } = require('electron');
+
+process.stdout.on('error', () => {});
+process.stderr.on('error', () => {});
+const ROOT = path.join(__dirname, '..');
+const failures = [];
+const check = (ok, label, extra) => {
+    console.log((ok ? 'OK   ' : 'FAIL ') + label + (extra ? ' | ' + extra : ''));
+    if (!ok) failures.push(label + (extra ? ': ' + extra : ''));
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+ipcMain.handle('list-presets', () => fs.readdirSync(path.join(ROOT, 'shared', 'presets'))
+    .filter((n) => n.endsWith('.json')).map((n) => n.replace(/\.json$/, '')));
+ipcMain.handle('load-preset', (_e, n) => JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'presets', n + '.json'), 'utf8')));
+for (const c of ['list-logos', 'list-textures', 'list-templates', 'list-wall-covers', 'list-grade-presets']) ipcMain.handle(c, () => []);
+ipcMain.handle('get-prefs', () => ({}));
+ipcMain.handle('get-user', () => null);
+ipcMain.handle('save-prefs', () => ({ ok: true }));
+for (const c of ['open-image', 'open-images', 'open-sticker-image', 'import-template', 'open-qfs',
+    'save-template', 'load-template', 'delete-template', 'rename-template', 'export-template',
+    'export-qfs', 'save-user', 'logout-user', 'read-exif', 'save-image-base64', 'save-images-batch',
+    'check-for-updates', 'start-update-download', 'quit-and-install', 'write-export-files',
+    'pick-export-location', 'open-wall-covers-dir']) {
+    ipcMain.handle(c, () => (c.startsWith('open') || c.startsWith('pick') ? { canceled: true } : { ok: true }));
+}
+
+app.whenReady().then(async () => {
+    const win = new BrowserWindow({
+        width: 1200, height: 800, show: false,
+        webPreferences: { preload: path.join(ROOT, 'tools', 'preload-measure.js'), contextIsolation: true, sandbox: false }
+    });
+    await win.loadFile(path.join(ROOT, 'src', 'renderer', 'index.html'));
+    const exec = (x) => win.webContents.executeJavaScript(x);
+    for (let i = 0; i < 80; i++) {
+        if (await exec('!!(window.App && App.presets && App.presets.length && window.__flowColsOf)')) break;
+        await sleep(150);
+    }
+
+    const presetCheck = await exec(`(() => {
+        const A = window.App;
+        const p = A.presets.find(x => x.templateName === '年度照片墙');
+        return { found: !!p, min: p && p.puzzle.flowMinPhotos, auto: p && p.puzzle.flowYear.auto,
+                 colsMode: p && p.puzzle.colsMode, year: p && p.puzzle.flowYear.text };
+    })()`);
+    check(presetCheck.found && presetCheck.min === 8, '预设最低照片数降到 8', JSON.stringify(presetCheck));
+    check(presetCheck.auto === 1 && presetCheck.colsMode === 'auto', '预设默认跟随今年 + 列数自适应', JSON.stringify(presetCheck));
+
+    const setup = await exec(`(async () => {
+        const A = window.App;
+        const mk = (i) => {
+            const c = document.createElement('canvas'); c.width = 600; c.height = 400 + i * 10;
+            const g = c.getContext('2d'); g.fillStyle = ['#d84a3a','#3a6bd9','#4ac96b'][i % 3];
+            g.fillRect(0,0,c.width,c.height);
+            const el = new Image(); el.width=c.width; el.height=c.height;
+            return { el, name: 'p'+i+'.png', w:c.width, h:c.height, exif:{}, customSettings:null, grade:null };
+        };
+        A.images = Array.from({length:12}, (_,i)=>mk(i));
+        const im = A.images[0];
+        A.image = im; A.currentIdx = 0; A.selectedIdx=[0]; A.batchSel=[]; A.imageTemplates=new Map();
+        A.updateEmptyState();
+        const p = A.presets.find(x=>x.templateName==='年度照片墙');
+        A.template = JSON.parse(JSON.stringify(p)); A.setTpl(im, A.template);
+        A.normalizeTemplate && A.normalizeTemplate();
+        A.rebuildFlowRects && A.rebuildFlowRects(A.template.puzzle);
+        A.refreshPuzzleUI && A.refreshPuzzleUI();
+        A.scheduleRender(true);
+        await new Promise(r=>setTimeout(r,350));
+        return { year: String(new Date().getFullYear()),
+                 uiYear: document.getElementById('tfWallYear').value,
+                 disabled: document.getElementById('tfWallYear').disabled,
+                 rects: (A.template.puzzle.flowRects||[]).length,
+                 hint: document.getElementById('wallHint').textContent };
+    })()`);
+    check(setup.uiYear === setup.year && setup.disabled, 'UI 年份自动填当前年且只读', JSON.stringify(setup));
+    check(setup.rects === 12, '12 张（≥8）也能铺墙', String(setup.rects));
+    check(/×\s*\d+\s*列/.test(setup.hint), '提示里带实际列数', setup.hint);
+
+    const cols = await exec(`(() => {
+        const p = { flowCols:10, canvasRatio:'16:9', flowCount:72 };
+        const auto = window.__flowColsOf(p, 20);
+        p.colsMode='custom';
+        const custom = window.__flowColsOf(p, 20);
+        const many = window.__flowColsOf({flowCols:10,canvasRatio:'16:9'}, 72);
+        return { auto, custom, many };
+    })()`);
+    check(cols.auto === 7 && cols.custom === 10 && cols.many === 10, '实际列数自适应 / 列数优先', JSON.stringify(cols));
+
+    const edited = await exec(`(() => {
+        const A = window.App, pk = A.template.puzzle;
+        A.setWallAutoYear(false);
+        A.setWallYear('1999');
+        A.setWallPos('bottom');
+        A.setWallOpacity(55);
+        A.setWallOutline(true);
+        A.setWallColor('from','#123456');
+        A.setWallColor('to','#abcdef');
+        A.setWallColsMode(true);
+        const y = pk.flowYear;
+        return { text:y.text, auto:y.auto, pos:y.pos, opacity:y.opacity, outline:y.outline,
+                 from:y.from, to:y.to, colsMode:pk.colsMode,
+                 uiYear:document.getElementById('tfWallYear').value,
+                 disabled:document.getElementById('tfWallYear').disabled };
+    })()`);
+    check(edited.text === '1999' && edited.auto === 0 && !edited.disabled,
+        '取消跟随今年后可手填年份', JSON.stringify(edited));
+    check(edited.pos === 'bottom' && edited.opacity === 55 && edited.outline === 1,
+        '位置 / 不透明度 / 只描边写入模板', JSON.stringify(edited));
+    check(edited.from === '#123456' && edited.to === '#abcdef' && edited.colsMode === 'custom',
+        '渐变色与列数优先写入模板', JSON.stringify(edited));
+
+    const restored = await exec(`(() => {
+        const A = window.App;
+        A.setWallAutoYear(true);
+        const y = A.template.puzzle.flowYear;
+        return { text:y.text, auto:y.auto, year:String(new Date().getFullYear()),
+                 ui:document.getElementById('tfWallYear').value,
+                 disabled:document.getElementById('tfWallYear').disabled };
+    })()`);
+    check(restored.text === restored.year && restored.auto === 1 && restored.disabled,
+        '重新跟随今年恢复当前年', JSON.stringify(restored));
+
+    console.log('─'.repeat(72));
+    if (failures.length) {
+        console.log(`失败 ${failures.length} 项：${failures.join(' / ')}`);
+        app.exit(1);
+    } else {
+        console.log('✓ 年度照片墙全部通过');
+        app.exit(0);
+    }
+});
