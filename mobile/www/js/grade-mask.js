@@ -387,7 +387,14 @@
     function bindCanvas() {
         if (!canvas || canvas.dataset.maskBound) return;
         canvas.dataset.maskBound = '1';
+        // 只在调色页接管画布：切到风格/版式后手指落在蒙版区域也不该被它抢走，
+        // 否则照片推不动、画面也平移不了，还看不出原因。
+        const onGradeTab = () => {
+            const b = document.querySelector('#tabs .tab.active');
+            return !!b && b.dataset.tab === 'grade';
+        };
         canvas.addEventListener('pointerdown', (e) => {
+            if (!onGradeTab()) return;
             const m = current();
             if (!m) return;
             const p = rel(e);
@@ -526,6 +533,8 @@
 
     window.QF_GradeMask = {
         html, bind, isDrawing, place, draw, masks,
+        // 已点「＋某蒙版」但还没在画布上落笔：这期间画布手势归蒙版，别让照片跟着动
+        isArmed: () => !!drawing,
         TYPES, MODES, PARAMS
     };
 })();

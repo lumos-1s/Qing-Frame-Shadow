@@ -542,18 +542,18 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 
 /* ── 通用控件 ─────────────────────────────────────────────────── */
 .chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
-/* 风格专题（边框/胶片/极简/电影/拍立得）用下划线 tab，和下面 21 个分类胶囊分层：
-   专题是「我要找什么」，分类是「它属于哪一类」，两层长得一样会分不清。 */
-.style-topics { gap: 14px; padding-bottom: 2px; }
+/* 风格分类只有一排：专题（边框/胶片/极简…）与标签（高级感/手作…）合并成同一层，
+   统一样式。以前是「下划线 tab + 胶囊」两层，两排都带「全部」、还都有「胶片」，
+   看着像重复的层级，而且能同时选中两个分类取交集。 */
+.style-topics { gap: 8px; padding-bottom: 8px; }
 .style-topics .topic-chip {
-  flex: 0 0 auto; min-height: 32px; padding: 0 2px;
-  border: 0; border-radius: 0; background: none;
-  border-bottom: 2px solid transparent;
-  color: var(--text-3); font-size: 13px;
+  flex: 0 0 auto; min-height: 44px; padding: 0 13px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface); color: var(--text-2); font-size: 12.5px;
 }
 .style-topics .topic-chip.active {
-  border-bottom-color: var(--primary); background: none; box-shadow: none;
-  color: var(--primary); font-weight: 600;
+  border-color: var(--primary); background: var(--primary-soft); color: var(--primary);
+  font-weight: 600;
 }
 .chips::-webkit-scrollbar { display: none; }
 .chip {

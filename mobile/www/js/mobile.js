@@ -763,6 +763,8 @@
 
     let lastTap = { t: 0, key: '' };
     let lastEmptyTap = 0;
+    // 上一次空白触摸是不是拖动过：拖完马上再按不该被当成双击复位
+    let lastTapMoved = false;
     // 双指缩放/平移预览（只改 CSS transform，不碰导出画布）
     let viewZoom = 1;
     let viewPan = { x: 0, y: 0 };
@@ -773,6 +775,7 @@
     // 在「版式 › 边框」页单指拖画布 = 直接推照片（imgOffsetX/Y），
     // 不用先低头找那两根位移滑杆再回来拖。
     let photoDrag = null;
+    let viewDrag = null;
     function canDragPhoto() {
         const t = state.template;
         if (!t || !state.image) return false;
@@ -1562,6 +1565,10 @@
             clearPressTimer();
             elDrag = null;
             photoDrag = null;
+            viewDrag = null;
+            // 双指手势结束后的第一次单指触摸不该被算作双击
+            lastEmptyTap = 0;
+            lastTapMoved = true;
             const [p1, p2] = Array.from(activePointers.values());
             const dist = Math.hypot(p1.x - p2.x, p1.y - p2.y) || 1;
             // 拼图页：双指只缩放当前选中格里那张照片，画布本身的预览缩放不动
@@ -1664,28 +1671,51 @@
         const hit = hitElement(pt);
         if (hit) { clearPressTimer(); pushUndo(); }
         if (!hit) {
-            // 边框页单指拖画布 = 推照片；其余空白区域不接管任何参数，
-            // 滑杆只能在滑杆本身上拖动，避免在照片上顺手一划就改了参数。
-            const wantPhotoDrag = state.tab === 'edit' && state.editSub === 'border'
-                && canDragPhoto() && activePointers.size === 1;
+            // 空白区域：放大时单指平移画面；没放大时单指推照片（风格/版式/调色都生效，
+            // 不再只限「版式 → 边框」子页——用户不该先猜自己在哪个子页才能挪照片）。
+            const zoomed = viewZoom > 1.01;
+            const wantViewDrag = zoomed && activePointers.size === 1;
+            // 调色页有蒙版时，画布手势归蒙版（抓端点/涂抹），别把照片一起推走
+            const maskBusy = state.tab === 'grade' && window.QF_GradeMask
+                && ((typeof window.QF_GradeMask.isArmed === 'function' && window.QF_GradeMask.isArmed())
+                    || (typeof window.QF_GradeMask.masks === 'function'
+                        && (window.QF_GradeMask.masks(state.image && state.image.grade) || []).length > 0));
+            const wantPhotoDrag = !zoomed && canDragPhoto() && activePointers.size === 1
+                && (state.tab === 'style' || state.tab === 'edit'
+                    || (state.tab === 'grade' && !maskBusy));
             const nowEmpty = Date.now();
-            if (nowEmpty - lastEmptyTap < 400 && (viewZoom !== 1 || viewPan.x || viewPan.y)) {
+            if (!lastTapMoved && nowEmpty - lastEmptyTap < 400 && (viewZoom !== 1 || viewPan.x || viewPan.y)) {
                 lastEmptyTap = 0;
                 photoDrag = null;
+                viewDrag = null;
                 resetView();
                 return;
             }
             // 没缩放时双击 = 改画面上的字；缩放中双击 = 复位，两者都是「回到看得清的状态」
-            if (nowEmpty - lastEmptyTap < 400 && state.tab !== 'puzzle' && state.tab !== 'crop') {
+            if (!lastTapMoved && nowEmpty - lastEmptyTap < 400 && state.tab !== 'puzzle' && state.tab !== 'crop') {
                 lastEmptyTap = 0;
                 photoDrag = null;
                 openTextQuick();
                 return;
             }
+            lastTapMoved = false;
             lastEmptyTap = nowEmpty;
-            // 边框页：手指在照片上一推，照片就跟着走（比找滑杆自然）
+            if (wantViewDrag) {
+                // 不清长按计时器：手指按住不动仍是「长按看原图」，移动超过阈值才由 pointermove 取消
+                viewDrag = {
+                    pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
+                    ox: viewPan.x, oy: viewPan.y
+                };
+                try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+                hint('拖动画布 · 双击复位');
+                return;
+            }
+            // 单指推照片：比找滑杆自然，也不用切到「版式」页
             if (wantPhotoDrag) {
-                clearPressTimer();
+                if (state.selectedElement) {
+                    state.selectedElement = '';
+                    if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
+                }
                 const bm = state.template.baseMargin || (state.template.baseMargin = {});
                 photoDrag = {
                     pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
@@ -1725,12 +1755,20 @@
         if (activePointers.has(e.pointerId)) {
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         }
+        if (viewDrag && e.pointerId === viewDrag.pointerId && activePointers.size === 1) {
+            viewPan.x = viewDrag.ox + (e.clientX - viewDrag.startX);
+            viewPan.y = viewDrag.oy + (e.clientY - viewDrag.startY);
+            lastTapMoved = true;
+            applyView();
+            return;
+        }
         if (photoDrag && e.pointerId === photoDrag.pointerId && activePointers.size === 1) {
             const dx = e.clientX - photoDrag.startX;
             const dy = e.clientY - photoDrag.startY;
             if (!photoDrag.pushed) {
                 if (Math.hypot(dx, dy) < 4) return;
                 photoDrag.pushed = true;
+                lastTapMoved = true;
                 pushUndo();
                 hint('拖动照片 · 松手结束');
             }
@@ -1893,6 +1931,7 @@
             if (photoDrag.pushed) hint('位置已调整');
             photoDrag = null;
         }
+        if (viewDrag && (!e || e.pointerId === viewDrag.pointerId)) viewDrag = null;
         elDrag = null;
         endPressCompare();
     };
@@ -3490,16 +3529,23 @@
         if (state.topic !== '全部') shown = shown.filter((x) => topicMatch(x, state.topic));
         if (state.favOnly) shown = shown.filter((x) => favSet.has(x.key));
         if (q) shown = shown.filter((x) => (x.name + ' ' + x.tag).toLowerCase().indexOf(q) >= 0);
-        const chips = tags.map((t) => `<button class="chip${state.filter === t ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
-        const topicChips = STYLE_TOPICS.map(([k]) =>
-            `<button class="chip topic-chip${state.topic === k ? ' active' : ''}" data-topic="${esc(k)}">${esc(k)}</button>`).join('');
+        const chips = tags.filter((t) => t !== '全部' && STYLE_TOPICS.every(([k]) => k !== t))
+            .map((t) => `<button class="chip${state.filter === t ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`).join('');
+        // 专题和标签合成一排：两排都带「全部」、还都有「胶片」，看着像两套层级，
+        // 而且能同时选中两个分类取交集，很容易点出 0 结果。
+        const topicChips = STYLE_TOPICS.map(([k]) => {
+            const on = k === '全部'
+                ? (state.topic === '全部' && state.filter === '全部')
+                : state.topic === k;
+            return `<button class="chip topic-chip${on ? ' active' : ''}" data-topic="${esc(k)}">${esc(k)}</button>`;
+        }).join('');
         const favChip = `<button class="fav-chip${state.favOnly ? ' on' : ''}" data-fav-toggle="1" aria-pressed="${state.favOnly}">★ ${favSet.size}</button>`;
         // 套了风格之后也要能回到「无边框」：放在长廊最前面，用当前照片当封面
         const plainCover = state.image ? thumbOf(state.image, 0.5) : '';
         // dataURL 已经有几十上百 KB，再塞进 background-image 等于把字符串翻倍；
         // 这类卡只用纯色底，文件封面才铺虚化层。
         const shotBg = (u) => (u && u.indexOf('data:') !== 0) ? ` style="background-image:url('${esc(u)}')"` : '';
-        const plainCard = (!q && !state.favOnly && state.filter === '全部')
+        const plainCard = (!q && !state.favOnly && state.filter === '全部' && state.topic === '全部')
             ? `<div class="style-cell" data-plain="1">
                    <button class="style-big${!state.preset ? ' active' : ''}" id="btnPlainStyle" type="button" aria-label="原图，无边框">
                        ${plainCover ? `<span class="style-shot"${shotBg(plainCover)}><img src="${esc(plainCover)}" alt=""></span>` : ''}<span>原图 · 无边框</span>
@@ -3542,8 +3588,7 @@
                 <input id="styleQuery" type="search" enterkeyhint="search" placeholder="搜风格或分类，如 拍立得 / 胶片" value="${esc(state.query)}">
                 ${favChip}
             </div>
-            <div class="chips style-topics">${topicChips}</div>
-            <div class="chips">${chips}</div>
+            <div class="chips style-topics">${topicChips}${chips}</div>
             <div class="style-rail">${plainCard}${mineCards}${cards}</div>
             <p class="panel-note" id="styleEmpty"${shown.length ? ' hidden' : ''}>没有匹配的风格，换个关键词，或点「★ 收藏」看已收藏的风格。</p>`;
     }
@@ -4222,10 +4267,19 @@
             });
         });
         panel.querySelectorAll('[data-topic]').forEach((b) => {
-            b.addEventListener('click', () => { state.topic = b.dataset.topic; render('style'); });
+            b.addEventListener('click', () => {
+                // 一排分类：选专题就清掉标签，避免两套筛选叠加出 0 结果
+                state.topic = b.dataset.topic;
+                state.filter = '全部';
+                render('style');
+            });
         });
         panel.querySelectorAll('[data-tag]').forEach((b) => {
-            b.addEventListener('click', () => { state.filter = b.dataset.tag; render('style'); });
+            b.addEventListener('click', () => {
+                state.filter = b.dataset.tag;
+                state.topic = '全部';
+                render('style');
+            });
         });
         const qEl = document.getElementById('styleQuery');
         if (qEl) {
