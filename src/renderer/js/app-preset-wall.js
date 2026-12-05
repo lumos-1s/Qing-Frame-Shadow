@@ -52,6 +52,82 @@ window.App = Object.assign(window.App || {}, {
     _wallPhotoCache: null,
     _wallPhotoElIds: null,
     _wallPhotoElSeq: 0,
+    // 墙头筛选：只过滤墙上的卡片，不动合成数据（卡片带的仍是原始 preset i）。
+    _wallFilter: null,
+
+    // 墙当前真正要铺的预设。筛选不影响 PRESET_WALL 原始数据，
+    // 所以 wallTileName / enterEditorFromWall 按原始 i 查仍然对得上。
+    wallItems() {
+        const raw = (window.PRESET_WALL && Array.isArray(window.PRESET_WALL.items)) ? window.PRESET_WALL.items : [];
+        const f = this._wallFilter;
+        if (!f) return raw;
+        const q = String(f.q || '').trim().toLowerCase();
+        const tag = f.tag || '';
+        if (!q && !tag && !f.fav && !f.recent) return raw;
+        let favs = [], recent = [];
+        try {
+            if (f.fav && typeof this.getFavorites === 'function') favs = this.getFavorites() || [];
+            if (f.recent && typeof this.getRecent === 'function') recent = this.getRecent() || [];
+        } catch (e) { /* 隐私模式下 localStorage 可能抛错 */ }
+        const key = (s) => String(s || '').replace(/\.json$/i, '');
+        return raw.filter((it) => {
+            if (q && !String(it && it.name || '').toLowerCase().includes(q)
+                && !String(it && it.tag || '').toLowerCase().includes(q)) return false;
+            if (tag && String(it && it.tag || '') !== tag) return false;
+            const name = key(it && it.name);
+            if (f.fav && !favs.some((n) => key(n) === name)) return false;
+            if (f.recent && !recent.some((n) => key(n) === name)) return false;
+            return true;
+        });
+    },
+
+    bindWallFilters() {
+        const $ = (id) => document.getElementById(id);
+        const search = $('pwSearch'), tagSel = $('pwTag'), favBtn = $('pwFav'), recentBtn = $('pwRecent');
+        if (!search || !tagSel) return;
+        const raw = (window.PRESET_WALL && Array.isArray(window.PRESET_WALL.items)) ? window.PRESET_WALL.items : [];
+        const tags = Array.from(new Set(raw.map((it) => it && it.tag).filter(Boolean)))
+            .sort((a, b) => String(a).localeCompare(String(b), 'zh'));
+        for (const t of tags) tagSel.appendChild(new Option(t, t));
+        const apply = () => {
+            const fav = favBtn && favBtn.getAttribute('aria-pressed') === 'true';
+            const recent = recentBtn && recentBtn.getAttribute('aria-pressed') === 'true';
+            this._wallFilter = { q: search.value.trim(), tag: tagSel.value, fav: !!fav, recent: !!recent };
+            const count = $('pwFilterCount');
+            if (count) {
+                const n = this.wallItems().length;
+                count.textContent = (n === raw.length && !this._wallFilter.q && !this._wallFilter.tag
+                    && !fav && !recent) ? '' : `${n} / ${raw.length} 款`;
+            }
+            if (this._wallActive) this.applyWallFilter();
+        };
+        let t = 0;
+        search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(apply, 120); });
+        tagSel.addEventListener('change', apply);
+        if (favBtn) favBtn.addEventListener('click', () => {
+            const on = favBtn.getAttribute('aria-pressed') !== 'true';
+            favBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (on && recentBtn) recentBtn.setAttribute('aria-pressed', 'false');
+            apply();
+        });
+        if (recentBtn) recentBtn.addEventListener('click', () => {
+            const on = recentBtn.getAttribute('aria-pressed') !== 'true';
+            recentBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (on && favBtn) favBtn.setAttribute('aria-pressed', 'false');
+            apply();
+        });
+    },
+
+    // 筛选变化后重铺墙；顺手把平移/选中归零，免得停在已不存在的卡片位置上。
+    applyWallFilter() {
+        this._wallPan = { x: 0, y: 0 };
+        this._wallOffsetX = 0;
+        this._wallOffsetY = 0;
+        this._wallSel = { r: 0, c: 0 };
+        this._wallPhotoToken++;
+        this.renderPresetWall();
+        if (this._wallPhotoMode) this.renderWallPhotoPreviews();
+    },
 
     initPresetWall() {
         if (this._wallBound) return;
@@ -92,6 +168,7 @@ window.App = Object.assign(window.App || {}, {
                 this.setWallMode(btn.dataset.wallMode);
             });
         }
+        this.bindWallFilters();
         this.bindWallZoom();
         // 165Hz 屏才启用“外圈隔帧”；60Hz 屏每帧都更新，否则外圈只有 30Hz，会看出阶梯。
         // 用 3 个 rAF 间隔取中位数，窗口被节流/高负载时测出大间隔就退回全量更新。
@@ -574,8 +651,9 @@ window.App = Object.assign(window.App || {}, {
         // 图片区高度由 tw 推出来，所以 contain 之后四边几乎不留黑边；
         // 名称单独占一条，不会压住封面（封面是「照片+边框」的合成图，压上去就挡内容）。
         const th = Math.round(tw / 1.407) + 36;
-        const data = window.PRESET_WALL;
-        const n = (data && Array.isArray(data.items) && data.items.length) || 87;
+        // 几何按「筛选后」的卡片数算；筛选到 0 时留一个空槽位，避免取模除 0。
+        const items = this.wallItems();
+        const n = items.length || 1;
         const P = 9;
         // 行数跟着预设数量长：固定 10 行时第 91 款预设永远挤不进 9×10 的格位，
         // 墙上就少一款（无限墙取模、有限墙直接跳过），用户以为预设没装上。
@@ -1340,8 +1418,7 @@ window.App = Object.assign(window.App || {}, {
             try { await this._presetsReady; } catch (_) { /* 加载失败就按缺预设处理 */ }
         }
         if (!this._wallPhotoMode || !this._wallActive) return;
-        const data = (typeof window.PRESET_WALL === 'object' && window.PRESET_WALL && Array.isArray(window.PRESET_WALL.items))
-            ? window.PRESET_WALL.items : [];
+        const data = this.wallItems();
         if (!data.length) return;
         const key = this.wallPhotoKey(im);
         if (!this._wallPhotoCache || this._wallPhotoCache.key !== key) {
@@ -1403,12 +1480,9 @@ window.App = Object.assign(window.App || {}, {
     renderPresetWall() {
         const el = this._wallDom;
         if (!el || !el.grid) return;
-        const data = (typeof window.PRESET_WALL === 'object' && window.PRESET_WALL && Array.isArray(window.PRESET_WALL.items))
-            ? window.PRESET_WALL
-            : null;
-        if (!data || !data.items.length) {
-            return;
-        }
+        // 用筛选后的列表铺墙；卡片上的 dataset.idx 仍是原始 preset i，
+        // 所以换封面 / 点击套用按原始 i 查 PRESET_WALL.items 不受影响。
+        const items = this.wallItems();
         const wall = document.createElement('div');
         wall.className = 'pw-wall';
         // 几何按当前视口现算：初始化时墙可能还没显示（clientWidth=0），退到 1400 估一个，
@@ -1419,7 +1493,7 @@ window.App = Object.assign(window.App || {}, {
         const copies = finite ? 1 : 4;
         const cells = {};
         const blocks = [];
-        const n = data.items.length;
+        const n = items.length;
         const makeTile = (r, c, copy, item) => {
             const tile = document.createElement('div');
             tile.className = 'pw-tile';
@@ -1494,7 +1568,8 @@ window.App = Object.assign(window.App || {}, {
                     const slot = r * b.P + c;
                     // 有限墙：槽位就是预设下标，越过最后一个预设的格子留空，不循环
                     if (finite && slot >= n) continue;
-                    const item = data.items[finite ? slot : slot % n];
+                    const item = n ? items[finite ? slot : slot % n] : null;
+                    if (!item) continue;
                     const tile = makeTile(r, c, copy, item);
                     // 初始静态态（远离中心时的小卡状态）；opacity 在内容层上
                     tile.style.transform = 'scale(0.72)';
@@ -1512,6 +1587,12 @@ window.App = Object.assign(window.App || {}, {
             wall.appendChild(block);
         }
         el.grid.replaceChildren(wall);
+        if (!n) {
+            const empty = document.createElement('div');
+            empty.className = 'pw-empty-filter';
+            empty.textContent = '没有匹配的风格，试试清除筛选';
+            el.grid.appendChild(empty);
+        }
         el.wall = wall;
         el.blocks = blocks;
         el.cells = cells;
@@ -1621,13 +1702,13 @@ window.App = Object.assign(window.App || {}, {
     selectWallPreset(name) {
         const el = this._wallDom;
         const b = this._wallBounds;
-        const data = window.PRESET_WALL;
-        if (!el || !el.cells || !b || !data || !Array.isArray(data.items)) return false;
+        const data = this.wallItems();
+        if (!el || !el.cells || !b || !data.length) return false;
         const key = (s) => String(s || '').replace(/\.json$/i, '').trim();
         const want = key(name);
         if (!want) return false;
-        const n = data.items.length;
-        const idx = data.items.findIndex((it) => key(it.name) === want || key(it.preset) === want);
+        const n = data.length;
+        const idx = data.findIndex((it) => key(it.name) === want || key(it.preset) === want);
         if (idx < 0) return false;
         // 90 格按 slot % n 取预设，找第一个正好显示它的槽位
         // 有限墙里槽位就是预设下标，直接落过去

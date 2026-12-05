@@ -96,6 +96,9 @@ contextBridge.exposeInMainWorld('qingframe', {
     externalizeDraft: (draft) => ipcRenderer.invoke('draft-externalize', draft),
     hydrateDraft: (draft) => ipcRenderer.invoke('draft-hydrate', draft),
     clearDraftAssets: () => ipcRenderer.invoke('draft-clear-assets'),
+    // 设置页的本地缓存统计与清理（草稿外置图片 + .qfs 临时文件）
+    getStorageInfo: () => ipcRenderer.invoke('get-storage-info'),
+    clearStorageCache: () => ipcRenderer.invoke('clear-storage-cache'),
     // 更新下载源（空 = GitHub 直连）；清单与校验值始终来自 GitHub
     setUpdateMirror: (url) => ipcRenderer.invoke('set-update-mirror', url),
     readExif: (filePath) => ipcRenderer.invoke('read-exif', filePath),
@@ -131,12 +134,16 @@ contextBridge.exposeInMainWorld('qingframe', {
         ipcRenderer.on('export-progress', l);
         return () => ipcRenderer.removeListener('export-progress', l);
     },
+    // 导出渲染阶段也要在任务栏显示进度（写盘阶段主进程自己会推）
+    setTaskbarProgress: (value) => ipcRenderer.send('taskbar-progress', value),
     // 自定义标题栏窗口控制
     winControls: {
         minimize: () => ipcRenderer.send('win-minimize'),
         toggleMaximize: () => ipcRenderer.send('win-toggle-max'),
         toggleFullScreen: () => ipcRenderer.send('win-toggle-fullscreen'),
         close: () => ipcRenderer.send('win-close'),
+        // Windows 11 Snap Layouts 的等价入口（自绘标题栏拿不到原生飞出菜单）
+        snap: (layout) => ipcRenderer.send('win-snap', layout),
         onMaximizedChange: (cb) => {
             const l = (_e, v) => cb(v);
             ipcRenderer.on('win-maximized', l);

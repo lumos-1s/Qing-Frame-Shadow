@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, nativeImage, clipboard, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, nativeImage, clipboard, Menu, screen, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -144,6 +144,23 @@ const sendExportProgress = (sender, payload) => {
     try {
         if (sender && !sender.isDestroyed()) sender.send('export-progress', payload);
     } catch (_) { /* 窗口关闭 / 渲染进程已退出 */ }
+    // 任务栏进度：用户切到别的窗口时也能看到批量写盘走到哪一步。
+    // 只在最后一张完成时弹通知，单张导出不打扰。
+    try {
+        const win = BrowserWindow.fromWebContents(sender) || BrowserWindow.getAllWindows()[0];
+        if (!win || win.isDestroyed()) return;
+        const total = Number(payload && payload.total) || 0;
+        const done = Number(payload && payload.done) || 0;
+        if (!total) return;
+        if (done >= total) {
+            win.setProgressBar(-1);
+            if (total > 1 && Notification.isSupported()) {
+                new Notification({ title: '清框影', body: `导出完成：${done} 张` }).show();
+            }
+        } else {
+            win.setProgressBar(Math.min(0.99, done / total));
+        }
+    } catch (_) { /* 任务栏集成失败不影响导出本身 */ }
 };
 
 function resolveInside(root, candidate) {
@@ -227,6 +244,70 @@ if (!app.requestSingleInstanceLock()) {
     const GRADE_PRESETS_DIR = path.join(app.getPath('userData'), 'grade-presets');
     const { loadState, saveState, validDir, freeFilePath } = createStateStore(path.join(app.getPath('userData'), 'state.json'));
 
+// ── 窗口状态:记住最后的尺寸/位置/最大化,下次启动原地恢复 ──
+// 侧栏宽度早就持久化了，窗口本身却每次都回到 1400×900，多显示器用户尤其麻烦。
+const WIN_STATE_PATH = path.join(app.getPath('userData'), 'window-state.json');
+const readWindowState = () => {
+    try {
+        const s = JSON.parse(fs.readFileSync(WIN_STATE_PATH, 'utf8'));
+        return s && typeof s === 'object' ? s : null;
+    } catch (e) { return null; }
+};
+const writeWindowState = (win) => {
+    try {
+        if (!win || win.isDestroyed()) return;
+        const maximized = !!win.isMaximized();
+        const b = maximized ? win.getNormalBounds() : win.getBounds();
+        fs.writeFileSync(WIN_STATE_PATH, JSON.stringify({
+            x: b.x, y: b.y, width: b.width, height: b.height, maximized
+        }));
+    } catch (e) { /* 数据目录不可写时退回默认窗口，不影响使用 */ }
+};
+const windowStateOptions = (s) => {
+    const base = { x: 0, y: 0, width: 1400, height: 900 };
+    if (!s) return base;
+    const num = (v, d) => Number.isFinite(Number(v)) ? Number(v) : d;
+    const width = Math.max(1000, num(s.width, base.width));
+    const height = Math.max(640, num(s.height, base.height));
+    const x = num(s.x, base.x), y = num(s.y, base.y);
+    // 显示器拔掉/分辨率变了时别把窗口开到屏幕外：夹回当前工作区。
+    const wa = screen.getDisplayMatching({ x, y, width, height }).workArea;
+    return {
+        x: Math.max(wa.x, Math.min(x, wa.x + wa.width - width)),
+        y: Math.max(wa.y, Math.min(y, wa.y + wa.height - height)),
+        width, height
+    };
+};
+
+// ── Windows 11 贴靠布局：自绘标题栏拿不到原生 Snap 飞出菜单，这里给一组等价按钮 ──
+onIpc('win-snap', (e, layout) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (!w) return;
+    const L = String(layout || '');
+    if (L === 'maximize') { if (w.isMaximized()) w.unmaximize(); else w.maximize(); return; }
+    if (L === 'restore') { w.unmaximize(); return; }
+    if (!['left', 'right', 'top', 'bottom', 'tl', 'tr', 'bl', 'br'].includes(L)) return;
+    if (w.isMaximized()) w.unmaximize();
+    const wa = screen.getDisplayMatching(w.getBounds()).workArea;
+    const hw = wa.width / 2, hh = wa.height / 2;
+    const boxes = {
+        left: [wa.x, wa.y, hw, wa.height], right: [wa.x + hw, wa.y, hw, wa.height],
+        top: [wa.x, wa.y, wa.width, hh], bottom: [wa.x, wa.y + hh, wa.width, hh],
+        tl: [wa.x, wa.y, hw, hh], tr: [wa.x + hw, wa.y, hw, hh],
+        bl: [wa.x, wa.y + hh, hw, hh], br: [wa.x + hw, wa.y + hh, hw, hh]
+    };
+    const b = boxes[L];
+    w.setBounds({ x: Math.round(b[0]), y: Math.round(b[1]), width: Math.round(b[2]), height: Math.round(b[3]) });
+});
+
+// 渲染层在导出渲染阶段也推一次任务栏进度（写盘阶段走 sendExportProgress）。
+onIpc('taskbar-progress', (e, value) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (!w || w.isDestroyed()) return;
+    const v = Number(value);
+    w.setProgressBar(Number.isFinite(v) ? Math.min(1, Math.max(-1, v)) : -1);
+});
+
 // ── 自定义标题栏:窗口控制(最小化/最大化切换/关闭)与最大化状态推送 ──
 onIpc('win-minimize', (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.minimize(); });
 onIpc('win-toggle-max', (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (!w) return; if (w.isMaximized()) w.unmaximize(); else w.maximize(); });
@@ -247,9 +328,9 @@ const wireTitleBar = (win) => {
 };
 
 const createWindow = () => {
+    const savedState = readWindowState();
     const win = new BrowserWindow({
-        width: 1400,
-        height: 900,
+        ...windowStateOptions(savedState),
         minWidth: 1000,
         minHeight: 640,
         title: '清框影 · 照片加框',
@@ -287,6 +368,9 @@ const createWindow = () => {
         return { action: 'deny' };
     });
     wireTitleBar(win);
+    // 关窗/退出前落盘；最大化时存 normalBounds，还原后不会"一开就是全屏大"。
+    win.on('close', () => writeWindowState(win));
+    if (savedState && savedState.maximized) win.maximize();
     win.once('ready-to-show', () => win.show());
     return win;
 };
@@ -1371,6 +1455,21 @@ const DRAFT_ASSET_MAX_BYTES = 64 * 1024 * 1024;
 const DRAFT_ASSET_TOTAL_BYTES = 512 * 1024 * 1024;
 const DRAFT_ASSET_MAX_COUNT = 500;
 const draftAssetsDir = () => path.join(app.getPath('userData'), 'draft-assets');
+// 设置页展示缓存体积用；只读文件，不跟随符号链接，失败按 0 处理。
+const dirStats = (dir) => {
+    let bytes = 0, count = 0;
+    try {
+        const walk = (p) => {
+            for (const ent of fs.readdirSync(p, { withFileTypes: true })) {
+                const f = path.join(p, ent.name);
+                if (ent.isDirectory()) walk(f);
+                else if (ent.isFile()) { bytes += fs.statSync(f).size; count++; }
+            }
+        };
+        if (fs.existsSync(dir)) walk(dir);
+    } catch (e) { /* 忽略 */ }
+    return { bytes, count };
+};
 const assetExt = (mime) => {
     const m = String(mime || '').toLowerCase();
     if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
@@ -1669,6 +1768,21 @@ handleIpc('qfs-cancel-export', (_e, id) => {
 });
 app.on('will-quit', cleanupQfsTmpRoot);
 app.on('will-quit', () => { try { disposeRaw(); } catch (e) { /* 退出阶段忽略 */ } });
+
+// 设置页的「本地缓存」：草稿外置图片 + .qfs 临时文件都是可再生的，给用户一个明确入口。
+handleIpc('get-storage-info', () => {
+    const draft = dirStats(draftAssetsDir());
+    const tmp = dirStats(qfsTmpRoot());
+    return { ok: true, draftBytes: draft.bytes, draftCount: draft.count, tmpBytes: tmp.bytes };
+});
+handleIpc('clear-storage-cache', () => {
+    try {
+        fs.rmSync(draftAssetsDir(), { recursive: true, force: true });
+        fs.mkdirSync(draftAssetsDir(), { recursive: true });
+        cleanupQfsTmpRoot();
+        return { ok: true };
+    } catch (e) { return { ok: false, error: String(e) }; }
+});
 
 handleIpc('export-qfs', async (_e, data) => {
     if (!isTrustedFrame(_e)) return BLOCKED;
@@ -2020,14 +2134,20 @@ handleIpc('pick-export-location', async (_e, payload) => {
     }
     const hint = safeExportName(hintName || 'photo.jpg', 'photo.jpg');
     const def = dir0 ? freeFilePath(dir0, hint) : hint;
+    // 默认过滤器跟随目标扩展名：此前 PNG 恒排第一，导 JPG/WebP 时保存框先显示「PNG 图片」，
+    // 一路回车就会拿到扩展名与内容不一致的文件（save-image-base64 早就修过，这里是对齐）。
+    const hintExt = (hint.match(/\.[a-zA-Z0-9]{1,5}$/) || ['.png'])[0].slice(1).toLowerCase();
+    const allFilters = [
+        { name: 'PNG 图片', extensions: ['png'] },
+        { name: 'JPEG 图片', extensions: ['jpg', 'jpeg'] },
+        { name: 'WebP 图片', extensions: ['webp'] }
+    ];
+    const matchFilter = allFilters.find(f => f.extensions.indexOf(hintExt) >= 0);
+    const filters = matchFilter ? [matchFilter].concat(allFilters.filter(f => f !== matchFilter)) : allFilters;
     const { canceled, filePath } = await dialog.showSaveDialog({
         title: '导出图片',
         defaultPath: def,
-        filters: [
-            { name: 'PNG 图片', extensions: ['png'] },
-            { name: 'JPEG 图片', extensions: ['jpg'] },
-            { name: 'WebP 图片', extensions: ['webp'] }
-        ]
+        filters: filters
     });
     if (canceled || !filePath) return { canceled: true };
     // 用户手敲文件名没带扩展名时,按默认导出格式补全,避免写出无法打开的无后缀文件

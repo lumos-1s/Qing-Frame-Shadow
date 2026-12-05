@@ -758,6 +758,29 @@ window.App = Object.assign(window.App || {}, {
         } catch (e) { this.setStatus('取色失败: ' + e.message); }
     },
 
+    /* ══ 预设视图：列表 / 缩略图网格 ══ */
+    initPresetView() {
+        if (this._presetViewBound) return;
+        this._presetViewBound = true;
+        let grid = false;
+        try { grid = localStorage.getItem('qfs_preset_view') === 'grid'; } catch (e) { /* 隐私模式 */ }
+        const tree = this.dom && this.dom.presetTree;
+        const btn = document.getElementById('btnPresetView');
+        const apply = () => {
+            if (tree) tree.classList.toggle('grid-mode', grid);
+            if (btn) {
+                btn.setAttribute('aria-pressed', grid ? 'true' : 'false');
+                btn.title = grid ? '切回列表视图' : '切换为缩略图网格';
+            }
+        };
+        apply();
+        if (btn) btn.addEventListener('click', () => {
+            grid = !grid;
+            try { localStorage.setItem('qfs_preset_view', grid ? 'grid' : 'list'); } catch (e) { /* 忽略 */ }
+            apply();
+        });
+    },
+
     /* ══ 预设加载 ══ */
     async loadPresets() {
         this.splashStatus('正在加载预设…');
@@ -767,6 +790,7 @@ window.App = Object.assign(window.App || {}, {
         // 早于这里的 restoreLastState 按名字找不到预设，template 也还是 null。
         this._presetsLoaded = true;
         if (typeof this.updateStatsText === 'function') this.updateStatsText();
+        this.initPresetView();
         this.buildTree();
         this.refreshCamLibSelect();
         if (typeof this.restoreLastState === 'function') this.restoreLastState();
@@ -865,8 +889,46 @@ window.App = Object.assign(window.App || {}, {
         this.buildTree(this._searchVal || "");
     },
 
+    // 预设列表的键盘操作：↑↓ 换项、Home/End 跳首尾、Enter/空格套用。
+    // 桌面工具里鼠标流之外必须能只用键盘走完「搜索 → 选框 → 套用」。
+    onPresetTreeKey(e) {
+        const tree = this.dom.presetTree;
+        if (!tree) return;
+        const items = Array.from(tree.querySelectorAll('.preset-item'));
+        if (!items.length) return;
+        const cur = (e.target instanceof Element && e.target.closest) ? e.target.closest('.preset-item') : null;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            let i = cur ? items.indexOf(cur) : -1;
+            if (e.key === 'Home') i = 0;
+            else if (e.key === 'End') i = items.length - 1;
+            else i = i < 0 ? 0 : (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+            const next = items[i];
+            next.focus();
+            try { next.scrollIntoView({ block: 'nearest' }); } catch (_) { /* 老 WebView */ }
+            return;
+        }
+        if ((e.key === 'Enter' || e.key === ' ') && cur && !(e.target.closest && e.target.closest('.preset-fav'))) {
+            e.preventDefault();
+            cur.click();
+            // 应用后列表可能重建，下一帧把焦点交还给当前项
+            requestAnimationFrame(() => {
+                const t = this.dom.presetTree;
+                if (!t) return;
+                const active = t.querySelector('.preset-item.active') || t.querySelector('.preset-item');
+                if (active) active.focus();
+            });
+        }
+    },
+
     buildTree(filter) {
         const tree = this.dom.presetTree;
+        // 键盘导航只绑一次：tree 本身不会被替换，只是 innerHTML 重写。
+        if (!tree._qfsNavBound) {
+            tree._qfsNavBound = true;
+            tree.setAttribute('role', 'listbox');
+            tree.addEventListener('keydown', (e) => this.onPresetTreeKey(e));
+        }
         // 行马上要被整片换掉，预览态先还原，避免临时模板留在画布上。
         if (this._presetHover) this._endPresetHover();
         tree.innerHTML = '';
@@ -876,7 +938,7 @@ window.App = Object.assign(window.App || {}, {
         const recent = this.getRecent();
         // 分组大标题的显示顺序:不在这里的 tag 会被排到最末尾(99 位),所以新加预设分类时必须登记。
         // 「光影 / 水印」是优先入口,固定置顶;其余保持原有顺序。
-        const DEFAULT_ORDER = ['光影', '水印', '票根', '邮票', '个性', '潮流', '高级感', '艺术', '极简', '胶片', '质感', '手作', '复古', '杂志', '氛围'];
+        const DEFAULT_ORDER = ['光影', '水印', '票根', '邮票', '个性', '潮流', '高级感', '艺术', '极简', '胶片', '质感', '手作', '复古', '杂志', '氛围', '工作室'];
         // 分组可拖拽排序:用户自定义顺序存 localStorage,未收录的新分类按默认顺序补尾
         let order = this._loadGroupOrder();
         if (!order || !order.length) order = DEFAULT_ORDER.slice();
@@ -903,7 +965,8 @@ window.App = Object.assign(window.App || {}, {
             比例: ['M5 2.5v8.5h8.5', 'M2.5 5h8.5v8.5'],
             收藏: ['M8 2.6l1.7 3.5 3.8.5-2.8 2.7.7 3.8L8 11.3l-3.4 1.8.7-3.8L2.5 6.6l3.8-.5z'],
             最近使用: ['M8 3a5 5 0 1 0 0 10A5 5 0 1 0 8 3z', 'M8 5.2V8l2 1.4'],
-            其他: ['M3.5 3.5h9v9h-9z']
+            其他: ['M3.5 3.5h9v9h-9z'],
+            工作室: ['M3 5.2 8 2.6l5 2.6v5.6L8 13.4 3 10.8z', 'M3 5.2 8 7.8l5-2.6M8 7.8v5.6']
         };
         const SVG_NS = 'http://www.w3.org/2000/svg';
         const makeGroupIcon = (key) => {
@@ -965,6 +1028,9 @@ window.App = Object.assign(window.App || {}, {
             const item = document.createElement('div');
             item.className = 'preset-item' + (p.templateName === curName ? ' active' : '');
             item.dataset.name = p.templateName;
+            item.tabIndex = 0;
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-selected', p.templateName === curName ? 'true' : 'false');
             const thumb = document.createElement('span');
             thumb.className = 'preset-thumb';
             const cover = coverFor(p.templateName);
@@ -1168,9 +1234,16 @@ window.App = Object.assign(window.App || {}, {
     // 之前墙和侧栏各写一套分支，才会出现「墙选了、导入没了」这种不一致。
     applyPresetToCurrent(preset) {
         if (!preset) return false;
+        if (preset.puzzle && preset.puzzle.layout === 'flow') {
+            const min = Math.max(8, Math.min(120, Math.round(Number(preset.puzzle.flowMinPhotos) || 20)));
+            const have = (this.images || []).length;
+            if (have < min) {
+                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${have} 张；先多导入一些再套用`);
+                return false;
+            }
+        }
         if (this.images && this.images.length) {
-            this.selectPreset(preset);
-            return true;
+            return this.selectPreset(preset) !== false;
         }
         this.pendingPreset = JSON.parse(JSON.stringify(preset));
         this.template = JSON.parse(JSON.stringify(preset));
@@ -1191,11 +1264,12 @@ window.App = Object.assign(window.App || {}, {
 
     selectPreset(p, itemEl) {
         this.pushUndo();
-        this.applyPreset(p);
+        if (this.applyPreset(p) === false) return false;
         this.pushRecent(p.templateName);
         document.querySelectorAll('.preset-item').forEach(el => el.classList.remove('active'));
         if (itemEl) itemEl.classList.add('active');
         this.buildTree(this._searchVal || '');
+        return true;
     },
 
     // 应用预设 = 换「边框方案」,不是换整张图。
@@ -1266,15 +1340,41 @@ window.App = Object.assign(window.App || {}, {
     },
 
     applyPreset(p) {
+        if (p && p.puzzle && p.puzzle.layout === 'flow') {
+            const min = Math.max(8, Math.min(120, Math.round(Number(p.puzzle.flowMinPhotos) || 20)));
+            const have = (this.images || []).length;
+            if (have < min) {
+                this.setStatus(`年度照片墙至少需要 ${min} 张照片，当前 ${have} 张；先多导入一些再套用`);
+                return false;
+            }
+        }
         const next = this.mergePreset(this.template, p);
         this.template = next;
         this.normalizeTemplate();
+        // 照片墙预设不固化格子坐标：套用时按当前胶片条照片实时排版并铺满。
+        if (next.puzzle && next.puzzle.layout === 'flow') {
+            const pk = next.puzzle;
+            if (!pk.flowCount) pk.flowCount = 72;
+            if (!pk.flowCols) pk.flowCols = 10;
+            if (!pk.flowMinPhotos) pk.flowMinPhotos = 8;
+            if (!pk.canvasRatio || pk.canvasRatio === 'auto') pk.canvasRatio = '16:9';
+            if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+            if (this.rebuildFlowRects(pk)) {
+                this.ensurePuzzleSlotsCount(pk);
+                if (this.images && this.images.length) {
+                    for (let i = 0; i < this.puzzleSlotCount('flow'); i++) {
+                        pk.slots[i] = { imageIndex: i, zoom: 100, offsetX: 0, offsetY: 0 };
+                    }
+                }
+            }
+        }
         if (typeof this._onTemplateChanged === 'function') this._onTemplateChanged();
         this.saveCurrentTemplate();
         this.refreshUI();
         // 换模板必须重新适配;苹果信息卡的"只变高不 fit"豁免不能把换模板也吃掉
         this._forceFitNext = true;
         this.scheduleRender(true);
+        return true;
     },
 
     /* ══ 悬停预览：鼠标停一下就套上边框，移开还原，点击才真正应用 ══

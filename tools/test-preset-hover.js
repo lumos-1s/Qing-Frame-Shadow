@@ -99,6 +99,9 @@ async function main() {
         A.images = [im]; A.image = im; A.currentIdx = 0; A.selectedIdx = [0]; A.batchSel = [];
         A.imageTemplates = new Map();
         A.template = A.defaultTemplate(); A.setTpl(im, A.template); A.updateEmptyState();
+        // 上一个用例可能停在调色页（左栏切到调色预设），这里显式回到素材库再量行高，
+        // 否则量到的是隐藏节点（0px），跟产品布局无关。
+        if (typeof A.setSideMode === 'function') A.setSideMode('border', { activateTab: false });
         A.buildTree('');
         await A.flushRender();
         return { presets: (A.presets || []).length, rows: document.querySelectorAll('#presetTree .preset-item').length };

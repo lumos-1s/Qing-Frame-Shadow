@@ -1492,6 +1492,8 @@ input[type=range].fine-tuning::-webkit-slider-thumb {
 /* 白平衡两根轴给渐变轨道：左冷右暖 / 左绿右品红，拖到哪一眼能看懂 */
 #panel-grade .rng-temp { --rng-bg: linear-gradient(90deg, #4d7fd6, var(--track) 50%, #e2b45a); }
 #panel-grade .rng-tint { --rng-bg: linear-gradient(90deg, #4fbf85, var(--track) 50%, #d078c6); }
+/* 对比度：左软右硬，轨道渐变把方向直接画出来，免得凭手感猜 */
+#panel-grade .rng-con { --rng-bg: linear-gradient(90deg, #707981, var(--track) 50%, #e8e2d2); }
 /* 饱和类也上渐变：左端去色、中点回到中性、右端加艳 */
 #panel-grade .rng-vib { --rng-bg: linear-gradient(90deg, #6b7d78, var(--track) 50%, #d9a14b); }
 #panel-grade .rng-sat { --rng-bg: linear-gradient(90deg, #7d8581, var(--track) 50%, #e0524a); }
@@ -4408,3 +4410,93 @@ input.pw-zoom-range:hover::-webkit-slider-thumb { background: #f2ddab; }
     display: inline-block; width: 11px; height: 11px; border-radius: 3px;
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .18);
 }
+
+/* ── 桌面端补强：多选同步入口 / 风格墙筛选 / 贴靠菜单 / 跟随系统 ── */
+.tbtn.sync-top[hidden] { display: none; }
+.tbtn.sync-top { color: var(--primary-text); border-color: var(--primary); }
+
+.st-selected { color: var(--primary-text); font-weight: 600; }
+.st-selected[hidden] { display: none; }
+
+.storage-actions { display: flex; flex-wrap: wrap; margin-top: calc(8px * var(--font-scale)); }
+
+/* 预设列表 / 网格：网格视图把缩略图放大到 64px，找风格靠看不靠读名字 */
+.preset-tree.grid-mode .preset-group.open {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: calc(6px * var(--font-scale));
+}
+.preset-tree.grid-mode .group-name { grid-column: 1 / -1; }
+.preset-tree.grid-mode .preset-item {
+    flex-direction: column; align-items: stretch; gap: calc(4px * var(--font-scale));
+    padding: calc(5px * var(--font-scale)); border: 1px solid var(--border);
+}
+.preset-tree.grid-mode .preset-item .preset-thumb { width: 100%; height: 64px; }
+.preset-tree.grid-mode .preset-name {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: var(--fs-11);
+}
+.preset-tree.grid-mode .preset-item .preset-fav { margin-left: 0; align-self: flex-end; }
+
+/* 胶片条拖拽排序的反馈 */
+.thumb-strip.dragging .thumb-item { opacity: .55; }
+.thumb-item.dragging { opacity: .9; }
+.thumb-item.drag-over { outline: 2px solid var(--primary); outline-offset: 1px; }
+
+/* 风格墙筛选条：墙头是整块拖拽区，控件必须单独声明 no-drag */
+.pw-filter {
+    display: flex; align-items: center; flex-wrap: wrap;
+    gap: calc(6px * var(--font-scale));
+    -webkit-app-region: no-drag;
+    min-width: 0;
+}
+.pw-search, .pw-tag-select {
+    height: calc(26px * var(--font-scale));
+    border: 1px solid rgba(220, 186, 121, .28); border-radius: var(--r-s);
+    background: rgba(20, 23, 22, .72); color: var(--brand-gold-ink);
+    font-size: var(--fs-11); font-family: inherit;
+    padding: 0 calc(8px * var(--font-scale)); outline: none;
+}
+.pw-search { width: calc(176px * var(--font-scale)); }
+.pw-tag-select { max-width: calc(132px * var(--font-scale)); }
+.pw-search::placeholder { color: rgba(232, 236, 241, .42); }
+.pw-search:focus, .pw-tag-select:focus { border-color: rgba(220, 186, 121, .72); }
+.pw-filter-btn {
+    height: calc(26px * var(--font-scale)); padding: 0 calc(10px * var(--font-scale));
+    border: 1px solid rgba(220, 186, 121, .28); border-radius: var(--r-s);
+    background: transparent; color: rgba(232, 236, 241, .72);
+    font-size: var(--fs-11); font-family: inherit; cursor: pointer;
+}
+.pw-filter-btn:hover, .pw-filter-btn[aria-pressed="true"] {
+    border-color: rgba(220, 186, 121, .62);
+    background: rgba(220, 186, 121, .17); color: var(--brand-gold-ink);
+}
+.pw-filter-count { font-size: var(--fs-10); color: rgba(232, 236, 241, .5); white-space: nowrap; }
+.pw-skip.is-primary {
+    border-color: rgba(220, 186, 121, .7);
+    background: rgba(220, 186, 121, .9); color: #1a1610; font-weight: 600;
+}
+.pw-skip.is-primary:hover { background: #f0dba8; }
+.pw-empty-filter {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    font-size: var(--fs-13); color: var(--text-3); pointer-events: none;
+}
+
+/* 贴靠布局菜单：9 宫格，悬停最大化按钮弹出 */
+.snap-menu {
+    /* 刻意不带 .ctx-menu：右键菜单用例按 .ctx-menu button 取菜单项，
+       贴靠菜单混进去会被当成多出来的一堆「删除/同步」项。 */
+    position: fixed; z-index: 100001; min-width: 0;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px;
+    padding: calc(6px * var(--font-scale));
+    background: var(--pool-bg); border: 1px solid var(--pool-border);
+    border-radius: 6px; box-shadow: 0 4px 16px rgba(0,0,0,.45);
+}
+.snap-menu[hidden] { display: none; }
+.snap-menu button {
+    min-width: calc(52px * var(--font-scale));
+    padding: calc(7px * var(--font-scale)) calc(6px * var(--font-scale));
+    border: 1px solid var(--border); border-radius: var(--r-xs);
+    background: var(--surface-alt); color: var(--text-2);
+    font: inherit; font-size: var(--fs-11); text-align: center; cursor: pointer;
+}
+.snap-menu button:hover { border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
