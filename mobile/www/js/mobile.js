@@ -5205,7 +5205,9 @@
                 hideProgress();
                 if (d && d.ok) hint(d.mode === 'browser'
                     ? '已打开发布页，请手动下载安装' : '已交给系统安装器，请确认安装');
-                else hint('更新失败：' + ((d && d.error) || '未知错误'), 4800);
+                else hint(d && d.fallback
+                    ? ((d && d.error) || '安装包暂未上架，已打开发布页')
+                    : '更新失败：' + ((d && d.error) || '未知错误'), 4800);
             } });
             else acts.push({ label: '打开 Releases', primary: true, onClick: () => {
                 window.qfsNative.openExternal(r.url);

@@ -45,6 +45,16 @@ if (manifest.published === true && !/^[0-9a-f]{128}$/i.test(sha)) {
 if (manifest.published !== undefined && typeof manifest.published !== 'boolean') {
     fail('version.json published 必须是布尔值');
 }
+// 固定 tag 直链：/releases/latest/ 会被桌面发版顶走，导致手机更新 404。
+const apkUrl = String(manifest.apkUrl || '');
+if (!apkUrl) fail('version.json 缺少 apkUrl');
+if (/\/releases\/latest\//i.test(apkUrl)) {
+    fail('version.json apkUrl 不能用 /releases/latest/（会被桌面发版顶掉），请用固定 tag 直链');
+}
+const wantApk = `https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/mobile-v${appVersion}/qingframe-mobile.apk`;
+if (apkUrl !== wantApk) {
+    fail(`version.json apkUrl 必须指向固定 tag mobile-v${appVersion}：${wantApk}`);
+}
 if (bundledText) {
     let bundled = {};
     try { bundled = JSON.parse(bundledText); }

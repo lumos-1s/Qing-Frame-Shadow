@@ -738,6 +738,42 @@ app.whenReady().then(async () => {
         && !pendingUi.acts.includes('更新'),
         '待发布时展示「即将发布」且不出现更新按钮', JSON.stringify(pendingUi));
 
+    // A 方案：APK 走固定 tag 直链，绝不退回 /releases/latest/（会被桌面发版顶掉）
+    const fixed = await win.webContents.executeJavaScript(`(async () => {
+        const urlFor = window.__qfApkUrlFor;
+        const missing = window.__qfIsMissingApkError;
+        const pure = {
+            v: urlFor('0.1.7'),
+            vv: urlFor('v0.1.7'),
+            bad: urlFor(''),
+            e404: missing('HTTP 404'),
+            e403: missing('HTTP 403'),
+            eSha: missing('SHA-512 mismatch')
+        };
+        // 清单没写 apkUrl 时，checkUpdate 必须自己拼固定 tag 直链
+        const oldFetch = window.__qfSetVersionFetch(async () => ({
+            version: '9.9.9', versionCode: 99, sha512: 'a'.repeat(128),
+            published: true, url: 'https://example.com'
+        }));
+        const r = await window.qfsNative.checkUpdate();
+        window.__qfSetVersionFetch(oldFetch);
+        return { pure, apkUrl: r.apkUrl };
+    })()`);
+    const wantApk = 'https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/mobile-v0.1.7/qingframe-mobile.apk';
+    check(fixed.pure.v === wantApk && fixed.pure.vv === wantApk && fixed.pure.bad === '',
+        '固定 tag 直链按版本号生成且不依赖 latest',
+        JSON.stringify({ v: fixed.pure.v, bad: fixed.pure.bad }));
+    check(fixed.pure.e404 && fixed.pure.e403 && !fixed.pure.eSha,
+        '404/403 识别为「包未上架」，SHA 校验失败不误判',
+        JSON.stringify({ e404: fixed.pure.e404, e403: fixed.pure.e403, eSha: fixed.pure.eSha }));
+    const wantApkMissing = 'https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/mobile-v9.9.9/qingframe-mobile.apk';
+    check(fixed.apkUrl === wantApkMissing,
+        '清单缺 apkUrl 时按清单版本自动拼固定 tag 直链', JSON.stringify({ apkUrl: fixed.apkUrl }));
+    const verManifest = JSON.parse(read('mobile/version.json') || '{}');
+    check(/\/releases\/download\/mobile-v/.test(String(verManifest.apkUrl || ''))
+        && !/\/releases\/latest\//.test(String(verManifest.apkUrl || '')),
+        '发布清单 apkUrl 指向固定 tag', String(verManifest.apkUrl || ''));
+
     // 导入未结束时点导出，不能并发踩画布
     const busyGuard = await win.webContents.executeJavaScript(`(async () => {
         const wait = (ms) => new Promise(r => setTimeout(r, ms));

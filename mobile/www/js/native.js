@@ -486,6 +486,20 @@
     /* ── 检查更新：只有用户主动点才联网，不自动查、不下载、不上传任何本机数据 ── */
     const UPDATE_URL = 'https://raw.githubusercontent.com/lumos-1s/Qing-Frame-Shadow/main/mobile/version.json';
     const RELEASE_URL = 'https://github.com/lumos-1s/Qing-Frame-Shadow/releases';
+    const REPO_SLUG = 'lumos-1s/Qing-Frame-Shadow';
+    // 手机版走独立 tag（mobile-v0.1.7），不再用 releases/latest——latest 是移动靶，
+    // 桌面每发一版都会把它顶走，APK 就会 404。固定 tag 与桌面发版彻底解耦。
+    const MOBILE_TAG_PREFIX = 'mobile-v';
+    function apkUrlFor(version) {
+        const v = String(version || '').replace(/^v/, '').trim();
+        if (!/^\d+(\.\d+){0,3}$/.test(v)) return '';
+        return `https://github.com/${REPO_SLUG}/releases/download/${MOBILE_TAG_PREFIX}${v}/qingframe-mobile.apk`;
+    }
+    // 安装包没上架时原生插件抛的是 "HTTP 404/403/410"；SHA 校验失败是另一类错误，
+    // 不能混为一谈——前者该引导去发布页，后者说明包坏了、重下也没用。
+    function isMissingApkError(msg) {
+        return /\bHTTP\s*(403|404|410)\b/i.test(String(msg || ''));
+    }
     // 兜底版本号：正常原生环境优先用 QfsAppUpdate.getVersion() 读 APK 的真实版本，
     // 避免 build.gradle 改了版本而 JS 常量没跟上，导致「检查更新」永远说已是最新。
     const APP_VERSION = '0.1.7';
@@ -547,7 +561,8 @@
             if (!/^\d+(\.\d+){0,3}/.test(latest)) throw new Error('版本信息缺少有效的 version');
             const latestCode = Number(info.versionCode) || 0;
             const cmp = compareVer(latest, cur.name);
-            const apkUrl = String(info.apkUrl || '');
+            // 清单没写 apkUrl 时按版本号拼固定 tag 直链，绝不退回 /releases/latest/。
+            const apkUrl = String(info.apkUrl || apkUrlFor(latest));
             const sha512 = String(info.sha512 || '').trim();
             // 版本号更高，或版本号相同但版本码更大（避免改了包却忘改版本号）
             const newer = cmp > 0 || (cmp === 0 && latestCode > cur.code);
@@ -576,6 +591,8 @@
     // fetch 替换器让用例能注入任意清单走完 checkUpdate 全链路，返回旧函数便于还原。
     window.__qfVersionPublished = versionPublished;
     window.__qfSetVersionFetch = (fn) => { const old = httpGetJson; httpGetJson = fn; return old; };
+    window.__qfApkUrlFor = apkUrlFor;
+    window.__qfIsMissingApkError = isMissingApkError;
     // 下载并校验安装：原生 Android 插件做 SHA-512 校验再交给系统安装器；
     // 浏览器调试和 iOS 都没有 APK 安装器，直接打开发布页。
     async function downloadUpdate(info) {
@@ -600,7 +617,16 @@
             await Updater.install({ uri: r.uri });
             return { ok: true, mode: 'native' };
         } catch (e) {
-            return { ok: false, error: String((e && e.message) || e) };
+            const msg = String((e && e.message) || e);
+            // 包还没传：别把裸 "HTTP 404" 甩给用户，直接把人送到发布页。
+            if (isMissingApkError(msg)) {
+                const opened = openExternal(String((info && info.url) || RELEASE_URL));
+                return {
+                    ok: false, fallback: !!opened,
+                    error: opened ? '安装包暂未上架，已打开发布页' : '安装包暂未上架，请稍后再试'
+                };
+            }
+            return { ok: false, error: msg };
         }
     }
     function openExternal(url) {
