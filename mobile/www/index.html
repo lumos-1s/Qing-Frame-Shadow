@@ -26,6 +26,7 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="5" width="16.8" height="14" rx="2"/><path d="M12 5v14"/></svg>
       </button>
       <button id="btnPick" class="icon-btn" aria-label="导入照片" title="导入照片">＋</button>
+      <button id="btnHdrMore" class="icon-btn" type="button" aria-label="更多工具" title="更多工具">⋯</button>
       <button id="btnSettings" class="icon-btn" aria-label="我的" title="我的">◍</button>
       <button id="btnExport" class="export-btn" type="button" title="短按：直接存相册 · 长按：导出设置">导出</button>
     </div>
@@ -75,6 +76,10 @@
       <canvas id="maskOverlay" hidden aria-hidden="true"></canvas>
       <button id="btnGrid" class="grid-toggle" type="button" aria-label="构图参考线" title="构图参考线" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.6"/><path d="M9.33 4v16M14.67 4v16M4 9.33h16M4 14.67h16"/></svg>
+      </button>
+      <!-- 图层抽屉：画布左下角一个入口，点开在底部列出所有可编辑图层 -->
+      <button id="btnLayerDrawer" class="layer-fab" type="button" aria-label="图层" title="图层" hidden>
+        <span class="layer-fab-ico" aria-hidden="true">▤</span><span>图层</span><b id="layerFabCount">0</b>
       </button>
       <!-- EXIF 浮标已经挪进顶栏：画布上放浮动按钮只会压在照片上 -->
       <!-- 自由裁剪：框只覆盖照片本身（进裁剪时画布切成「只画照片」），
@@ -128,6 +133,18 @@
 
     <button id="panelGrip" type="button" aria-label="展开或收起面板"><span></span></button>
     <section id="panel" aria-live="polite"></section>
+
+    <!-- 图层抽屉：遮罩 + 底部卡片；内容由 renderLayerDrawer() 生成 -->
+    <div id="layerDrawer" class="layer-drawer" hidden>
+      <div class="layer-drawer-mask" data-layer-drawer-close></div>
+      <section class="layer-drawer-card" role="dialog" aria-modal="true" aria-labelledby="layerDrawerTitle">
+        <header class="layer-drawer-head">
+          <h2 id="layerDrawerTitle">图层</h2>
+          <button type="button" class="layer-drawer-done" data-layer-drawer-close>完成</button>
+        </header>
+        <div id="layerDrawerBody" class="layer-drawer-body"></div>
+      </section>
+    </div>
   </main>
 
   <!-- ── 设计室：我的模板 / 调色 / 照片库 ──────────────────────── -->
@@ -387,6 +404,7 @@
 <script src="js/style-params.js"></script>
 <script src="js/app-ai-layers.js"></script>
 <script src="js/color-binding.js"></script>
+<script src="js/color-schemes.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/engine-styles.js"></script>
 <script type="module" src="js/raw-bridge.js"></script>

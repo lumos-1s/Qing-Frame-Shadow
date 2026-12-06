@@ -109,6 +109,13 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 #app[data-page="edit"]:not(.has-strip) #hdrThumb { display: none; }
 #app:not([data-page="edit"]) #exifTopBtn,
 #app:not([data-page="edit"]) #btnSplitCompare { display: none; }
+/* 编辑页顶栏只留高频入口：返回 / 标题 / 拍摄参数 / ＋ / 更多 / 导出。
+   分屏对比、构图参考线、复位预览都收进「更多」，画布上的参考线浮标也一并收起。 */
+#app[data-page="edit"] #btnSplitCompare,
+#app[data-page="edit"] #hdrThumb,
+#app[data-page="edit"] #btnGrid { display: none; }
+#app:not([data-page="edit"]) #btnHdrMore { display: none; }
+#btnHdrMore { position: relative; font-size: 20px; letter-spacing: 1px; }
 #app[data-page="mine"] #hdrThumb,
 #app[data-page="mine"] #btnUndo,
 #app[data-page="mine"] #btnRedo,
@@ -414,6 +421,66 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .grid-toggle.on { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 #stage.cropping .grid-toggle { display: none; }
 
+/* 图层入口：画布左下角，和右下角撤销/重做分居两侧 */
+.layer-fab {
+  position: absolute; left: 10px; bottom: 10px; z-index: 7;
+  height: 44px; padding: 0 12px 0 10px; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border-strong); border-radius: 12px;
+  background: rgba(19, 21, 19, .86);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  color: var(--text-2); font-size: 12px;
+}
+.layer-fab[hidden] { display: none; }
+#stage.cropping .layer-fab { display: none; }
+.layer-fab:active { background: var(--surface-alt); color: var(--text); }
+.layer-fab-ico { font-size: 15px; line-height: 1; }
+.layer-fab b {
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-3); color: var(--text); font-size: 10px; font-weight: 600;
+}
+
+/* 图层抽屉：底部弹层，内容复用统一图层清单 */
+.layer-drawer { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; }
+.layer-drawer[hidden] { display: none; }
+.layer-drawer-mask { position: absolute; inset: 0; background: rgba(0, 0, 0, .58); }
+.layer-drawer-card {
+  position: relative; width: 100%; max-height: 72dvh;
+  display: flex; flex-direction: column;
+  background: var(--bg); border-radius: 18px 18px 0 0;
+  padding: 14px 16px calc(16px + var(--safe-bottom));
+  box-shadow: 0 -14px 40px rgba(0, 0, 0, .5);
+}
+.layer-drawer-head {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--border);
+}
+.layer-drawer-head h2 { flex: 1 1 auto; margin: 0; font-size: 15px; font-weight: 500; letter-spacing: -.2px; }
+.layer-drawer-done {
+  min-height: 44px; padding: 0 16px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-alt); color: var(--text); font-size: 13px;
+}
+.layer-drawer-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-top: 12px; }
+
+/* 本机 Logo 池：批量导入后按网格展示，点缩略图加到画面 */
+.logo-pool {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+  max-height: 220px; overflow-y: auto; padding: 4px 0;
+}
+.logo-pool-item {
+  aspect-ratio: 1; min-width: 0; padding: 6px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background-color: #b8b8b8;
+  background-image: repeating-conic-gradient(#e4e4e4 0% 25%, #b8b8b8 0% 50%);
+  background-size: 12px 12px;
+  display: flex; align-items: center; justify-content: center;
+}
+.logo-pool-item img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.logo-pool-item:active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+@media (max-width: 359px) {
+  .logo-pool { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
 /* 顶栏 EXIF：画布上不放浮动按钮（会压照片），这里用文字小胶囊 + 角标 */
 .exif-top {
   position: relative; width: 50px; padding: 0; gap: 0;
@@ -587,26 +654,148 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 }
 /* 统一图层清单：边框/文字/Logo/贴纸共用一套选中与操作 */
 .layer-group { border-bottom: 1px solid var(--border); }
-.layer-list { display: flex; flex-direction: column; gap: 4px; }
+.layer-tools {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 4px 0 8px;
+}
+.layer-tool {
+  min-height: 36px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-2); font-size: 12px;
+}
+.layer-tool.on { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.layer-tool.danger { color: var(--danger); }
+.layer-selcount { font-size: 11px; color: var(--text-3); }
+/* 触屏检查器：选中单个图层后直接改几何，不必再切「文字 / 元素」子页 */
+.layer-insp {
+  margin: 0 0 10px; padding: 10px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface);
+}
+.layer-insp-head { display: flex; align-items: center; gap: 8px; }
+.layer-insp-title {
+  flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.layer-insp-title small {
+  display: block; font-size: 10px; color: var(--text-4); font-weight: 400;
+}
+.layer-insp-center {
+  flex: 0 0 auto; min-height: 44px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-alt);
+  color: var(--text-2); font-size: 12px;
+}
+.layer-insp-acts {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px;
+}
+.layer-insp-acts button {
+  min-height: 44px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface-alt); color: var(--text); font-size: 12px;
+}
+.layer-insp-acts button.danger { color: var(--danger); }
+.layer-insp-acts button:active, .layer-insp-center:active {
+  background: var(--primary-soft); border-color: var(--primary); color: var(--primary);
+}
+.layer-insp-note { margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.layer-insp-row { display: flex; align-items: center; gap: 8px; min-height: 46px; }
+.layer-insp-row + .layer-insp-row { border-top: 1px solid var(--border); }
+.layer-insp-label { flex: 0 0 34px; font-size: 11.5px; color: var(--text-3); }
+.layer-insp-row input[type="range"] { flex: 1 1 auto; min-width: 0; }
+.layer-insp-row output {
+  flex: 0 0 44px; text-align: right; font-size: 12px; color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.layer-nudge {
+  flex: 1 1 0; display: flex; align-items: center; min-width: 0;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface-alt); overflow: hidden;
+}
+.layer-nudge button {
+  flex: 0 0 44px; height: 44px; padding: 0; border: none;
+  background: transparent; color: var(--text); font-size: 17px; touch-action: none;
+}
+.layer-nudge button:active { background: var(--primary-soft); color: var(--primary); }
+.layer-nudge input {
+  flex: 1 1 auto; width: 100%; min-width: 0; height: 44px; padding: 0 2px;
+  border: none; background: transparent; color: var(--text);
+  font: inherit; font-size: 12px; text-align: center; -moz-appearance: textfield;
+}
+.layer-nudge input::-webkit-outer-spin-button,
+.layer-nudge input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.layer-insp.locked .layer-insp-row { opacity: .45; }
+/* 320~359px 的老机型：两组 X/Y 并排会把数字挤没，改成上下两行。 */
+@media (max-width: 359px) {
+  .layer-insp-pos { flex-wrap: wrap; padding: 6px 0; }
+  .layer-insp-pos .layer-insp-label { flex: 0 0 100%; }
+  .layer-insp-pos .layer-nudge { flex: 1 1 100%; }
+}
+.layer-list { display: flex; flex-direction: column; gap: 6px; }
 .layer-row {
-  display: flex; align-items: center; gap: 6px; min-height: 40px;
-  padding: 4px 6px; border-radius: var(--r-sm); background: var(--surface-alt);
+  position: relative; display: flex; align-items: center; gap: 5px; min-height: 52px;
+  padding: 5px 6px; border-radius: 12px; background: var(--surface-alt);
+  transition: background .15s, box-shadow .15s, opacity .15s;
 }
 .layer-row.active { background: var(--primary-soft); box-shadow: inset 0 0 0 1px var(--primary); }
-.layer-eye, .layer-act {
-  flex: 0 0 auto; min-width: 30px; min-height: 32px; padding: 0;
-  border: none; background: transparent; color: var(--text-2); font-size: 15px;
+.layer-row.locked .layer-name { opacity: .55; }
+.layer-row.layer-dragging { opacity: .28; }
+.layer-row.layer-drop { box-shadow: inset 0 2px 0 var(--primary); }
+.layer-drag {
+  flex: 0 0 auto; width: 32px; height: 44px; padding: 0; border: none;
+  background: transparent; color: var(--text-4); font-size: 19px;
+  touch-action: none; cursor: grab;
 }
-.layer-eye.off { opacity: .35; }
-.layer-act:disabled { opacity: .2; }
-.layer-del { color: var(--danger); }
+.layer-drag:disabled { opacity: .18; }
+.layer-thumb {
+  flex: 0 0 auto; width: 36px; height: 36px; border-radius: 9px;
+  border: 1px solid var(--border); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background-color: #b8b8b8;
+  background-image: repeating-conic-gradient(#e4e4e4 0% 25%, #b8b8b8 0% 50%);
+  background-size: 12px 12px;
+}
+.layer-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.layer-thumb-text { font-size: 17px; font-weight: 600; background: var(--surface); }
+.layer-thumb-border { font-size: 18px; color: var(--text-2); background: var(--surface); }
+.layer-thumb-empty { color: var(--text-4); font-size: 16px; }
 .layer-name {
-  flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--text);
+  flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .layer-name small {
   display: block; font-size: 10px; color: var(--text-4); font-weight: 400;
 }
+.layer-eye, .layer-lock, .layer-more {
+  flex: 0 0 auto; width: 38px; height: 44px; padding: 0;
+  border: none; background: transparent; color: var(--text-2); font-size: 15px;
+}
+.layer-lock { font-size: 13px; opacity: .5; }
+.layer-lock.on { opacity: 1; }
+.layer-eye.off { opacity: .35; }
+.layer-more { font-size: 19px; color: var(--text-3); }
+.layer-sep {
+  margin: 8px 2px 0; font-size: 10.5px; letter-spacing: .08em; color: var(--text-4);
+}
+.layer-align {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px;
+}
+.layer-align button {
+  min-height: 38px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text-2); font-size: 11.5px;
+}
+.layer-align button:active {
+  background: var(--primary-soft); border-color: var(--primary); color: var(--primary);
+}
+.layer-ghost {
+  position: fixed; z-index: 9999; pointer-events: none;
+  border-radius: 12px; background: var(--surface);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, .35); opacity: .96;
+}
+.layer-menu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.layer-menu-grid button {
+  min-height: 44px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: 12.5px;
+}
+.layer-menu-grid button.danger { color: var(--danger); }
 .fav-chip {
   flex: 0 0 auto; min-height: 44px; padding: 0 12px; border-radius: var(--r-md);
   border: 1px solid var(--border); background: var(--surface);
@@ -1338,3 +1527,26 @@ input[type="color"] { cursor: pointer; }
   box-shadow: inset 0 0 0 1px rgba(0,0,0,.18);
 }
 #btnPaletteApply.active { border-color: var(--primary); color: var(--primary); }
+
+/* ── 配色方案库 ──────────────────────────────────────────────────── */
+.cs-slots { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.cs-slot {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--border);
+  border-radius: var(--r-md); background: var(--surface);
+}
+.cs-slot-dot {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+.cs-slot-name { flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--text); }
+.cs-slot-name small { display: block; font-size: 11px; color: var(--text-4); margin-top: 2px; }
+.cs-pick { flex: 0 0 auto; min-height: 30px; padding: 0 10px; font-size: 11.5px; }
+.cs-linked {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text-2); margin: 10px 0;
+}
+.cs-editors { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
+.cs-edit { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.cs-edit > b { display: block; font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 6px; }
+.cs-edit .grade-row { min-height: 30px; }

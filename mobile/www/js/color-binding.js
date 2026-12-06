@@ -191,10 +191,16 @@
         return n;
     }
 
-    // 给一个图层绑定色位，自动记录原色
+    // 给一个图层绑定色位，自动记录原色（文字行的 colorHex 直接在对象上）
     function bind(layer, channel, role, step) {
         const b = ensureBind(layer);
-        remember(layer, channel);
+        const isText = layer && layer.colorHex != null && !layer.fillConfig;
+        if (isText) {
+            if (!b.original) b.original = {};
+            if (b.original.fillHex == null && layer.colorHex != null) b.original.fillHex = layer.colorHex;
+        } else {
+            remember(layer, channel);
+        }
         b[channel] = role;
         if (step) b[channel + 'Step'] = step;
         else delete b[channel + 'Step'];

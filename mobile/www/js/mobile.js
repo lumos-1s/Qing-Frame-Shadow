@@ -10,6 +10,7 @@
         image: null, images: [], preset: null, template: window.qfsNative.defaultTemplate(),
         page: 'home', homeQuery: '', homeTag: 'all',
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
+        selectedLayers: [], layerMulti: false, snapLines: null,
         filter: '全部', topic: '全部', activeSlot: 0, importing: false, exporting: false,
         query: '', favOnly: false, pendingDel: -1, panelScroll: {},
         puzzle: { enabled: 1, layout: 'grid4', gap: 6, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff', slots: {} },
@@ -133,8 +134,10 @@
         rebuildImageCanvas(im);
         scalePresetFonts(state.template, im);
         if (state.tab !== 'edit') state.tab = 'edit';
-        state.editSub = 'photo';
+        state.editSub = 'border';
         render('edit');
+        // 方向按钮在基础页底部默认折叠，操作后展开，别让用户以为没生效。
+        revealPhotoOrient();
         const label = { r: '右转 90°', l: '左转 90°', f: '水平翻转', v: '垂直翻转' }[op];
         hint(`已${label}`);
     }
@@ -179,6 +182,7 @@
         rebuildImageCanvas(im);
         scalePresetFonts(state.template, im);
         render(state.tab);
+        revealPhotoOrient();
         hint(`已居中裁成 ${ratio}`);
     }
     function resetImageOps() {
@@ -190,9 +194,19 @@
         rebuildImageCanvas(im);
         scalePresetFonts(state.template, im);
         render(state.tab);
+        revealPhotoOrient();
         hint('已恢复照片原始方向');
     }
     const CROP_RATIOS = [['orig', '原图'], ['free', '自由裁剪'], ['1:1', '1:1'], ['4:5', '4:5'], ['3:2', '3:2'], ['16:9', '16:9']];
+    function revealPhotoOrient() {
+        setTimeout(() => {
+            const g = document.getElementById('photoOrientGroup');
+            if (!g) return;
+            g.open = true;
+            const pr = panel.getBoundingClientRect(), gr = g.getBoundingClientRect();
+            if (gr.top < pr.top || gr.bottom > pr.bottom) panel.scrollTop += gr.top - pr.top - 8;
+        }, 0);
+    }
     function photoOrientHtml() {
         const im = state.image;
         const ops = (im && im.ops) || [];
@@ -772,33 +786,9 @@
     let puzzlePinch = null;   // 拼图页双指缩放的是「选中格里的那张照片」，不是整张画布
     let elementPinch = null;  // 编辑页双指变换选中的文字 / Logo / 贴纸
     let gestureSelection = ''; // 双指第一根手指落在空白处时会清选中，先缓存
-    // 在「版式 › 边框」页单指拖画布 = 直接推照片（imgOffsetX/Y），
-    // 不用先低头找那两根位移滑杆再回来拖。
-    let photoDrag = null;
+    // 单指在画布空白处拖动 = 平移整个预览（照片、边框、文字作为一张成片一起动），
+    // 和桌面版一致；导出仍是原来的居中构图。改照片在边框里的位置请用「版式 › 边框」的位移滑杆。
     let viewDrag = null;
-    function canDragPhoto() {
-        const t = state.template;
-        if (!t || !state.image) return false;
-        const pf = String(t.photoFrameStyle || '').toUpperCase();
-        if (!pf || pf === 'NONE') return true;   // 图层 / 卡片管线都读 imgOffset
-        return !!(window.StyleCaps && window.StyleCaps.supportsOffset && window.StyleCaps.supportsOffset(pf));
-    }
-    // 模板像素 → 屏幕像素的比例：canvas 内部按 proxyRatio 缩了一档，显示再缩一档
-    function photoDragPer() {
-        const k = (typeof window.qfProxyRatio === 'function' ? window.qfProxyRatio(state.image) : 1) || 1;
-        const s = canvas.getBoundingClientRect().width / Math.max(1, canvas.width);
-        return 1 / Math.max(0.02, s * k);
-    }
-    // 面板里那两根位移滑杆跟着动一下，免得用户以为它们没响应
-    function syncOffsetSliders(m) {
-        panel.querySelectorAll('.ctl-row').forEach((row) => {
-            const label = row.querySelector('label');
-            const input = row.querySelector('input[type="range"]');
-            if (!label || !input) return;
-            if (label.textContent.trim() === '照片位移 X') input.value = String(Math.round(m.imgOffsetX || 0));
-            if (label.textContent.trim() === '照片位移 Y') input.value = String(Math.round(m.imgOffsetY || 0));
-        });
-    }
     const activePointers = new Map();
     function rememberView() {
         // 每张照片记住自己的缩放/平移，切回来时不再继承上一张的构图
@@ -817,7 +807,21 @@
         }
         applyView();
     }
+    // 平移到底也不能把成片拖出屏幕：至少留一半画布（放大后至少留半屏）可见，
+    // 否则画布完全滑出舞台后连双击复位都点不到。
+    function clampViewPan(px, py) {
+        const st = document.getElementById('stage');
+        const vw = (canvas.offsetWidth || 0) * viewZoom;
+        const vh = (canvas.offsetHeight || 0) * viewZoom;
+        if (!st || !vw || !vh) return { x: px, y: py };
+        const needX = Math.min(vw, st.clientWidth) / 2;
+        const needY = Math.min(vh, st.clientHeight) / 2;
+        const mx = Math.max(0, (st.clientWidth + vw) / 2 - needX);
+        const my = Math.max(0, (st.clientHeight + vh) / 2 - needY);
+        return { x: Math.max(-mx, Math.min(mx, px)), y: Math.max(-my, Math.min(my, py)) };
+    }
     function applyView() {
+        viewPan = clampViewPan(viewPan.x, viewPan.y);
         canvas.style.transformOrigin = 'center center';
         canvas.style.transform = `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`;
         rememberView();
@@ -994,6 +998,55 @@
     }
     // 画布上不再有浮动按钮（会压照片），这里只剩一个空壳给旧调用点兜底
     function placeExifBadge() { placeGrid(); }
+
+    // 顶栏「更多」：把低频工具收进一个弹层，顶栏只留常用入口。
+    function openHeaderMore() {
+        if (!state.image) { hint('先导入一张照片'); return; }
+        const splitBtn = document.getElementById('btnSplitCompare');
+        const splitOn = !!(splitBtn && splitBtn.classList.contains('active'));
+        const splitable = state.tab !== 'crop' && state.tab !== 'puzzle';
+        const gridable = state.tab !== 'puzzle';
+        const rows = [];
+        if (splitable) {
+            rows.push(`<button type="button" class="mine-row" data-hmenu="split">`
+                + `<span class="mine-ico">◫</span><span class="mine-label">分屏对比</span>`
+                + `<em>${splitOn ? '已开' : '关'}</em><span class="mine-arrow">›</span></button>`);
+        }
+        rows.push(`<button type="button" class="mine-row" data-hmenu="style">`
+            + `<span class="mine-ico">▣</span><span class="mine-label">保存 / 分享风格</span>`
+            + `<em>模板 · 分享码</em><span class="mine-arrow">›</span></button>`);
+        if (gridable) {
+            rows.push(`<button type="button" class="mine-row" data-hmenu="grid">`
+                + `<span class="mine-ico">▦</span><span class="mine-label">构图参考线</span>`
+                + `<em>${gridOn ? '已开' : '关'}</em><span class="mine-arrow">›</span></button>`);
+        }
+        rows.push(`<button type="button" class="mine-row" data-hmenu="reset">`
+            + `<span class="mine-ico">⟲</span><span class="mine-label">复位预览</span>`
+            + `<em>双击画布同效</em><span class="mine-arrow">›</span></button>`);
+        const el = openStyleModal({
+            title: '更多工具',
+            body: `<div class="mine-group" style="margin-bottom:0">${rows.join('')}</div>`,
+            actions: [{ label: '关闭' }]
+        });
+        el.querySelectorAll('[data-hmenu]').forEach((b) => b.addEventListener('click', () => {
+            const k = b.dataset.hmenu;
+            closeStyleModal();
+            if (k === 'split') {
+                const sb = document.getElementById('btnSplitCompare');
+                if (sb) sb.click();
+            } else if (k === 'grid') {
+                const gb = document.getElementById('btnGrid');
+                if (gb && !gb.hidden) gb.click();
+            } else if (k === 'reset') {
+                resetView();
+            } else if (k === 'style') {
+                state.tab = 'edit';
+                state.editSub = 'style';
+                render('edit');
+                hint('保存 / 分享风格');
+            }
+        }));
+    }
 
     // ── 构图参考线 ────────────────────────────────────────────────
     // 贴在照片本身而不是整块舞台：黑边不属于成片，按舞台画会误导读图。
@@ -1319,6 +1372,10 @@
         const i = Number(parts[1]);
         const decor = t.decorConfig || {};
         const kind = parts[0];
+        if (kind === 'border') {
+            const b = (t.layerList || [])[i];
+            return b ? { kind, key, obj: b, rect: null } : null;
+        }
         const o = kind === 'logo' ? (t.logoElements || [])[i]
             : kind === 'sticker' ? (decor.stickers || [])[i]
                 : (decor.textLines || [])[i];
@@ -1326,31 +1383,35 @@
     }
 
     function hitElement(pt) {
-        const t = state.template || {};
-        const decor = t.decorConfig || {};
-        const hits = [];
-        (decor.stickers || []).forEach((o, i) => {
-            const g = elGeom('sticker', o);
+        // 统一按 layerOrder 从上到下命中：清单最上面的图层优先。
+        // 隐藏 / 锁定 / 边框层不参与画布点选（边框只能从清单里选）。
+        const items = layerItems();
+        for (const it of items) {
+            if (it.fixed || !it.visible || it.locked) continue;
+            if (it.kind === 'text' && (!it.obj || !it.obj.text)) continue;
+            if (it.kind === 'logo' && (!it.obj || !it.obj.dataUrl)) continue;
+            if (it.kind === 'sticker' && (!it.obj || !it.obj.src)) continue;
+            const g = elGeom(it.kind, it.obj);
             if (g && pt.x >= g.x && pt.x <= g.x + g.w && pt.y >= g.y && pt.y <= g.y + g.h) {
-                hits.push({ key: 'sticker:' + i, obj: o, rect: g, z: (o.z || 0) + 5 });
+                return { key: it.key, obj: it.obj, rect: g };
             }
+        }
+        return null;
+    }
+    // 拖动元素时和其它图层的中心对齐：比单纯三分线更符合「把署名对齐到 Logo」的直觉。
+    // 只吸中心点，阈值按画布尺寸缩放；返回命中的 x/y 供画布画临时参考线。
+    function snapToLayerCenters(nx, ny, skipKey) {
+        const tol = Math.max(3, canvas.width * 0.01);
+        let bx = null, by = null, dx = tol + 1, dy = tol + 1;
+        layerItems().forEach((it) => {
+            if (it.fixed || !it.visible || it.locked || it.key === skipKey) return;
+            const g = elGeom(it.kind, it.obj);
+            if (!g) return;
+            const ax = Math.abs(nx - g.cx), ay = Math.abs(ny - g.cy);
+            if (ax <= tol && ax < dx) { dx = ax; bx = g.cx; }
+            if (ay <= tol && ay < dy) { dy = ay; by = g.cy; }
         });
-        (t.logoElements || []).forEach((o, i) => {
-            if (!o || !o.dataUrl) return;
-            const g = elGeom('logo', o);
-            if (g && pt.x >= g.x && pt.x <= g.x + g.w && pt.y >= g.y && pt.y <= g.y + g.h) {
-                hits.push({ key: 'logo:' + i, obj: o, rect: g, z: o.z || 0 });
-            }
-        });
-        (decor.textLines || []).forEach((o, i) => {
-            if (!o || !o.text || o.visible === false) return;
-            const g = elGeom('text', o);
-            if (g && pt.x >= g.x && pt.x <= g.x + g.w && pt.y >= g.y && pt.y <= g.y + g.h) {
-                hits.push({ key: 'text:' + i, obj: o, rect: g, z: (o.z || 0) + 20 });
-            }
-        });
-        hits.sort((a, b) => b.z - a.z);
-        return hits[0] || null;
+        return { x: bx == null ? nx : bx, y: by == null ? ny : by, sx: bx, sy: by };
     }
 
     function handlePos(g) {
@@ -1365,6 +1426,7 @@
     function handleHit(pt) {
         if (state.tab !== 'edit' || !state.selectedElement) return null;
         const hit = elementAt(state.selectedElement);
+        if (hit && hit.obj && hit.obj.locked) return null;
         const g = hit && hit.rect;
         if (!g || !g.w || !g.h) return null;
         const hp = handlePos(g);
@@ -1382,33 +1444,55 @@
         const hit = elementAt(state.selectedElement);
         const g = hit && hit.rect;
         if (!g || !g.w || !g.h) return;
+        // 隐藏的图层不画选中框：清单里仍可选中它，但画布上不该留一个空框。
+        if (hit.obj && hit.obj.visible === false) return;
+        const locked = !!(hit.obj && hit.obj.locked);
         const hp = handlePos(g);
         const ctx2 = canvas.getContext('2d');
         ctx2.save();
         ctx2.setTransform(1, 0, 0, 1, 0, 0);
-        ctx2.strokeStyle = 'rgba(61,217,176,.95)';
+        ctx2.strokeStyle = locked ? 'rgba(255,193,7,.95)' : 'rgba(61,217,176,.95)';
         ctx2.lineWidth = 2;
         ctx2.setLineDash([6, 4]);
         ctx2.strokeRect(g.x, g.y, g.w, g.h);
-        // 旋转手柄：框上方圆点 + 连线；缩放手柄：右下角方块
-        ctx2.beginPath();
-        ctx2.moveTo(hp.rotate.x, hp.rotate.y);
-        ctx2.lineTo(g.cx, g.y);
-        ctx2.stroke();
-        ctx2.setLineDash([]);
-        ctx2.beginPath();
-        ctx2.arc(hp.rotate.x, hp.rotate.y, hp.r * 0.7, 0, Math.PI * 2);
-        ctx2.fillStyle = '#3DD9B0'; ctx2.fill();
-        ctx2.strokeStyle = 'rgba(12,25,20,.9)'; ctx2.lineWidth = 1.5; ctx2.stroke();
-        ctx2.fillStyle = '#3DD9B0';
-        ctx2.fillRect(hp.resize.x - hp.r * 0.6, hp.resize.y - hp.r * 0.6, hp.r * 1.2, hp.r * 1.2);
-        ctx2.strokeRect(hp.resize.x - hp.r * 0.6, hp.resize.y - hp.r * 0.6, hp.r * 1.2, hp.r * 1.2);
+        if (!locked) {
+            // 旋转手柄：框上方圆点 + 连线；缩放手柄：右下角方块
+            ctx2.beginPath();
+            ctx2.moveTo(hp.rotate.x, hp.rotate.y);
+            ctx2.lineTo(g.cx, g.y);
+            ctx2.stroke();
+            ctx2.setLineDash([]);
+            ctx2.beginPath();
+            ctx2.arc(hp.rotate.x, hp.rotate.y, hp.r * 0.7, 0, Math.PI * 2);
+            ctx2.fillStyle = '#3DD9B0'; ctx2.fill();
+            ctx2.strokeStyle = 'rgba(12,25,20,.9)'; ctx2.lineWidth = 1.5; ctx2.stroke();
+            ctx2.fillStyle = '#3DD9B0';
+            ctx2.fillRect(hp.resize.x - hp.r * 0.6, hp.resize.y - hp.r * 0.6, hp.r * 1.2, hp.r * 1.2);
+            ctx2.strokeRect(hp.resize.x - hp.r * 0.6, hp.resize.y - hp.r * 0.6, hp.r * 1.2, hp.r * 1.2);
+        }
+        // 跨图层中心吸附线：拖动时短暂显示，让「和上面的 Logo 对齐」看得见。
+        if (state.snapLines) {
+            ctx2.setLineDash([4, 6]);
+            ctx2.strokeStyle = 'rgba(255,193,7,.85)';
+            ctx2.lineWidth = 1.5;
+            ctx2.beginPath();
+            if (state.snapLines.x != null) {
+                ctx2.moveTo(state.snapLines.x, 0);
+                ctx2.lineTo(state.snapLines.x, canvas.height);
+            }
+            if (state.snapLines.y != null) {
+                ctx2.moveTo(0, state.snapLines.y);
+                ctx2.lineTo(canvas.width, state.snapLines.y);
+            }
+            ctx2.stroke();
+        }
         ctx2.restore();
     }
 
     // 双击文字就地编辑：引擎看到 App._textEditor 会跳过同一元素，避免画布字形和输入框重影
     function openTextEditor(line) {
         if (!textEditor || !line) return;
+        if (line.locked) { hint('文字图层已锁定，先解锁再编辑'); return; }
         // 自定义双击和 canvas 的 dblclick 可能都走到这里；重入会覆盖监听闭包
         if (state.editingText === line && !textEditor.hidden) return;
         if (state.editingText) closeTextEditor(false);
@@ -1526,7 +1610,7 @@
         const kind = state.selectedElement.split(':')[0];
         if (kind !== 'text' && kind !== 'logo' && kind !== 'sticker') return null;
         const hit = elementAt(state.selectedElement);
-        if (!hit || !hit.obj || !hit.rect) return null;
+        if (!hit || !hit.obj || !hit.rect || hit.obj.locked) return null;
         const o = hit.obj, g = hit.rect;
         // 用引擎算出的显示中心当变换中心，避免非自由文字没有 x/y 时跳到 (0,0)
         const center = kind === 'text'
@@ -1564,7 +1648,6 @@
         if (activePointers.size === 2) {
             clearPressTimer();
             elDrag = null;
-            photoDrag = null;
             viewDrag = null;
             // 双指手势结束后的第一次单指触摸不该被算作双击
             lastEmptyTap = 0;
@@ -1671,30 +1754,24 @@
         const hit = hitElement(pt);
         if (hit) { clearPressTimer(); pushUndo(); }
         if (!hit) {
-            // 空白区域：放大时单指平移画面；没放大时单指推照片（风格/版式/调色都生效，
-            // 不再只限「版式 → 边框」子页——用户不该先猜自己在哪个子页才能挪照片）。
-            const zoomed = viewZoom > 1.01;
-            const wantViewDrag = zoomed && activePointers.size === 1;
-            // 调色页有蒙版时，画布手势归蒙版（抓端点/涂抹），别把照片一起推走
+            // 空白区域：单指拖动平移整个预览，照片+边框+文字跟着一起走。
+            // 调色页有蒙版时手势归蒙版（抓端点/涂抹），别把画面一起推走。
             const maskBusy = state.tab === 'grade' && window.QF_GradeMask
                 && ((typeof window.QF_GradeMask.isArmed === 'function' && window.QF_GradeMask.isArmed())
                     || (typeof window.QF_GradeMask.masks === 'function'
                         && (window.QF_GradeMask.masks(state.image && state.image.grade) || []).length > 0));
-            const wantPhotoDrag = !zoomed && canDragPhoto() && activePointers.size === 1
-                && (state.tab === 'style' || state.tab === 'edit'
-                    || (state.tab === 'grade' && !maskBusy));
+            const wantViewDrag = activePointers.size === 1 && !maskBusy
+                && (state.tab === 'style' || state.tab === 'edit' || state.tab === 'grade');
             const nowEmpty = Date.now();
             if (!lastTapMoved && nowEmpty - lastEmptyTap < 400 && (viewZoom !== 1 || viewPan.x || viewPan.y)) {
                 lastEmptyTap = 0;
-                photoDrag = null;
                 viewDrag = null;
                 resetView();
                 return;
             }
-            // 没缩放时双击 = 改画面上的字；缩放中双击 = 复位，两者都是「回到看得清的状态」
+            // 没缩放时双击 = 改画面上的字；缩放或平移中双击 = 复位
             if (!lastTapMoved && nowEmpty - lastEmptyTap < 400 && state.tab !== 'puzzle' && state.tab !== 'crop') {
                 lastEmptyTap = 0;
-                photoDrag = null;
                 openTextQuick();
                 return;
             }
@@ -1704,28 +1781,14 @@
                 // 不清长按计时器：手指按住不动仍是「长按看原图」，移动超过阈值才由 pointermove 取消
                 viewDrag = {
                     pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
-                    ox: viewPan.x, oy: viewPan.y
-                };
-                try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
-                hint('拖动画布 · 双击复位');
-                return;
-            }
-            // 单指推照片：比找滑杆自然，也不用切到「版式」页
-            if (wantPhotoDrag) {
-                if (state.selectedElement) {
-                    state.selectedElement = '';
-                    if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
-                }
-                const bm = state.template.baseMargin || (state.template.baseMargin = {});
-                photoDrag = {
-                    pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
-                    ox: numv(bm.imgOffsetX, 0), oy: numv(bm.imgOffsetY, 0),
-                    per: photoDragPer(), pushed: false
+                    ox: viewPan.x, oy: viewPan.y, moved: false
                 };
                 try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
                 return;
             }
             state.selectedElement = '';
+            state.selectedLayers = [];
+            state.layerMulti = false;
             if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
             if (state.tab === 'edit') render('edit');
             return;
@@ -1740,12 +1803,16 @@
         }
         lastTap = { t: now, key: hit.key };
         state.selectedElement = hit.key;
+        state.selectedLayers = [hit.key];
+        state.layerMulti = false;
         if (window.QF_EditPanel) window.QF_EditPanel.selectElement(hit.key);
-        state.tab = 'edit'; state.editSub = 'element';
+        state.tab = 'edit'; state.editSub = layerEditSub(hitKind);
+        haptic(6);
         render('edit');
+        revealLayerInspector();
         elDrag = {
-            mode: 'move', key: hit.key, obj: hit.obj, kind: hit.key.split(':')[0],
-            startX: pt.x, startY: pt.y, cx: hit.rect.cx, cy: hit.rect.cy
+            mode: 'move', key: hit.key, obj: hit.obj, kind: hitKind,
+            startX: pt.x, startY: pt.y, cx: hit.rect.cx, cy: hit.rect.cy, snapped: false
         };
         try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
         hint('已选中' + ({ logo: 'Logo', sticker: '贴纸', text: '文字' }[elDrag.kind] || '元素') + '，可拖动');
@@ -1756,28 +1823,17 @@
             activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         }
         if (viewDrag && e.pointerId === viewDrag.pointerId && activePointers.size === 1) {
-            viewPan.x = viewDrag.ox + (e.clientX - viewDrag.startX);
-            viewPan.y = viewDrag.oy + (e.clientY - viewDrag.startY);
-            lastTapMoved = true;
-            applyView();
-            return;
-        }
-        if (photoDrag && e.pointerId === photoDrag.pointerId && activePointers.size === 1) {
-            const dx = e.clientX - photoDrag.startX;
-            const dy = e.clientY - photoDrag.startY;
-            if (!photoDrag.pushed) {
-                if (Math.hypot(dx, dy) < 4) return;
-                photoDrag.pushed = true;
-                lastTapMoved = true;
-                pushUndo();
-                hint('拖动照片 · 松手结束');
+            const dx = e.clientX - viewDrag.startX;
+            const dy = e.clientY - viewDrag.startY;
+            viewPan.x = viewDrag.ox + dx;
+            viewPan.y = viewDrag.oy + dy;
+            if (!viewDrag.moved && Math.hypot(dx, dy) > 4) {
+                viewDrag.moved = true;
+                hint('拖动画布 · 双击复位');
             }
+            lastTapMoved = true;
             clearPressTimer();
-            const bm = state.template.baseMargin || (state.template.baseMargin = {});
-            bm.imgOffsetX = Math.round(photoDrag.ox + dx * photoDrag.per);
-            bm.imgOffsetY = Math.round(photoDrag.oy + dy * photoDrag.per);
-            syncOffsetSliders(bm);
-            renderPreviewSoon();
+            applyView();
             return;
         }
         if (elementPinch && activePointers.size >= 2) {
@@ -1864,6 +1920,11 @@
             nx = snapToGuide(nx, canvas.width, tol);
             ny = snapToGuide(ny, canvas.height, tol);
         }
+        // 跨图层中心吸附：靠近其它可见图层的中心时自动对齐，并显示黄色参考线。
+        const snap = snapToLayerCenters(nx, ny, elDrag.key);
+        nx = snap.x; ny = snap.y;
+        state.snapLines = (snap.sx != null || snap.sy != null) ? { x: snap.sx, y: snap.sy } : null;
+        if (state.snapLines && !elDrag.snapped) { elDrag.snapped = true; haptic(6); }
         if (elDrag.kind === 'text') {
             // 拖任意文字行 = 把它变成自由文字，之后和 Logo/贴纸一样直接跟手
             o.align = 'free';
@@ -1927,13 +1988,28 @@
                 puzzlePinch = null;
             }
         }
-        if (photoDrag && (!e || e.pointerId === photoDrag.pointerId)) {
-            if (photoDrag.pushed) hint('位置已调整');
-            photoDrag = null;
+        if (viewDrag && (!e || e.pointerId === viewDrag.pointerId)) {
+            const tapped = !viewDrag.moved;
+            viewDrag = null;
+            // 空白处轻点仍等于「取消选中」；长按看原图后的松手不算。
+            if (tapped && !pressComparing) {
+                state.selectedElement = '';
+                state.selectedLayers = [];
+                state.layerMulti = false;
+                if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
+                if (state.tab === 'edit') render('edit');
+            }
         }
-        if (viewDrag && (!e || e.pointerId === viewDrag.pointerId)) viewDrag = null;
         elDrag = null;
+        if (state.snapLines) {
+            state.snapLines = null;
+            state.snapLinesDirty = true;
+        }
         endPressCompare();
+        if (state.snapLinesDirty) {
+            state.snapLinesDirty = false;
+            try { renderPreview(); } catch (_) {}
+        }
     };
     canvas.addEventListener('pointerup', endElDrag);
     canvas.addEventListener('pointercancel', endElDrag);
@@ -3938,10 +4014,80 @@
         render('grade');
     }
 
+    /* ── 配色方案库：方案持久化 + 四色位 + 图层绑定 ─────────────── */
+    let colorSchemeApi = null;
+    try {
+        colorSchemeApi = (window.QfsColorSchemes && window.QfsColorSchemes.api) ? window.QfsColorSchemes.api() : null;
+        if (colorSchemeApi && colorSchemeApi.ensure) colorSchemeApi.ensure();
+    } catch (_) { colorSchemeApi = null; }
+    function colorSchemesHtml() {
+        if (!colorSchemeApi || !window.QfsColorSchemes) return '';
+        const tpl = state.template || {};
+        return window.QfsColorSchemes.html(colorSchemeApi, tpl.colorSchemeId || '');
+    }
+    // 一键绑定：按图层当前颜色最接近的色位归类（同色系归主色/辅色，深色归文字色）
+    function bindAllLayers(scheme) {
+        const C = window.QfsColorBinding;
+        const tpl = (window.App && window.App.template) || state.template;
+        if (!C || !tpl || !scheme || !Array.isArray(tpl.layerList)) return 0;
+        let n = 0;
+        const nearest = (hex) => {
+            const hsl = C.hexToHsl(hex);
+            if (!hsl) return 'primary';
+            if (hsl.light < 0.28 && hsl.sat < 0.45) return 'text';
+            if (hsl.sat > 0.65 && hsl.light > 0.4) return 'accent';
+            if (hsl.light > 0.68) return 'secondary';
+            return 'primary';
+        };
+        tpl.layerList.forEach((layer) => {
+            if (!layer) return;
+            const fill = layer.fillConfig && layer.fillConfig.fillHex;
+            if (fill) { C.bind(layer, 'fill', nearest(fill)); n++; }
+            const stroke = layer.strokeConfig && layer.strokeConfig.strokeColorHex;
+            if (stroke) { C.bind(layer, 'stroke', nearest(stroke)); n++; }
+        });
+        (tpl.decorConfig && tpl.decorConfig.textLines || []).forEach((line) => {
+            if (line && line.colorHex) {
+                const b = C.bind(line, 'fill', 'text');
+                if (b) n++;
+            }
+        });
+        if (n) {
+            C.applyScheme(tpl, scheme);
+            scheduleDraftSave();
+            renderPreview(true);
+        }
+        return n;
+    }
+    function bindColorSchemePanel(panel) {
+        if (!colorSchemeApi || !window.QfsColorSchemes) return;
+        window.QfsColorSchemes.bind(panel, colorSchemeApi, {
+            getTemplate: () => (window.App && window.App.template) || state.template,
+            applyScheme: (scheme) => {
+                const tpl = (window.App && window.App.template) || state.template;
+                if (!tpl) return 0;
+                const n = window.QfsColorBinding.applyScheme(tpl, scheme);
+                if (n) { scheduleDraftSave(); renderPreview(true); }
+                return n;
+            },
+            unbindAll: () => {
+                const tpl = (window.App && window.App.template) || state.template;
+                if (!tpl) return 0;
+                const n = window.QfsColorBinding.unbindAll(tpl);
+                if (n) { scheduleDraftSave(); renderPreview(true); }
+                return n;
+            },
+            bindAll: (scheme) => bindAllLayers(scheme),
+            hint,
+            refresh: () => { render('grade'); }
+        });
+    }
+
     function gradePage() {
         // 没有照片也要能看到/管理已存预调；调色滑块本身要有图才有意义
         if (!state.image) {
             return `${gradePresetsHtml()}
+                ${colorSchemesHtml()}
                 <p class="panel-note">先导入一张照片，才能调整调色；已存的预调可以先长按删除。</p>`;
         }
         const g = state.image.grade || {};
@@ -3972,6 +4118,7 @@
             </details>
             ${(window.QF_GradeExtra && window.QF_GradeExtra.html(g)) || ''}
             ${(window.QF_GradeMix && window.QF_GradeMix.html(g)) || ''}
+            ${colorSchemesHtml()}
             ${(window.QF_GradeMask && window.QF_GradeMask.html(g)) || ''}
             ${(window.QF_EditPanel && window.QF_EditPanel.fxHtml(state.template)) || ''}
             <div class="puzzle-acts"><button id="btnGradeReset">重置调色</button></div>
@@ -4087,31 +4234,97 @@
             <p class="panel-note">已勾选 ${state.crop.picked.size}/${blocks.length} 块 · 点右上角「导出块」逐块保存/分享</p>`;
     }
 
-    const EDIT_SUBS = [['photo', '照片'], ['border', '边框'], ['text', '文字'], ['element', '元素'], ['style', '样式']];
+    // 版式只保留三类常用页；照片方向并进「基础」，保存/分享从「更多」临时进入。
+    const EDIT_SUBS = [['border', '基础'], ['text', '文字'], ['element', '元素']];
     // 统一图层清单：边框/背景、文字/署名、Logo/贴纸都在同一张表里。
     // 页签继续按功能分组，但「选中谁、显隐、顺序、删除」共用这一套。
-    function layerItems() {
-        const t = state.template || {};
+    // 真正的 z 序存 template.layerOrder（UI 从上到下）；元素对象用 _lid 作为稳定身份，
+    // 旧模板没有 _lid / layerOrder 时按引擎旧口径补一份，不改动原有观感。
+    const LAYER_KIND_LABEL = { border: '边框', text: '文字', logo: 'Logo', sticker: '贴纸' };
+    let layerSeq = 0;
+    // 轻触反馈：能震动就震一下，拿不到 API 的浏览器静默跳过。
+    // 自动化/无手势上下文里 Chromium 会对 vibrate 打 "Blocked call" 警告，
+    // 所以先确认页面已经有过用户手势，再触发。
+    function haptic(ms) {
+        try {
+            if (!navigator.vibrate) return;
+            const ua = navigator.userActivation;
+            if (ua && !ua.hasBeenActive) return;
+            navigator.vibrate(Math.max(1, Number(ms) || 8));
+        } catch (_) {}
+    }
+    function newLid(kind) {
+        layerSeq = (layerSeq + 1) % 1296;
+        return String(kind || 'x').charAt(0) + Date.now().toString(36) + layerSeq.toString(36);
+    }
+    function ensureLayerIds(t) {
+        if (!t) return;
         const d = t.decorConfig || {};
-        const items = [];
-        (t.layerList || []).forEach((l, i) => items.push({
-            key: 'border:' + i, kind: 'border',
-            name: l.name || ('边框 ' + (i + 1)), visible: l.visible !== false
-        }));
-        (d.textLines || []).forEach((l, i) => items.push({
-            key: 'text:' + i, kind: 'text',
-            name: (String(l.text || '文字').replace(/\s+/g, ' ').slice(0, 10) || '文字'),
-            visible: l.visible !== false
-        }));
-        (t.logoElements || []).forEach((l, i) => items.push({
-            key: 'logo:' + i, kind: 'logo',
-            name: l.name || ('Logo ' + (i + 1)), visible: l.visible !== false
-        }));
-        (d.stickers || []).forEach((l, i) => items.push({
-            key: 'sticker:' + i, kind: 'sticker',
-            name: '贴纸 ' + (i + 1), visible: l.visible !== false
-        }));
-        return items;
+        const tag = (arr) => (arr || []).forEach((o) => {
+            if (o && typeof o === 'object' && !o._lid) o._lid = newLid('x');
+        });
+        tag(d.textLines);
+        tag(d.stickers);
+        tag(t.logoElements);
+    }
+    function legacyLayerOrder(t) {
+        const d = (t && t.decorConfig) || {};
+        // 与引擎旧口径一致：勾选 EXIF 参数条时，底部替换行是在贴纸之后、
+        // Logo 之前画的（rank 1.5），不能简单按文字数组顺序归到文字组里。
+        const exifOn = (d.exifAutoText || 0) === 1;
+        const exifLineIdx = exifOn
+            ? (d.textLines || []).findIndex(l => l && l.text && (l.align === 'bottom' || l.align === 'exif'))
+            : -1;
+        const list = [];
+        (d.textLines || []).forEach((o, i) => {
+            if (o && o._lid) list.push({ lid: o._lid, kind: 'text', index: i });
+        });
+        (d.stickers || []).forEach((o, i) => {
+            if (o && o._lid) list.push({ lid: o._lid, kind: 'sticker', index: i });
+        });
+        ((t && t.logoElements) || []).forEach((o, i) => {
+            if (o && o._lid) list.push({ lid: o._lid, kind: 'logo', index: i, z: Number(o.z) || 0 });
+        });
+        // 引擎旧口径从下到上：文字数组顺序 → 贴纸 → EXIF 替换行 → Logo z 升序。清单展示要反过来。
+        const rankOf = (it) => it.kind === 'text' ? (it.index === exifLineIdx ? 1.5 : 0)
+            : it.kind === 'sticker' ? 1 : 2;
+        list.sort((a, b) => {
+            const ga = rankOf(a), gb = rankOf(b);
+            if (ga !== gb) return ga - gb;
+            if (a.kind === 'logo') return (a.z - b.z) || (a.index - b.index);
+            return a.index - b.index;
+        });
+        return list.reverse().map((it) => it.lid);
+    }
+    function ensureLayerOrder(t) {
+        if (!t) return [];
+        ensureLayerIds(t);
+        const d = t.decorConfig || {};
+        const all = [];
+        (d.textLines || []).forEach((o) => { if (o && o._lid) all.push(o._lid); });
+        (d.stickers || []).forEach((o) => { if (o && o._lid) all.push(o._lid); });
+        (t.logoElements || []).forEach((o) => { if (o && o._lid) all.push(o._lid); });
+        const valid = Object.create(null);
+        all.forEach((lid) => { valid[lid] = 1; });
+        const seen = Object.create(null);
+        const order = [];
+        if (Array.isArray(t.layerOrder)) {
+            t.layerOrder.forEach((lid) => {
+                if (!valid[lid] || seen[lid]) return;
+                seen[lid] = 1;
+                order.push(lid);
+            });
+        }
+        if (!order.length) {
+            legacyLayerOrder(t).forEach((lid) => {
+                if (valid[lid] && !seen[lid]) { seen[lid] = 1; order.push(lid); }
+            });
+        }
+        // 新加图层 / 旧模板缺 ID：放到最上层，和引擎把缺失 ID 当最上层的口径一致。
+        const missing = all.filter((lid) => !seen[lid]);
+        const finalOrder = missing.length ? missing.concat(order) : order;
+        t.layerOrder = finalOrder;
+        return finalOrder;
     }
     function layerArray(key) {
         const kind = String(key || '').split(':')[0];
@@ -4122,28 +4335,787 @@
         if (kind === 'sticker') return d.stickers || (d.stickers = []);
         return null;
     }
-    const LAYER_KIND_LABEL = { border: '边框', text: '文字', logo: 'Logo', sticker: '贴纸' };
+    function layerFind(key) {
+        const parts = String(key || '').split(':');
+        if (parts.length !== 2 || parts[1] === '') return null;
+        const kind = parts[0], i = Number(parts[1]);
+        if (!isFinite(i) || i < 0) return null;
+        const arr = layerArray(key);
+        const obj = arr && arr[i];
+        // 检查器/菜单都直接读这些派生字段：缺了 visible 会把可见图层显示成「已隐藏」，
+        // 点显隐按钮就会反着来；缺了 fixed 会让边框层也弹出几何检查器。
+        return obj ? {
+            key, kind, index: i, obj, lid: obj._lid || '',
+            name: layerName(kind, obj, i),
+            visible: obj.visible !== false,
+            locked: !!obj.locked,
+            fixed: kind === 'border'
+        } : null;
+    }
+    function layerName(kind, obj, i) {
+        const clean = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+        if (kind === 'text') return clean(obj._name) || clean(obj.text).slice(0, 14) || '文字';
+        if (kind === 'logo') return clean(obj._name) || clean(obj.name) || ('Logo ' + (i + 1));
+        if (kind === 'sticker') return clean(obj._name) || ('贴纸 ' + (i + 1));
+        return clean(obj._name) || clean(obj.name) || ('边框 ' + (i + 1));
+    }
+    function layerItems() {
+        const t = state.template || {};
+        ensureLayerIds(t);
+        const order = ensureLayerOrder(t);
+        const d = t.decorConfig || {};
+        const byLid = Object.create(null);
+        const add = (kind, obj, i) => {
+            if (!obj || !obj._lid) return;
+            byLid[obj._lid] = {
+                key: kind + ':' + i, kind, index: i, lid: obj._lid, obj,
+                name: layerName(kind, obj, i),
+                visible: obj.visible !== false,
+                locked: !!obj.locked, fixed: false
+            };
+        };
+        (d.textLines || []).forEach((o, i) => add('text', o, i));
+        (d.stickers || []).forEach((o, i) => add('sticker', o, i));
+        (t.logoElements || []).forEach((o, i) => add('logo', o, i));
+        const used = Object.create(null);
+        const items = [];
+        order.forEach((lid) => {
+            const rec = byLid[lid];
+            if (rec && !used[lid]) { used[lid] = 1; items.push(rec); }
+        });
+        Object.keys(byLid).forEach((lid) => {
+            if (!used[lid]) items.unshift(byLid[lid]);
+        });
+        // 边框仍作为固定「框底」组放在清单末尾：本次迭代不把边框层插进照片中间。
+        (t.layerList || []).forEach((l, i) => {
+            if (!l) return;
+            items.push({
+                key: 'border:' + i, kind: 'border', index: i, lid: '',
+                obj: l, name: layerName('border', l, i),
+                visible: l.visible !== false, locked: false, fixed: true
+            });
+        });
+        return items;
+    }
+    function layerThumbHtml(it) {
+        const o = it.obj || {};
+        if (it.kind === 'text') {
+            const c = /^#[0-9a-f]{3,8}$/i.test(String(o.colorHex || '')) ? o.colorHex : '';
+            return `<span class="layer-thumb layer-thumb-text"${c ? ` style="color:${esc(c)}"` : ''}>${esc((String(o.text || '文').replace(/\s+/g, '') || '文').slice(0, 1))}</span>`;
+        }
+        if (it.kind === 'logo' && o.dataUrl) {
+            return `<span class="layer-thumb"><img src="${esc(o.dataUrl)}" alt="" draggable="false"></span>`;
+        }
+        if (it.kind === 'sticker' && o.src) {
+            return `<span class="layer-thumb"><img src="${esc(o.src)}" alt="" draggable="false"></span>`;
+        }
+        if (it.kind === 'border') return '<span class="layer-thumb layer-thumb-border">▭</span>';
+        return '<span class="layer-thumb layer-thumb-empty">·</span>';
+    }
+    function layerRowHtml(it, selSet) {
+        const active = !!selSet[it.key];
+        const sub = LAYER_KIND_LABEL[it.kind] || it.kind;
+        const badges = (it.locked ? ' · 已锁定' : '') + (it.fixed ? ' · 固定底层' : '');
+        return `<div class="layer-row${active ? ' active' : ''}${it.locked ? ' locked' : ''}${it.fixed ? ' layer-fixed' : ''}" data-layer="${it.key}" data-lid="${esc(it.lid)}" data-kind="${it.kind}">`
+            + `<button type="button" class="layer-drag" data-layer-drag="${it.key}"${it.fixed ? ' disabled' : ''} aria-label="拖动排序" title="拖动排序">≡</button>`
+            + layerThumbHtml(it)
+            + `<span class="layer-name">${esc(it.name)}<small>${esc(sub + badges)}</small></span>`
+            + (it.fixed ? '' : `<button type="button" class="layer-lock${it.locked ? ' on' : ''}" data-layer-lock="${it.key}" aria-label="${it.locked ? '解锁图层' : '锁定图层'}" title="${it.locked ? '解锁' : '锁定'}">${it.locked ? '🔒' : '🔓'}</button>`)
+            + `<button type="button" class="layer-eye${it.visible ? '' : ' off'}" data-layer-eye="${it.key}" aria-label="显示或隐藏">${it.visible ? '◉' : '○'}</button>`
+            + `<button type="button" class="layer-more" data-layer-more="${it.key}" aria-label="更多图层操作">⋯</button>`
+            + `</div>`;
+    }
+    // 触屏检查器：选中单个可移动图层后，位置 / 大小 / 旋转 / 透明度都在这排大按钮里，
+    // 不用再切到「文字 / 元素」子页去找同名滑杆。写的是同一份对象字段，画布即时重绘。
+    function layerInspectorHtml(it) {
+        const o = it.obj || {};
+        const sub = LAYER_KIND_LABEL[it.kind] || it.kind;
+        const locked = !!o.locked;
+        const dis = locked ? ' disabled' : '';
+        // 文字的位置与字号在「逻辑显示空间」，Logo/贴纸在画布像素空间，显示时各按各的口径折算。
+        const scl = it.kind === 'text' ? textSclNow() : 1;
+        const view = (v) => Math.round((Number(v) || 0) / (scl || 1));
+        const g = elGeom(it.kind, o);
+        const cx = g ? view(g.cx) : 0;
+        const cy = g ? view(g.cy) : 0;
+        const cw = Math.max(1, canvas.width), ch = Math.max(1, canvas.height);
+        let size;
+        if (it.kind === 'text') {
+            size = { label: '字号', min: 12, max: 240, step: 1, value: Math.round(numv(o.fontSize, 48)), unit: '' };
+        } else if (it.kind === 'sticker') {
+            size = { label: '缩放', min: 10, max: 400, step: 5, value: Math.round(numv(o.scale, 1) * 100), unit: '%' };
+        } else {
+            const img = o.dataUrl && window.getElementBitmap && window.getElementBitmap(o.dataUrl);
+            const ratio = (img && img.naturalWidth) ? img.naturalHeight / img.naturalWidth : (numv(o.ratio, 1) || 1);
+            const max = Math.max(40, Math.round(Math.min(cw, ch / Math.max(0.05, ratio))));
+            size = { label: '宽度', min: 10, max, step: 1, value: Math.min(max, Math.round(numv(o.size, 60))), unit: '' };
+        }
+        size.value = Math.max(size.min, Math.min(size.max, size.value));
+        const rot = Math.round(numv(o.rotation, 0));
+        const op = Math.round(numv(o.opacity, 100));
+        const nudge = (axis, val) => `<div class="layer-nudge">`
+            + `<button type="button" data-li-step="${axis}" data-dir="-1" aria-label="${axis === 'x' ? '左移' : '上移'}"${dis}>−</button>`
+            + `<input type="number" inputmode="numeric" data-li-pos="${axis}" value="${val}" aria-label="${axis === 'x' ? 'X 位置' : 'Y 位置'}"${dis}>`
+            + `<button type="button" data-li-step="${axis}" data-dir="1" aria-label="${axis === 'x' ? '右移' : '下移'}"${dis}>＋</button>`
+            + `</div>`;
+        return `<div class="layer-insp${locked ? ' locked' : ''}" data-insp="${it.key}">`
+            + `<div class="layer-insp-head">${layerThumbHtml(it)}`
+            + `<span class="layer-insp-title">${esc(it.name)}<small>${esc(sub)}${locked ? ' · 已锁定' : ''}${it.visible ? '' : ' · 已隐藏'}</small></span>`
+            + `<button type="button" class="layer-insp-center" data-li-act="center"${dis}>居中</button></div>`
+            + `<div class="layer-insp-acts">`
+            + `<button type="button" data-li-act="duplicate">复制</button>`
+            + `<button type="button" data-li-act="lock">${locked ? '解锁' : '锁定'}</button>`
+            + `<button type="button" data-li-act="visible">${it.visible ? '隐藏' : '显示'}</button>`
+            + `<button type="button" class="danger" data-li-act="del">删除</button>`
+            + `</div>`
+            + (locked ? `<p class="layer-insp-note">已锁定：先点「解锁」才能调整位置和大小。</p>` : '')
+            + (!it.visible ? `<p class="layer-insp-note">已隐藏：点「显示」后才能在画布上看到调整效果。</p>` : '')
+            + `<div class="layer-insp-row layer-insp-pos"><span class="layer-insp-label">位置</span>${nudge('x', cx)}${nudge('y', cy)}</div>`
+            + `<div class="layer-insp-row"><span class="layer-insp-label">${size.label}</span>`
+            + `<input type="range" data-li-range="size" min="${size.min}" max="${size.max}" step="${size.step}" value="${size.value}" aria-label="${size.label}"${dis}>`
+            + `<output data-li-out="size">${size.value}${size.unit}</output></div>`
+            + `<div class="layer-insp-row"><span class="layer-insp-label">旋转</span>`
+            + `<input type="range" data-li-range="rotation" min="-180" max="180" step="1" value="${rot}" aria-label="旋转"${dis}>`
+            + `<output data-li-out="rotation">${rot}°</output></div>`
+            + `<div class="layer-insp-row"><span class="layer-insp-label">透明</span>`
+            + `<input type="range" data-li-range="opacity" min="0" max="100" step="1" value="${op}" aria-label="不透明度"${dis}>`
+            + `<output data-li-out="opacity">${op}%</output></div>`
+            + `</div>`;
+    }
     function layerListHtml() {
         const items = layerItems();
-        const selected = state.selectedElement;
-        const rows = items.map((it) => {
-            const i = Number(String(it.key).split(':')[1]);
-            return `<div class="layer-row${selected === it.key ? ' active' : ''}" data-layer="${it.key}">`
-                + `<button type="button" class="layer-eye${it.visible ? '' : ' off'}" data-layer-eye="${it.key}" aria-label="显示或隐藏">${it.visible ? '◉' : '○'}</button>`
-                + `<span class="layer-name">${esc(it.name)}<small>${LAYER_KIND_LABEL[it.kind] || it.kind}</small></span>`
-                + `<button type="button" class="layer-act" data-layer-up="${it.key}"${i === 0 ? ' disabled' : ''} aria-label="上移">↑</button>`
-                + `<button type="button" class="layer-act" data-layer-down="${it.key}" aria-label="下移">↓</button>`
-                + `<button type="button" class="layer-act layer-del" data-layer-del="${it.key}" aria-label="删除">×</button>`
-                + `</div>`;
-        }).join('');
-        return `<details class="ctl-group layer-group" open><summary>图层 · 统一清单</summary>`
-            + `<div class="layer-list">${rows || '<p class="ctl-sub">这个风格还没有可编辑图层</p>'}</div>`
-            + `<p class="ctl-sub">点图层选中；画布上单指拖动、双指缩放旋转都能改文字、Logo 和贴纸。</p></details>`;
+        const keys = Object.create(null);
+        items.forEach((it) => { keys[it.key] = 1; });
+        state.selectedLayers = state.selectedLayers.filter((k) => keys[k]);
+        if (!state.selectedLayers.length && state.selectedElement && keys[state.selectedElement]) {
+            state.selectedLayers = [state.selectedElement];
+        }
+        const selSet = Object.create(null);
+        if (state.layerMulti) {
+            state.selectedLayers.forEach((k) => { selSet[k] = 1; });
+        } else if (state.selectedElement && keys[state.selectedElement]) {
+            selSet[state.selectedElement] = 1;
+        }
+        const userRows = items.filter((it) => !it.fixed);
+        const borderRows = items.filter((it) => it.fixed);
+        const selected = items.filter((it) => selSet[it.key]);
+        const movable = selected.filter((it) => !it.fixed && !it.locked);
+        const body = userRows.map((it) => layerRowHtml(it, selSet)).join('')
+            || '<p class="ctl-sub">还没有文字 / Logo / 贴纸图层</p>';
+        const borderBlock = borderRows.length
+            ? `<p class="layer-sep">边框层 · 固定在底部</p>${borderRows.map((it) => layerRowHtml(it, selSet)).join('')}`
+            : '';
+        const tools = `<div class="layer-tools">`
+            + `<button type="button" class="layer-tool${state.layerMulti ? ' on' : ''}" data-layer-multi>${state.layerMulti ? '完成' : '多选'}</button>`
+            + (state.layerMulti ? `<span class="layer-selcount">已选 ${selected.length}</span>` : '')
+            + (state.layerMulti && selected.length ? `<button type="button" class="layer-tool" data-layer-bulk-lock>${selected.every((it) => it.locked) ? '解锁' : '锁定'}</button><button type="button" class="layer-tool danger" data-layer-bulk-del>删除</button>` : '')
+            + `</div>`;
+        const align = (state.layerMulti && movable.length >= 2)
+            ? `<div class="layer-align">`
+                + [['left', '左'], ['hcenter', '水平中'], ['right', '右'],
+                    ['top', '上'], ['vcenter', '垂直中'], ['bottom', '下']]
+                    .map(([k, label]) => `<button type="button" data-layer-align="${k}">${label}</button>`).join('')
+                + `<button type="button" data-layer-dist="h">横向分布</button>`
+                + `<button type="button" data-layer-dist="v">纵向分布</button>`
+                + `</div>`
+            : '';
+        // 抽屉里只放清单本身；标题「图层 · N 层」在抽屉头上，不再占面板首屏。
+        return tools
+            + `<div class="layer-list">${body}${borderBlock}</div>`
+            + align
+            + `<p class="ctl-sub">拖动 ≡ 排序 · 点图层选中 · 🔒 锁定防误触；画布上双指可缩放旋转。</p>`;
+    }
+    // 图层抽屉：画布左下角一个入口，点开在底部列出所有图层。
+    // DOM 常驻（隐藏时也更新），拖拽/显隐等旧用例和画布点选都还能直接拿到行。
+    let layerDrawerOpen = false;
+    function updateLayerFab() {
+        const b = document.getElementById('btnLayerDrawer');
+        if (!b) return;
+        const show = state.page === 'edit' && !!state.image
+            && state.tab !== 'puzzle' && state.tab !== 'crop';
+        b.hidden = !show;
+        if (!show) return;
+        const c = document.getElementById('layerFabCount');
+        if (c) c.textContent = String(layerItems().length);
+    }
+    function renderLayerDrawer() {
+        const el = document.getElementById('layerDrawer');
+        const body = document.getElementById('layerDrawerBody');
+        if (!el || !body) return;
+        if (state.tab === 'puzzle' || state.tab === 'crop' || !state.image) {
+            layerDrawerOpen = false;
+            el.hidden = true;
+            return;
+        }
+        body.innerHTML = layerListHtml();
+        const n = body.querySelectorAll('[data-layer]').length;
+        const title = document.getElementById('layerDrawerTitle');
+        if (title) title.textContent = `图层 · ${n} 层`;
+        el.hidden = !layerDrawerOpen;
+        // 即使抽屉收起也绑定：画布点选/旧入口仍能直接操作隐藏的行，
+        // 下次 render 换掉 DOM 时事件不会丢。
+        bindLayerDrawer(body);
+    }
+    function openLayerDrawer() {
+        if (!state.image || state.tab === 'puzzle' || state.tab === 'crop') return;
+        layerDrawerOpen = true;
+        renderLayerDrawer();
+        haptic(6);
+    }
+    function closeLayerDrawer() {
+        layerDrawerOpen = false;
+        const el = document.getElementById('layerDrawer');
+        if (el) el.hidden = true;
+    }
+    function bindLayerDrawer(root) {
+        if (!root) return;
+        root.querySelectorAll('[data-layer]').forEach((row) => {
+            row.addEventListener('click', (e) => {
+                if (e.target.closest('[data-layer-eye],[data-layer-lock],[data-layer-more],[data-layer-drag]')) return;
+                selectLayerKey(row.dataset.layer, state.layerMulti);
+            });
+        });
+        root.querySelectorAll('[data-layer-eye]').forEach((b) => b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleLayerVisible(b.dataset.layerEye);
+        }));
+        root.querySelectorAll('[data-layer-lock]').forEach((b) => b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleLayerLock(b.dataset.layerLock);
+        }));
+        root.querySelectorAll('[data-layer-more]').forEach((b) => b.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openLayerMenu(b.dataset.layerMore);
+        }));
+        const multiBtn = root.querySelector('[data-layer-multi]');
+        if (multiBtn) multiBtn.addEventListener('click', () => {
+            state.layerMulti = !state.layerMulti;
+            state.selectedLayers = state.selectedElement ? [state.selectedElement] : [];
+            haptic(6);
+            render('edit');
+        });
+        const bulkLockBtn = root.querySelector('[data-layer-bulk-lock]');
+        if (bulkLockBtn) bulkLockBtn.addEventListener('click', bulkLayerLock);
+        const bulkDelBtn = root.querySelector('[data-layer-bulk-del]');
+        if (bulkDelBtn) bulkDelBtn.addEventListener('click', () => deleteLayerKeys(state.selectedLayers.slice()));
+        root.querySelectorAll('[data-layer-align]').forEach((b) => b.addEventListener('click', () => alignLayers(b.dataset.layerAlign)));
+        root.querySelectorAll('[data-layer-dist]').forEach((b) => b.addEventListener('click', () => distributeLayers(b.dataset.layerDist)));
+        bindLayerDrag(root.querySelector('.layer-list'));
+    }
+    // 检查器放在子页导航下方：选中谁，就先给谁的位置 / 大小 / 旋转 / 透明，
+    // 不用往下滚过整张图层清单。
+    function layerInspectorBlock() {
+        if (state.layerMulti || !state.selectedElement) return '';
+        const it = layerFind(state.selectedElement);
+        if (!it || it.fixed || !it.obj) return '';
+        // 只在该对象对应的子页里出现：切到「边框」时不该还压着一张文字检查器。
+        if (state.editSub !== layerEditSub(it.kind)) return '';
+        return layerInspectorHtml(it);
+    }
+    function layerEditSub(kind) {
+        return kind === 'border' ? 'border' : (kind === 'text' ? 'text' : 'element');
+    }
+    // 检查器在子页导航下方；从清单中部选中时把它滚进视野，避免「点了没反应」。
+    // 子页 chips 是 sticky 的，滚动时要把它盖住的高度让出来，否则检查器标题会被压住。
+    function revealLayerInspector() {
+        const insp = panel.querySelector('.layer-insp');
+        if (!insp) return;
+        const pr = panel.getBoundingClientRect();
+        const ir = insp.getBoundingClientRect();
+        const sub = panel.querySelector('.edit-subs');
+        const subBottom = sub ? Math.max(pr.top, sub.getBoundingClientRect().bottom) : pr.top;
+        if (ir.top < subBottom + 4 || ir.bottom > pr.bottom) {
+            panel.scrollTop += ir.top - subBottom - 8;
+        }
+    }
+    // 图层清单是选中态的唯一入口之一；画布点选仍走 state.selectedElement。
+    function selectLayerKey(key, additive) {
+        const it = layerFind(key);
+        if (!it) return;
+        if (additive) {
+            const at = state.selectedLayers.indexOf(key);
+            if (at >= 0) state.selectedLayers.splice(at, 1);
+            else state.selectedLayers.push(key);
+        } else {
+            state.selectedLayers = [key];
+        }
+        state.selectedElement = state.selectedLayers[state.selectedLayers.length - 1] || '';
+        if (window.QF_EditPanel) window.QF_EditPanel.selectElement(state.selectedElement);
+        state.editSub = layerEditSub(it.kind);
+        haptic(6);
+        render('edit');
+        // 单选后收起抽屉，回到面板里调检查器；多选保持打开继续勾。
+        if (!additive) closeLayerDrawer();
+        revealLayerInspector();
+        drawSelection();
+    }
+    function toggleLayerVisible(key) {
+        const it = layerFind(key);
+        if (!it) return;
+        pushUndo();
+        it.obj.visible = it.obj.visible === false;
+        haptic(8);
+        render('edit');
+        renderPreviewSoon();
+    }
+    function toggleLayerLock(key) {
+        const it = layerFind(key);
+        if (!it || it.fixed) return;
+        pushUndo();
+        it.obj.locked = !it.obj.locked;
+        if (it.obj.locked) {
+            state.snapLines = null;
+            hint('图层已锁定 · 画布上不会误触');
+        }
+        haptic(10);
+        render('edit');
+        drawSelection();
+    }
+    function bulkLayerLock() {
+        const items = state.selectedLayers.map(layerFind).filter((it) => it && !it.fixed);
+        if (!items.length) return;
+        const lock = !items.every((it) => it.obj.locked);
+        pushUndo();
+        items.forEach((it) => { it.obj.locked = lock; });
+        haptic(12);
+        render('edit');
+        drawSelection();
+        hint(lock ? '已锁定选中图层' : '已解锁选中图层');
+    }
+    function deleteLayerKeys(keys) {
+        const items = [];
+        const seen = Object.create(null);
+        (keys || []).forEach((k) => {
+            if (seen[k]) return;
+            seen[k] = 1;
+            const it = layerFind(k);
+            if (it) items.push(it);
+        });
+        if (!items.length) return;
+        pushUndo();
+        const deleted = Object.create(null);
+        const byKind = Object.create(null);
+        items.forEach((it) => {
+            if (it.lid) deleted[it.lid] = 1;
+            (byKind[it.kind] || (byKind[it.kind] = [])).push(it);
+        });
+        Object.keys(byKind).forEach((kind) => {
+            const arr = layerArray(kind + ':0');
+            if (!arr) return;
+            byKind[kind].sort((a, b) => b.index - a.index).forEach((it) => {
+                if (it.obj === arr[it.index]) arr.splice(it.index, 1);
+            });
+        });
+        const t = state.template || {};
+        if (Array.isArray(t.layerOrder)) t.layerOrder = t.layerOrder.filter((lid) => !deleted[lid]);
+        state.selectedLayers = [];
+        state.selectedElement = '';
+        if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
+        haptic(14);
+        render('edit');
+        renderPreviewSoon();
+        hint(items.length > 1 ? `已删除 ${items.length} 个图层` : '已删除图层');
+    }
+    function duplicateLayer(key) {
+        const it = layerFind(key);
+        if (!it || it.fixed) return;
+        pushUndo();
+        const arr = layerArray(key);
+        const dup = clone(it.obj);
+        dup._lid = newLid(it.kind);
+        dup._name = (it.name || '图层') + ' 副本';
+        delete dup.locked;
+        const ts = textSclNow();
+        if (it.kind === 'text') {
+            if (dup.align === 'free' && typeof dup.x === 'number' && typeof dup.y === 'number') {
+                dup.x = Math.round(dup.x + 24 / ts);
+                dup.y = Math.round(dup.y + 24 / ts);
+            } else {
+                const g = elGeom('text', it.obj);
+                if (g) {
+                    dup.align = 'free';
+                    dup.x = Math.round((g.cx + 24) / ts);
+                    dup.y = Math.round((g.cy + 24) / ts);
+                }
+            }
+        } else {
+            const g = elGeom(it.kind, it.obj);
+            if (g) {
+                if (it.kind === 'logo') dup.rel = 0;
+                dup.x = Math.round(g.cx + 24);
+                dup.y = Math.round(g.cy + 24);
+            }
+        }
+        arr.splice(it.index + 1, 0, dup);
+        const order = ensureLayerOrder(state.template);
+        const at = order.indexOf(it.lid);
+        if (at >= 0) order.splice(at, 0, dup._lid);
+        else order.unshift(dup._lid);
+        state.layerMulti = false;
+        state.selectedLayers = [it.kind + ':' + (it.index + 1)];
+        state.selectedElement = state.selectedLayers[0];
+        if (window.QF_EditPanel) window.QF_EditPanel.selectElement(state.selectedElement);
+        haptic(10);
+        render('edit');
+        revealLayerInspector();
+        renderPreviewSoon();
+        hint('已复制图层');
+    }
+    function moveLayer(key, where) {
+        const it = layerFind(key);
+        if (!it || it.fixed) return;
+        const order = ensureLayerOrder(state.template);
+        const i = order.indexOf(it.lid);
+        if (i < 0) return;
+        const j = where === 'top' ? 0
+            : where === 'bottom' ? order.length - 1
+                : i + (where === 'up' ? -1 : 1);
+        if (j < 0 || j >= order.length || j === i) { hint('已经到边界'); return; }
+        pushUndo();
+        order.splice(i, 1);
+        order.splice(j, 0, it.lid);
+        haptic(8);
+        render('edit');
+        renderPreviewSoon();
+    }
+    function openRenameLayer(key) {
+        const it = layerFind(key);
+        if (!it) return;
+        const el = openStyleModal({
+            title: it.fixed ? '重命名边框' : '重命名图层',
+            body: `<input id="layerNameInput" class="modal-input name-input" value="${esc(it.name)}" maxlength="18" enterkeyhint="done">`
+                + `<p class="modal-note">只改图层清单里的名字，不改画面内容。</p>`,
+            actions: [
+                { label: '取消' },
+                { label: '保存', primary: true, onClick: (root) => {
+                    const inp = root.querySelector('#layerNameInput');
+                    const v = (inp && inp.value || '').trim();
+                    if (!v) return;
+                    closeStyleModal();
+                    pushUndo();
+                    it.obj._name = v;
+                    render('edit');
+                    hint('图层已改名');
+                } }
+            ]
+        });
+        const inp = el.querySelector('#layerNameInput');
+        if (inp) {
+            inp.focus(); inp.select();
+            inp.addEventListener('keydown', (e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault();
+                const v = (inp.value || '').trim();
+                if (!v) return;
+                closeStyleModal();
+                pushUndo();
+                it.obj._name = v;
+                render('edit');
+            });
+        }
+    }
+    function openLayerMenu(key) {
+        const it = layerFind(key);
+        if (!it) return;
+        if (it.fixed) {
+            openStyleModal({
+                title: it.name,
+                body: '<p class="modal-note">边框层固定在照片底部，不参与照片前后的 z 序；可以单独隐藏。</p>',
+                actions: [
+                    { label: '关闭' },
+                    { label: it.visible ? '隐藏边框' : '显示边框', primary: true, onClick: () => {
+                        closeStyleModal();
+                        toggleLayerVisible(key);
+                    } }
+                ]
+            });
+            return;
+        }
+        const el = openStyleModal({
+            title: it.name,
+            body: `<div class="layer-menu-grid">`
+                + `<button type="button" data-lm="rename">重命名</button>`
+                + `<button type="button" data-lm="duplicate">复制一层</button>`
+                + `<button type="button" data-lm="lock">${it.locked ? '解锁图层' : '锁定图层'}</button>`
+                + `<button type="button" data-lm="top">置顶</button>`
+                + `<button type="button" data-lm="up">上移一层</button>`
+                + `<button type="button" data-lm="down">下移一层</button>`
+                + `<button type="button" data-lm="bottom">置底</button>`
+                + `<button type="button" class="danger" data-lm="del">删除图层</button>`
+                + `</div>`,
+            actions: [{ label: '关闭' }]
+        });
+        el.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-lm]');
+            if (!b) return;
+            const act = b.dataset.lm;
+            closeStyleModal();
+            if (act === 'rename') openRenameLayer(key);
+            else if (act === 'duplicate') duplicateLayer(key);
+            else if (act === 'lock') toggleLayerLock(key);
+            else if (act === 'del') deleteLayerKeys([key]);
+            else moveLayer(key, act);
+        });
+    }
+    function movableLayerSelection() {
+        return state.selectedLayers.map(layerFind)
+            .filter((it) => it && !it.fixed && !it.locked && it.obj);
+    }
+    function moveLayerCenter(it, cx, cy) {
+        const o = it.obj;
+        if (it.kind === 'text') {
+            o.align = 'free';
+            o.x = Math.round(cx / textSclNow());
+            o.y = Math.round(cy / textSclNow());
+        } else {
+            if (it.kind === 'logo') o.rel = 0;
+            o.x = Math.round(cx);
+            o.y = Math.round(cy);
+        }
+    }
+    // 检查器的事件层：滑动期间只改对象 + 重绘画布，不重建面板，
+    // 否则滑块会在手指底下被替换掉。一次拖动只压一次撤销快照。
+    function bindLayerInspector() {
+        const box = panel.querySelector('.layer-insp');
+        if (!box) return;
+        const key = box.dataset.insp;
+        const it = layerFind(key);
+        if (!it || it.fixed) return;
+        const o = it.obj;
+        const isText = it.kind === 'text';
+        const scaleNow = () => (isText ? textSclNow() : 1);
+        const step = Math.max(1, Math.round(Math.min(canvas.width, canvas.height) * 0.02));
+        const posInputs = {
+            x: box.querySelector('[data-li-pos="x"]'),
+            y: box.querySelector('[data-li-pos="y"]')
+        };
+        const refreshPos = () => {
+            const g = elGeom(it.kind, o);
+            if (!g) return;
+            const sc = scaleNow() || 1;
+            if (posInputs.x) posInputs.x.value = String(Math.round(g.cx / sc));
+            if (posInputs.y) posInputs.y.value = String(Math.round(g.cy / sc));
+        };
+        const moveBy = (dx, dy) => {
+            const g = elGeom(it.kind, o);
+            if (!g) return;
+            moveLayerCenter(it, g.cx + dx, g.cy + dy);
+            refreshPos();
+            renderPreviewSoon();
+        };
+        box.querySelectorAll('[data-li-act]').forEach((b) => b.addEventListener('click', () => {
+            const act = b.dataset.liAct;
+            if (act === 'duplicate') duplicateLayer(key);
+            else if (act === 'lock') toggleLayerLock(key);
+            else if (act === 'visible') toggleLayerVisible(key);
+            else if (act === 'del') deleteLayerKeys([key]);
+            else if (act === 'center') {
+                if (o.locked) return;
+                pushUndo();
+                moveLayerCenter(it, canvas.width / 2, canvas.height / 2);
+                haptic(8);
+                render('edit');
+                renderPreviewSoon();
+                hint('已居中');
+            }
+        }));
+        // −/＋ 支持按住连点：轻点走一步，按住 320ms 后每 70ms 走一步。
+        box.querySelectorAll('[data-li-step]').forEach((btn) => {
+            const axis = btn.dataset.liStep;
+            const dir = Number(btn.dataset.liDir) || 1;
+            let timer = 0, repeat = 0;
+            const once = () => moveBy(axis === 'x' ? step * dir : 0, axis === 'y' ? step * dir : 0);
+            const stop = () => {
+                clearTimeout(timer);
+                clearInterval(repeat);
+                timer = 0; repeat = 0;
+            };
+            btn.addEventListener('pointerdown', (e) => {
+                if (o.locked) return;
+                e.preventDefault();
+                pushUndo();
+                haptic(5);
+                once();
+                timer = setTimeout(() => { repeat = setInterval(once, 70); }, 320);
+                document.addEventListener('pointerup', stop, { once: true });
+                document.addEventListener('pointercancel', stop, { once: true });
+            });
+            btn.addEventListener('pointerleave', stop);
+        });
+        Object.keys(posInputs).forEach((axis) => {
+            const inp = posInputs[axis];
+            if (!inp) return;
+            inp.addEventListener('change', () => {
+                if (o.locked) return;
+                const g = elGeom(it.kind, o);
+                let v = Number(inp.value);
+                if (!g || !isFinite(v)) { refreshPos(); return; }
+                // 手输的数值夹在可见画布内，避免把元素移到画布外再也点不到。
+                const lim = Math.max(1, Math.round((axis === 'x' ? canvas.width : canvas.height) / (scaleNow() || 1)));
+                v = Math.max(0, Math.min(lim, Math.round(v)));
+                const sc = scaleNow() || 1;
+                pushUndo();
+                moveLayerCenter(it, axis === 'x' ? v * sc : g.cx, axis === 'y' ? v * sc : g.cy);
+                refreshPos();
+                renderPreviewSoon();
+            });
+        });
+        box.querySelectorAll('[data-li-range]').forEach((r) => {
+            const prop = r.dataset.liRange;
+            const out = box.querySelector(`[data-li-out="${prop}"]`);
+            const fmt = (v) => prop === 'size' ? `${v}${it.kind === 'sticker' ? '%' : ''}`
+                : prop === 'rotation' ? `${v}°` : `${v}%`;
+            const apply = () => {
+                if (o.locked) return;
+                if (r.dataset.undo !== '1') { pushUndo(); r.dataset.undo = '1'; }
+                const v = Math.round(Number(r.value));
+                if (!isFinite(v)) return;
+                if (prop === 'size') {
+                    if (it.kind === 'logo') o.size = Math.max(10, v);
+                    else if (it.kind === 'sticker') o.scale = Math.max(0.1, Math.min(4, v / 100));
+                    else o.fontSize = Math.max(12, Math.min(240, v));
+                } else if (prop === 'rotation') {
+                    o.rotation = Math.max(-180, Math.min(180, v));
+                } else if (prop === 'opacity') {
+                    o.opacity = Math.max(0, Math.min(100, v));
+                }
+                if (out) out.textContent = fmt(v);
+                renderPreviewSoon();
+            };
+            const reset = () => { delete r.dataset.undo; };
+            r.addEventListener('pointerdown', reset);
+            r.addEventListener('input', apply);
+            r.addEventListener('change', reset);
+            r.addEventListener('blur', reset);
+        });
+    }
+    function alignLayers(mode) {
+        const items = movableLayerSelection();
+        if (items.length < 2) { hint('至少选中两个可移动图层'); return; }
+        const geos = items.map((it) => ({ it, g: elGeom(it.kind, it.obj) })).filter((x) => x.g);
+        if (geos.length < 2) return;
+        pushUndo();
+        const minX = Math.min.apply(null, geos.map((x) => x.g.x));
+        const maxX = Math.max.apply(null, geos.map((x) => x.g.x + x.g.w));
+        const minY = Math.min.apply(null, geos.map((x) => x.g.y));
+        const maxY = Math.max.apply(null, geos.map((x) => x.g.y + x.g.h));
+        geos.forEach(({ it, g }) => {
+            let cx = g.cx, cy = g.cy;
+            if (mode === 'left') cx = minX + g.w / 2;
+            else if (mode === 'hcenter') cx = (minX + maxX) / 2;
+            else if (mode === 'right') cx = maxX - g.w / 2;
+            else if (mode === 'top') cy = minY + g.h / 2;
+            else if (mode === 'vcenter') cy = (minY + maxY) / 2;
+            else if (mode === 'bottom') cy = maxY - g.h / 2;
+            moveLayerCenter(it, cx, cy);
+        });
+        haptic(10);
+        render('edit');
+        renderPreviewSoon();
+        hint('已对齐选中图层');
+    }
+    function distributeLayers(axis) {
+        const items = movableLayerSelection();
+        if (items.length < 3) { hint('分布至少需要三个图层'); return; }
+        const geos = items.map((it) => ({ it, g: elGeom(it.kind, it.obj) })).filter((x) => x.g);
+        if (geos.length < 3) return;
+        geos.sort((a, b) => (axis === 'h' ? a.g.cx - b.g.cx : a.g.cy - b.g.cy));
+        const first = axis === 'h' ? geos[0].g.cx : geos[0].g.cy;
+        const last = axis === 'h' ? geos[geos.length - 1].g.cx : geos[geos.length - 1].g.cy;
+        const step = (last - first) / (geos.length - 1);
+        pushUndo();
+        geos.forEach(({ it, g }, i) => {
+            const v = first + step * i;
+            moveLayerCenter(it, axis === 'h' ? v : g.cx, axis === 'h' ? g.cy : v);
+        });
+        haptic(10);
+        render('edit');
+        renderPreviewSoon();
+        hint(axis === 'h' ? '已横向均匀分布' : '已纵向均匀分布');
+    }
+    // 图层拖拽排序：只改 layerOrder，不重排底层数组，选中 key / 文字索引保持稳定。
+    function bindLayerDrag(list) {
+        if (!list) return;
+        list.querySelectorAll('[data-layer-drag]').forEach((handle) => {
+            handle.addEventListener('pointerdown', (e) => {
+                if (e.button != null && e.button !== 0) return;
+                const key = handle.dataset.layerDrag;
+                const it = layerFind(key);
+                if (!it || it.fixed) return;
+                if (it.locked) { hint('图层已锁定，先解锁再拖动'); return; }
+                e.preventDefault();
+                e.stopPropagation();
+                const row = handle.closest('.layer-row');
+                if (!row) return;
+                const rows = Array.from(list.querySelectorAll('.layer-row:not(.layer-fixed)'));
+                const from = rows.indexOf(row);
+                if (from < 0) return;
+                const rects = rows.map((r) => r.getBoundingClientRect());
+                const ghost = row.cloneNode(true);
+                ghost.classList.add('layer-ghost');
+                ghost.style.width = rects[from].width + 'px';
+                ghost.style.height = rects[from].height + 'px';
+                ghost.style.left = rects[from].left + 'px';
+                ghost.style.top = rects[from].top + 'px';
+                document.body.appendChild(ghost);
+                row.classList.add('layer-dragging');
+                let target = from, moved = false, done = false, lastHover = from;
+                const paint = (t) => {
+                    rows.forEach((r, i) => r.classList.toggle('layer-drop', i === t));
+                };
+                paint(from);
+                const move = (ev) => {
+                    const dy = ev.clientY - rects[from].top;
+                    if (Math.abs(dy) > 4) moved = true;
+                    ghost.style.transform = `translateY(${dy}px)`;
+                    let t = rows.length;
+                    for (let i = 0; i < rects.length; i++) {
+                        if (ev.clientY < rects[i].top + rects[i].height / 2) { t = i; break; }
+                    }
+                    target = t;
+                    if (t !== lastHover) {
+                        lastHover = t;
+                        paint(t);
+                        if (moved) haptic(4);
+                    }
+                };
+                const up = () => {
+                    if (done) return;
+                    done = true;
+                    document.removeEventListener('pointermove', move);
+                    document.removeEventListener('pointerup', up);
+                    document.removeEventListener('pointercancel', up);
+                    ghost.remove();
+                    row.classList.remove('layer-dragging');
+                    rows.forEach((r) => r.classList.remove('layer-drop'));
+                    if (!moved) return;
+                    const ins = target > from ? target - 1 : target;
+                    if (ins === from) return;
+                    const order = ensureLayerOrder(state.template);
+                    const i = order.indexOf(it.lid);
+                    if (i < 0) return;
+                    pushUndo();
+                    order.splice(i, 1);
+                    order.splice(Math.max(0, Math.min(order.length, ins)), 0, it.lid);
+                    haptic(12);
+                    render('edit');
+                    renderPreviewSoon();
+                    hint('图层顺序已更新');
+                };
+                document.addEventListener('pointermove', move);
+                document.addEventListener('pointerup', up);
+                document.addEventListener('pointercancel', up);
+            });
+        });
     }
 
     function editPage() {
+        // 旧草稿/旧入口可能还留着 photo；统一并到基础页，避免出现空面板。
+        if (!state.editSub || state.editSub === 'photo') state.editSub = 'border';
+        const saveMode = state.editSub === 'style';
         const chips = EDIT_SUBS.map(([k, label]) =>
-            `<button class="chip${state.editSub === k ? ' active' : ''}" data-edit-sub="${k}">${label}</button>`).join('');
+            `<button class="chip${state.editSub === k ? ' active' : ''}" data-edit-sub="${k}">${label}</button>`).join('')
+            + (saveMode ? `<button class="chip active" data-edit-sub="border">完成 / 返回</button>` : '');
         if (!state.image) {
             return `<div class="chips edit-subs">${chips}</div><p class="panel-note">先导入一张照片，再选一个风格</p>`;
         }
@@ -4160,13 +5132,24 @@
             pxW: canvas.width || ts.w,
             pxH: canvas.height || ts.h
         };
-        const body = state.editSub === 'photo'
-            ? photoOrientHtml()
-            : ((window.QF_EditPanel && window.QF_EditPanel.html(state.editSub, state.template, state.template.photoFrameStyle, info))
-                || '<p class="panel-note">编辑面板尚未就绪</p>');
+        const panelHtml = (sub) => (window.QF_EditPanel && window.QF_EditPanel.html(sub, state.template, state.template.photoFrameStyle, info))
+            || '<p class="panel-note">编辑面板尚未就绪</p>';
+        // 照片方向不再单独占一个子页，收进「基础」底部，默认折叠；
+        // 元素页额外挂「本机 Logo」池，批量导入后从这里取用。
+        let body;
+        if (state.editSub === 'border') {
+            body = panelHtml('border') + `<details class="ctl-group" id="photoOrientGroup"><summary>照片方向</summary>${photoOrientHtml()}</details>`;
+        } else if (state.editSub === 'element') {
+            // 批量导入入口和本机 Logo 池放最上面：导入后就在同一屏里点缩略图。
+            body = logoPoolHtml() + panelHtml('element');
+        } else {
+            body = panelHtml(state.editSub);
+        }
+        const insp = layerInspectorBlock();
         return `${currentStrip()}
-            ${layerListHtml()}
             <div class="chips edit-subs">${chips}</div>
+            ${saveMode ? '<p class="ctl-sub">保存 / 分享当前风格 · 改完点「完成 / 返回」</p>' : ''}
+            ${insp}
             ${body}`;
     }
 
@@ -4323,51 +5306,28 @@
         panel.querySelectorAll('[data-edit-sub]').forEach((b) => {
             b.addEventListener('click', () => { state.editSub = b.dataset.editSub; render('edit'); });
         });
-        panel.querySelectorAll('[data-layer]').forEach((row) => {
-            row.addEventListener('click', (e) => {
-                if (e.target.closest('[data-layer-eye],[data-layer-up],[data-layer-down],[data-layer-del]')) return;
-                const key = row.dataset.layer;
-                state.selectedElement = key;
-                if (window.QF_EditPanel) window.QF_EditPanel.selectElement(key);
-                state.editSub = key.split(':')[0] === 'border' ? 'border'
-                    : (key.split(':')[0] === 'text' ? 'text' : 'element');
-                render('edit');
-                drawSelection();
-                hint('已选中图层 · 可直接在画布上拖动');
+        // 本机 Logo 池：批量导入只入池；点缩略图加到画面，长按删除。
+        const batchLogoBtn = document.getElementById('btnBatchLogo');
+        if (batchLogoBtn) batchLogoBtn.addEventListener('click', importLogoBatch);
+        const zipLogoBtn = document.getElementById('btnZipLogo');
+        if (zipLogoBtn) zipLogoBtn.addEventListener('click', importLogoZip);
+        panel.querySelectorAll('[data-pool-logo]').forEach((b) => {
+            let hold = 0, fired = false;
+            b.addEventListener('pointerdown', () => {
+                fired = false;
+                hold = setTimeout(() => { fired = true; hold = 0; deletePoolLogo(Number(b.dataset.poolLogo)); }, 650);
+            });
+            ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+                b.addEventListener(ev, () => clearTimeout(hold)));
+            b.addEventListener('click', (e) => {
+                clearTimeout(hold);
+                if (fired) { fired = false; e.preventDefault(); return; }
+                addPoolLogo(Number(b.dataset.poolLogo));
             });
         });
-        panel.querySelectorAll('[data-layer-eye]').forEach((b) => b.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const key = b.dataset.layerEye;
-            const arr = layerArray(key), i = Number(String(key).split(':')[1]);
-            if (!arr || !arr[i]) return;
-            pushUndo();
-            arr[i].visible = arr[i].visible === false;
-            render('edit'); renderPreviewSoon();
-        }));
-        panel.querySelectorAll('[data-layer-up],[data-layer-down]').forEach((b) => b.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const key = b.dataset.layerUp || b.dataset.layerDown;
-            const arr = layerArray(key), i = Number(String(key).split(':')[1]);
-            const j = b.dataset.layerUp ? i - 1 : i + 1;
-            if (!arr || i < 0 || j < 0 || j >= arr.length) return;
-            pushUndo();
-            [arr[i], arr[j]] = [arr[j], arr[i]];
-            state.selectedElement = String(key).split(':')[0] + ':' + j;
-            render('edit'); renderPreviewSoon();
-        }));
-        panel.querySelectorAll('[data-layer-del]').forEach((b) => b.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const key = b.dataset.layerDel;
-            const arr = layerArray(key), i = Number(String(key).split(':')[1]);
-            if (!arr || !arr[i]) return;
-            pushUndo();
-            arr.splice(i, 1);
-            state.selectedElement = '';
-            if (window.QF_EditPanel) window.QF_EditPanel.selectElement('');
-            render('edit'); renderPreviewSoon();
-            hint('已删除图层');
-        }));
+        bindLayerInspector();
+        renderLayerDrawer();
+        updateLayerFab();
         if (state.tab === 'edit' && window.QF_EditPanel) {
             window.QF_EditPanel.bind(panel, () => { syncSignaturePref(); updateExifBadge(); renderPreviewSoon(); },
                 () => { render('edit'); renderPreviewSoon(); },
@@ -4535,6 +5495,7 @@
         });
         const grand = document.getElementById('btnGradeRandom');
         if (grand) grand.addEventListener('click', randomRecipe);
+        if (state.tab === 'grade') bindColorSchemePanel(panel);
         if (state.tab === 'grade' && window.QF_GradeExtra) {
             window.QF_GradeExtra.bind(panel, (patch) => {
                 if (typeof A.setGrade === 'function') A.setGrade(patch);
@@ -4804,7 +5765,8 @@
                 state.crop.touched = false;
             }
             state.tab = d.tab || 'style';
-            state.editSub = d.editSub || 'border';
+            state.editSub = (d.editSub === 'text' || d.editSub === 'element' || d.editSub === 'style')
+                ? d.editSub : 'border';
             scalePresetFonts(state.template, state.image);
             updateEmpty();
             render(state.tab);
@@ -4842,6 +5804,8 @@
         if (page !== 'edit' && cropEdit) closeCropEdit(true);
         state.page = page;
         appEl.dataset.page = page;
+        if (page !== 'edit') closeLayerDrawer();
+        updateLayerFab();
         pageHome.hidden = page !== 'home';
         pageEdit.hidden = page !== 'edit';
         if (pageDesign) pageDesign.hidden = page !== 'design';
@@ -4871,6 +5835,7 @@
         stageBar(state.image ? (styleName || state.image.name) : '未选择风格',
             state.image ? `${dimsOf(state.image)} · ${state.images.length} 张照片` : '先导入一张照片');
         updateUndoUI();
+        renderLayerDrawer();
     }
 
     /* ── 首页：一条纵向信息流，每段是一排横滑卡 ─────────────────── */
@@ -5178,7 +6143,10 @@
         set('mineSignSum', sigs.length ? `${sigs.length} 条` : '未添加');
         set('mineFocalSum', (state.template && state.template.focalEq === 1) ? '等效焦距' : '原始焦距');
         const logos = (state.template && state.template.logoElements) || [];
-        set('mineLogoSum', logos.length ? `${logos.length} 个 · 可管理` : '到元素页添加');
+        const poolN = getLogoPool().length;
+        set('mineLogoSum', (logos.length || poolN)
+            ? `${logos.length} 个 · 本机池 ${poolN}`
+            : '到元素页添加');
         const plat = window.qfsNative.platform();
         set('mineCacheSum', plat === 'android' || plat === 'ios' ? '查看与清理' : '无本机缓存');
         set('minePlatform', window.qfsNative.platform());
@@ -5402,17 +6370,309 @@
         state.template.logoElements.push(el);
         A.template = state.template;
         try { if (typeof window.getElementBitmap === 'function') window.getElementBitmap(dataUrl); } catch (_) {}
-        // 存进本机图标池，换风格/重启后还能再找回来（与桌面 qfs_custom_icons 同键）
+        // 存进本机图标池，换风格/重启后还能再找回来（与桌面 qfs_custom_icons 同键）。
+        // 池里存 512px 的压缩副本：画布元素保留原图，池不会因为一张大图把存储写满。
         try {
-            const saved = JSON.parse(Store.get('qfs_custom_icons', '[]'));
-            saved.push({ name, dataUrl, custom: true });
-            Store.set('qfs_custom_icons', JSON.stringify(saved.slice(-30)));
+            const poolUrl = await logoToPng(src.el, 512) || dataUrl;
+            const saved = getLogoPool();
+            if (!saved.some((x) => x.dataUrl === poolUrl)) {
+                saved.push({ name, dataUrl: poolUrl, custom: true });
+                saveLogoPool(saved);
+            }
         } catch (_) {}
         state.editSub = 'element';
         render('edit');
         renderPreview(true);
         refreshMine();
         hint(`已导入 Logo「${name}」· 画布上可拖动缩放`);
+    }
+
+    /* ── 本机 Logo 池：批量导入多张图，先入库，再点缩略图加到画面 ─────── */
+    const LOGO_POOL_KEY = 'qfs_custom_icons';
+    function getLogoPool() {
+        try {
+            const arr = JSON.parse(Store.get(LOGO_POOL_KEY, '[]'));
+            return Array.isArray(arr) ? arr.filter((x) => x && x.dataUrl) : [];
+        } catch (_) { return []; }
+    }
+    function saveLogoPool(list) {
+        let out = (list || []).filter((x) => x && x.dataUrl);
+        let json = JSON.stringify(out);
+        // localStorage 容量有限：最多 80 个；超过约 4.2MB 时丢最旧的，避免整池写不进去。
+        while (out.length > 80 || (json.length > 4200000 && out.length > 1)) {
+            out = out.slice(1);
+            json = JSON.stringify(out);
+        }
+        Store.set(LOGO_POOL_KEY, json);
+        return out;
+    }
+    function logoToPng(el, max) {
+        return new Promise((resolve) => {
+            try {
+                const iw = (el && (el.naturalWidth || el.width)) || 0;
+                const ih = (el && (el.naturalHeight || el.height)) || 0;
+                if (!iw || !ih) { resolve(''); return; }
+                const k = Math.min(1, (max || 512) / Math.max(iw, ih));
+                const c = document.createElement('canvas');
+                c.width = Math.max(1, Math.round(iw * k));
+                c.height = Math.max(1, Math.round(ih * k));
+                const g = c.getContext('2d');
+                g.clearRect(0, 0, c.width, c.height);
+                g.drawImage(el, 0, 0, c.width, c.height);
+                resolve(c.toDataURL('image/png'));
+            } catch (_) { resolve(''); }
+        });
+    }
+    function logoPoolHtml() {
+        const pool = getLogoPool();
+        const items = pool.map((p, i) => {
+            const name = String(p.name || 'Logo');
+            return `<button type="button" class="logo-pool-item" data-pool-logo="${i}"`
+                + ` title="${esc(name)}" aria-label="添加 ${esc(name)}">`
+                + `<img src="${esc(p.dataUrl)}" alt="" loading="lazy" decoding="async"></button>`;
+        }).join('');
+        return `<div class="text-acts"><button id="btnBatchLogo" type="button">＋ 批量导入 Logo</button>`
+            + `<button id="btnZipLogo" type="button">从 ZIP / Eaglepack 导入</button></div>`
+            + `<details class="ctl-group logo-pool-group" open><summary>本机 Logo · ${pool.length}</summary>`
+            + (pool.length ? `<div class="logo-pool">${items}</div>`
+                : '<p class="design-empty">还没有本机 Logo。批量导入后，点缩略图就能加到画面。</p>')
+            + `<p class="ctl-sub">点缩略图加到画面；长按缩略图删除。只存本机，不上传。</p></details>`;
+    }
+    async function importLogoBatch() {
+        if (!state.template) { hint('先套一个风格'); return; }
+        let list = [];
+        try { list = await window.qfsNative.pickImages(); }
+        catch (_) { hint('选图失败'); return; }
+        if (!list || !list.length) return;
+        hint(`正在读取 ${list.length} 个 Logo…`);
+        const pool = getLogoPool();
+        let added = 0, dup = 0;
+        for (const src of list) {
+            try {
+                // 批量入库压到 512px 长边：透明底保留，同时避免几十张图把本机存储写满。
+                const dataUrl = await logoToPng(src.el, 512);
+                if (!dataUrl) continue;
+                if (pool.some((p) => p.dataUrl === dataUrl)) { dup += 1; continue; }
+                const name = (String(src.name || '').replace(/\.[a-z0-9]+$/i, '').trim() || '我的 Logo').slice(0, 24);
+                pool.push({ name, dataUrl, custom: true });
+                added += 1;
+            } catch (_) {}
+        }
+        saveLogoPool(pool);
+        render('edit');
+        refreshMine();
+        if (!added) {
+            hint(dup ? `没有新 Logo（跳过 ${dup} 个重复）` : '没有读到可用图片');
+            return;
+        }
+        hint(`已导入 ${added} 个 Logo${dup ? ` · 跳过 ${dup} 个重复` : ''} · 点缩略图加到画面`);
+    }
+
+    /* ── ZIP / Eaglepack：只读取里面的图片，解到本机 Logo 池 ─────────── */
+    function zipEntryName(bytes, flags) {
+        try { return new TextDecoder((flags & 0x800) ? 'utf-8' : 'latin1').decode(bytes); }
+        catch (_) { return new TextDecoder('utf-8').decode(bytes); }
+    }
+    function readZipEntries(buffer) {
+        const u8 = new Uint8Array(buffer);
+        const dv = new DataView(buffer);
+        if (u8.length < 22) throw new Error('文件太小，不是 zip');
+        let eocd = -1;
+        const stop = Math.max(0, u8.length - 65557);
+        for (let i = u8.length - 22; i >= stop; i--) {
+            if (u8[i] === 0x50 && u8[i + 1] === 0x4b && u8[i + 2] === 0x05 && u8[i + 3] === 0x06) { eocd = i; break; }
+        }
+        if (eocd < 0) throw new Error('不是有效的 zip');
+        const count = dv.getUint16(eocd + 10, true);
+        const cdSize = dv.getUint32(eocd + 12, true);
+        const cdOff = dv.getUint32(eocd + 16, true);
+        if (cdOff === 0xffffffff || count === 0xffff) throw new Error('暂不支持 ZIP64');
+        if (cdOff + cdSize > u8.length) throw new Error('zip 目录越界');
+        const out = [];
+        let p = cdOff;
+        for (let i = 0; i < count; i++) {
+            if (p + 46 > u8.length || dv.getUint32(p, true) !== 0x02014b50) break;
+            const flags = dv.getUint16(p + 8, true);
+            const method = dv.getUint16(p + 10, true);
+            const compSize = dv.getUint32(p + 20, true);
+            const rawSize = dv.getUint32(p + 24, true);
+            const nameLen = dv.getUint16(p + 28, true);
+            const extraLen = dv.getUint16(p + 30, true);
+            const commentLen = dv.getUint16(p + 32, true);
+            const localOff = dv.getUint32(p + 42, true);
+            const name = zipEntryName(u8.subarray(p + 46, p + 46 + nameLen), flags).replace(/\\/g, '/');
+            out.push({ name, flags, method, compSize, rawSize, localOff });
+            p += 46 + nameLen + extraLen + commentLen;
+        }
+        return out;
+    }
+    async function readZipEntry(buffer, entry) {
+        const u8 = new Uint8Array(buffer);
+        const dv = new DataView(buffer);
+        const p = entry.localOff;
+        if (p + 30 > u8.length || dv.getUint32(p, true) !== 0x04034b50) throw new Error('zip 本地头损坏');
+        const nameLen = dv.getUint16(p + 26, true);
+        const extraLen = dv.getUint16(p + 28, true);
+        const start = p + 30 + nameLen + extraLen;
+        if (start + entry.compSize > u8.length) throw new Error('zip 数据越界');
+        const data = u8.slice(start, start + entry.compSize);
+        if (entry.method === 0) return data;
+        if (entry.method !== 8) throw new Error('不支持的压缩方式');
+        if (typeof DecompressionStream === 'undefined') throw new Error('系统不支持解压');
+        const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    function zipImageEntries(entries) {
+        return entries.filter((e) => {
+            if (e.flags & 1) return false;                 // 加密条目
+            const n = String(e.name || '').replace(/\\/g, '/');
+            if (!n || n.endsWith('/')) return false;
+            if (/(^|\/)__MACOSX\//.test(n) || /(^|\/)\._/.test(n)) return false;
+            if (/_thumbnail\.[a-z0-9]+$/i.test(n)) return false;
+            if (!/\.(png|jpe?g|webp|svg)$/i.test(n)) return false;
+            if (e.rawSize > 12 * 1024 * 1024) return false; // 单张图上限，防止坏包
+            return true;
+        });
+    }
+    function eagleEntryBase(name) {
+        // Eagle 包里同一个 Logo 会同时存 SVG/PNG；按完整文件名去重，
+        // 保留 _White / _Black / -1 这些变体，不要把它们合并掉。
+        return String(name).split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
+    }
+    function preferEagleEntries(entries) {
+        const groups = new Map();
+        entries.forEach((e) => {
+            const k = eagleEntryBase(e.name);
+            if (!groups.has(k)) groups.set(k, []);
+            groups.get(k).push(e);
+        });
+        const rank = (e) => {
+            const ext = (e.name.split('.').pop() || '').toLowerCase();
+            return ext === 'png' ? 0 : (ext === 'jpg' || ext === 'jpeg') ? 1 : ext === 'webp' ? 2 : 3;
+        };
+        return Array.from(groups.values()).map((g) => g.slice().sort((a, b) => rank(a) - rank(b))[0]);
+    }
+    async function zipEntryToDataUrl(bytes, name) {
+        const ext = (String(name).split('.').pop() || '').toLowerCase();
+        const type = ext === 'svg' ? 'image/svg+xml'
+            : ext === 'webp' ? 'image/webp'
+                : (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : 'image/png';
+        const blob = new Blob([bytes], { type });
+        const url = URL.createObjectURL(blob);
+        try {
+            const img = new Image();
+            await new Promise((res, rej) => {
+                img.onload = res;
+                img.onerror = () => rej(new Error('图片解码失败'));
+                img.src = url;
+            });
+            return await logoToPng(img, 512);
+        } finally {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+        }
+    }
+    async function importLogoZip() {
+        if (!state.template) { hint('先套一个风格'); return; }
+        let file = null;
+        try { file = await window.qfsNative.pickZip(); }
+        catch (_) { hint('选择文件失败'); return; }
+        if (!file) return;
+        if (file.error) { hint('读取失败：' + file.error); return; }
+        if (!file.buffer || file.buffer.byteLength > 120 * 1024 * 1024) {
+            hint('压缩包过大（上限 120MB）');
+            return;
+        }
+        hint('正在解包…');
+        try {
+            const all = readZipEntries(file.buffer);
+            const eagle = /\.eaglepack$/i.test(file.name || '')
+                || all.some((e) => String(e.name).split('/').pop() === 'pack.json');
+            const entries = zipImageEntries(all);
+            if (!entries.length) { hint('压缩包里没有可用的 PNG / JPG / SVG'); return; }
+            if (entries.some((e) => e.method === 8) && typeof DecompressionStream === 'undefined') {
+                hint('当前系统不支持解压，请解压后批量导入');
+                return;
+            }
+            const picked = (eagle ? preferEagleEntries(entries) : entries).slice(0, 80);
+            const pool = getLogoPool();
+            let added = 0, dup = 0, failed = 0;
+            for (let i = 0; i < picked.length; i++) {
+                if (i % 4 === 0) hint(`正在解包 ${i + 1}/${picked.length}…`);
+                try {
+                    const bytes = await readZipEntry(file.buffer, picked[i]);
+                    const dataUrl = await zipEntryToDataUrl(bytes, picked[i].name);
+                    if (!dataUrl) { failed += 1; continue; }
+                    if (pool.some((p) => p.dataUrl === dataUrl)) { dup += 1; continue; }
+                    const name = picked[i].name.split('/').pop().replace(/\.[^.]+$/, '').trim() || '我的 Logo';
+                    pool.push({ name: name.slice(0, 24), dataUrl, custom: true });
+                    added += 1;
+                } catch (_) { failed += 1; }
+            }
+            saveLogoPool(pool);
+            render('edit');
+            refreshMine();
+            if (!added) {
+                hint(`没有导入新 Logo${dup ? ` · 跳过 ${dup} 个重复` : ''}${failed ? ` · ${failed} 个读取失败` : ''}`);
+                return;
+            }
+            hint(`已从压缩包导入 ${added} 个 Logo${dup ? ` · 跳过 ${dup} 个重复` : ''}${failed ? ` · ${failed} 个失败` : ''} · 点缩略图加到画面`);
+        } catch (e) {
+            hint('解包失败：' + ((e && e.message) || e));
+        }
+    }
+
+    async function addPoolLogo(index) {
+        const pool = getLogoPool();
+        const p = pool[index];
+        if (!p) return;
+        if (!state.template) { hint('先套一个风格'); return; }
+        pushUndo();
+        const bmp = window.qfsImage();
+        await new Promise((res) => { bmp.onload = res; bmp.onerror = res; bmp.src = p.dataUrl; });
+        if (!bmp.naturalWidth) { hint('Logo 加载失败'); return; }
+        const ratio = (bmp.naturalHeight / bmp.naturalWidth) || 1;
+        const cw = Math.max(1, canvas.width || 1000);
+        const ch = Math.max(1, canvas.height || 1000);
+        const size = Math.max(40, Math.min(Math.round(cw * 0.16), 500,
+            Math.round(ch * 0.5 / Math.max(ratio, 0.05))));
+        const els = state.template.logoElements || (state.template.logoElements = []);
+        // 连续点多个时错开一点，别全部叠在正中间。
+        const n = els.length;
+        const el = {
+            name: p.name || ('Logo ' + (n + 1)), dataUrl: p.dataUrl, img: null,
+            x: Math.round(cw / 2 + ((n % 3) - 1) * 24),
+            y: Math.round(ch / 2 + (Math.floor(n / 3) % 3 - 1) * 24),
+            size, opacity: 100, rotation: 0, z: 10, free: 1, ratio
+        };
+        els.push(el);
+        A.template = state.template;
+        try { if (typeof window.getElementBitmap === 'function') window.getElementBitmap(p.dataUrl); } catch (_) {}
+        state.editSub = 'element';
+        render('edit');
+        renderPreview(true);
+        refreshMine();
+        hint(`已添加 Logo「${el.name}」· 画布上可拖动缩放`);
+    }
+    function deletePoolLogo(index) {
+        const pool = getLogoPool();
+        const p = pool[index];
+        if (!p) return;
+        openStyleModal({
+            title: '删除本机 Logo',
+            body: `<p class="modal-note">从本机 Logo 池删除「${esc(p.name || 'Logo')}」？已经加到画面的 Logo 不受影响。</p>`,
+            actions: [
+                { label: '取消' },
+                { label: '删除', primary: true, onClick: () => {
+                    closeStyleModal();
+                    const next = getLogoPool();
+                    next.splice(index, 1);
+                    saveLogoPool(next);
+                    render('edit');
+                    refreshMine();
+                    hint('已删除本机 Logo');
+                } }
+            ]
+        });
     }
 
     function openLegalModal(title, html) {
@@ -5483,6 +6743,7 @@
     function handleBack() {
         if (state.editingText || (textEditor && !textEditor.hidden)) { closeTextEditor(true); return true; }
         if (styleModalEl) { closeStyleModal(); return true; }
+        if (layerDrawerOpen) { closeLayerDrawer(); return true; }
         if (exportSheetEl && !exportSheetEl.hidden) { closeExportSheet(); return true; }
         const av = document.getElementById('avatarSheet');
         if (av && !av.hidden) { av.hidden = true; return true; }
@@ -5613,6 +6874,13 @@
         else showPage('edit');
     });
     document.getElementById('exifTopBtn').addEventListener('click', openExifInfo);
+    const hdrMoreBtn = document.getElementById('btnHdrMore');
+    if (hdrMoreBtn) hdrMoreBtn.addEventListener('click', openHeaderMore);
+    const layerFabBtn = document.getElementById('btnLayerDrawer');
+    if (layerFabBtn) layerFabBtn.addEventListener('click', openLayerDrawer);
+    document.querySelectorAll('[data-layer-drawer-close]').forEach((b) => {
+        b.addEventListener('click', closeLayerDrawer);
+    });
     document.getElementById('btnGrid').addEventListener('click', () => {
         gridOn = !gridOn;
         document.getElementById('btnGrid').classList.toggle('on', gridOn);
