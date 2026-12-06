@@ -2028,6 +2028,10 @@
         state.crop.touched = false;
         Object.assign(A, { image: im, images: state.images, template: state.template });
         scalePresetFonts(state.template, im);
+        // trimPhotoCaches 把其他图的 lowKey 作废了（但留着那张小图省内存）。
+        // 切回来时若不重建，gradeSource() 会因为 lowKey 为空直接返回 im.el 原图 ——
+        // 表现就是「调色没了，碰一下滑块又回来了」。这里按当前图参数重建 low 缓存。
+        if (typeof A.rebuildGrade === 'function') A.rebuildGrade('low');
         // 恢复这张照片自己的视图；没记过就回到默认 1×，不继承上一张的构图
         restoreView(im);
         render(state.tab);
