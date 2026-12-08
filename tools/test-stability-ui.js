@@ -118,6 +118,48 @@ app.whenReady().then(async () => {
     check(JSON.stringify(sorted.slots) === '[2,1]', '拼图槽位下标同步重映射', JSON.stringify(sorted.slots));
     check(JSON.stringify(sorted.sel) === '[2]', '多选下标跟着对象走', JSON.stringify(sorted.sel));
 
+    // ── 拖动元素高频路径：只刷新画面，不逐帧 syncModelFromUI / 深拷贝模板 ──
+    const dragLive = await exec(`(async () => {
+        const A = window.App;
+        const c = document.createElement('canvas'); c.width = 600; c.height = 400;
+        c.getContext('2d').fillStyle = '#888'; c.getContext('2d').fillRect(0, 0, 600, 400);
+        const im = new Image();
+        await new Promise(r => { im.onload = r; im.onerror = r; im.src = c.toDataURL('image/png'); });
+        const img = { el: im, name: 'drag-live.png', w: 600, h: 400, exif: {}, customSettings: null };
+        A.images = [img]; A.image = img; A.currentIdx = 0; A.selectedIdx = [0];
+        A.imageTemplates = new Map();
+        const el = { name: 'drag-live', dataUrl: 'data:image/png;base64,', x: 100, y: 100,
+            size: 60, ratio: 1, opacity: 100, rotation: 0, z: 10 };
+        A.template = A.defaultTemplate();
+        A.template.logoElements = [el];
+        A.selectedEls = [{ kind: 'logo', obj: el }];
+        A.displayMax = 800;
+        A.scheduleRender(true);
+        await A.flushRender();
+        const drag = { kind: 'logo', ref: el, sx: 0, sy: 0, x: el.x, y: el.y,
+            cw0: A.dom.canvas.width, ch0: A.dom.canvas.height, moved: true };
+        let clones = 0, syncs = 0;
+        const oc = A.cloneTemplate, os = A.syncModelFromUI;
+        A.cloneTemplate = function () { clones++; return oc.apply(this, arguments); };
+        A.syncModelFromUI = function () { syncs++; return os.apply(this, arguments); };
+        let during;
+        try {
+            for (let i = 0; i < 40; i++) A.moveElement(drag, 120 + i * 3, 120 + i * 2);
+            during = { clones, syncs };
+            A.commitNoPush();
+        } finally {
+            A.cloneTemplate = oc;
+            A.syncModelFromUI = os;
+        }
+        return { during, after: { clones, syncs }, x: el.x, y: el.y, rx: el.rx, ry: el.ry };
+    })()`);
+    check(dragLive.during.clones === 0 && dragLive.during.syncs === 0,
+        '拖动中不深拷贝模板、不全量 syncModelFromUI', JSON.stringify(dragLive.during));
+    check(dragLive.after.clones >= 1 && dragLive.after.syncs >= 1,
+        '松手提交时才落盘一次', JSON.stringify(dragLive.after));
+    check(dragLive.x > 100 && dragLive.rx > 0.1,
+        '拖动仍然更新位置与相对比例', JSON.stringify({ x: dragLive.x, y: dragLive.y, rx: dragLive.rx, ry: dragLive.ry }));
+
     console.log('─'.repeat(72));
     if (failures.length) {
         console.log(`失败 ${failures.length} 项：${failures.join(' / ')}`);

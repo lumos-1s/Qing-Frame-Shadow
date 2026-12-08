@@ -88,6 +88,9 @@ const CLASSIC_DEFAULTS = {
         lightLeakEnable: 0, lightLeakType: 'warm', lightLeakOpacity: 20, lightLeakAngle: 45,
         filmGrainEnable: 0, filmGrainIntensity: 10
     },
+    // 插件端「画框本身就是主体」的预设默认不画相机参数条。
+    // 顶层字段随 shared/presets → 手机/插件 bundle 原样分发；这里给新图层边框补一个显式默认值。
+    paramStripDefaultOff: false,
     layerList: [],
     decorConfig: { textLines: [], stickers: [] }
 };

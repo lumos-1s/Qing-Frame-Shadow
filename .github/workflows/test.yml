@@ -44,6 +44,11 @@ jobs:
       - name: Static checks
         run: npm run check
 
+      # host.jsx 的函数被误删时，mock 会顶上让 UI 测试全绿，真机才暴露。
+      # 这条纯 node、秒级，用真 host.jsx 跑一遍面板调用的入口。
+      - name: PS 宿主契约
+        run: npm run test:ps:host
+
   gui:
     name: GUI 用例（Windows / Electron 38 套）
     runs-on: windows-latest

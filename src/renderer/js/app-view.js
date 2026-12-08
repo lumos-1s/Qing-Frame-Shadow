@@ -33,6 +33,13 @@ window.App = Object.assign(window.App || {}, {
         this.dom.zoomRange.value = Math.round(nz * 100);
         this.applyZoomStyle();
     },
+    // 适配模式：
+    //   'contain'（默认，Ctrl+0）整张照片装进舞台，至少一边留白——修图时的可靠视角，
+    //             量边距、看暗角、判断四角曝光都必须整张在视野里；
+    //   'cover'  （Ctrl+Alt+0）按比例铺满舞台，超出部分裁在舞台内——只看构图时用。
+    // 两种模式都不改任何导出像素：裁掉的只是屏幕上的显示，stage 的 overflow:hidden 负责收边。
+    fitMode: 'contain',
+
     fitZoom() {
         if (!this.image) return;
         // 导出渲染期间不动 CSS/缩放(画布只是临时放大),避免大导出时视图抖动
@@ -42,16 +49,50 @@ window.App = Object.assign(window.App || {}, {
         const stage = this.dom.stage;
         // 标尺开着时四周各占 20px（再留 2px 缝隙），"适应"要把这块让出去，
         // 否则画布四边正好被尺子压住——量边距的时候最容易踩到。
-        const inset = this.rulersEnabled ? 22 : 4;
+        // 铺满时尺子会自动让位（见 _applyRulerVisibility），所以只留 4px 观感边距：
+        // 否则照片铺到 stage-44 的位置，左右仍会钻到尺子底下 20px 被切一条。
+        const inset = (this.rulersEnabled && this.fitMode !== 'cover') ? 22 : 4;
         const sw = stage.clientWidth - inset * 2, sh = Math.max(60, stage.clientHeight - inset * 2);
         // 用「显示逻辑尺寸」而不是画布像素:手势低清预览时 canvas.width 会临时变小,
         // 拿它算缩放会让画面突然放大;正常态两者相等,行为不变。
         const cw = canvas._logW || canvas.width, ch = canvas._logH || canvas.height;
-        const z = Math.min(sw / cw, sh / ch);
+        // min = 两边都得装下（留白）；max = 铺满，短边溢出被裁。
+        // pan 归零后才是「居中裁切」，否则铺满时画面会偏向左上。
+        const z = this.fitMode === 'cover'
+            ? Math.max(sw / cw, sh / ch)
+            : Math.min(sw / cw, sh / ch);
         this.panX = 0; this.panY = 0;
-        this.setZoom(Math.max(0.1, z));
+        this.setZoom(Math.max(ZOOM_MIN, z));
         // 视图回到「适应」状态:窗口尺寸变化时自动重算(app.js 的 ResizeObserver 读这个标志)
         this._followFit = true;
+        // 取景方式变了，尺子的显隐要跟着重算（铺满时让位，退出铺满自动回来）
+        if (typeof this._applyRulerVisibility === 'function') this._applyRulerVisibility();
+        if (typeof this._syncFitModeBtn === 'function') this._syncFitModeBtn();
+    },
+
+    // 切换取景方式。同一张照片、同一个缩放步进，只是「装得下」还是「铺得满」。
+    setFitMode(mode) {
+        if (!this.image) return;
+        if (this.uiDprOverride === 1) return;
+        const m = mode === 'cover' ? 'cover' : 'contain';
+        this.fitMode = m;
+        this.fitZoom();
+        this.setStatus(m === 'cover'
+            ? '铺满窗口（标尺暂时让位，超出舞台的部分只被裁掉显示，不影响导出）'
+            : '适合屏幕（整张可见）');
+    },
+
+    toggleFitMode() {
+        this.setFitMode(this.fitMode === 'cover' ? 'contain' : 'cover');
+    },
+
+    // 按钮亮灭统一在这里同步：键盘、按钮、切图重置都走同一条，避免状态漂移。
+    _syncFitModeBtn() {
+        const btn = (this.dom && this.dom.btnFitFill) || (this.$ && this.$('btnFitFill'));
+        if (!btn) return;
+        const on = this.fitMode === 'cover';
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        btn.classList.toggle('on', on);
     },
 
     // Ctrl/Cmd+1：100% 显示（1 画面像素 = 1 屏幕像素）。看锐度、噪点、像素级对齐时用。
@@ -372,7 +413,15 @@ window.App = Object.assign(window.App || {}, {
             // 新增快捷键
             else if (mod && e.key.toLowerCase() === 'e') { e.preventDefault(); this.doExport(); }
             else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.applyBorderToSelected(); }
-            else if (mod && e.key === '0') { e.preventDefault(); this.fitZoom(); }
+            // 铺满窗口 / 适合屏幕是同一件事的两种取景：Ctrl+Alt+0 切到铺满（再按一次回到适合）。
+            // 必须排在 Ctrl+0 之前判，否则 Alt 组合会先被 Ctrl+0 吃掉。
+            // e.code 兜一层：部分布局下 Alt+0 的 e.key 不是 '0'。
+            else if (mod && e.altKey && (e.code === 'Digit0' || e.key === '0')) {
+                e.preventDefault();
+                if (this.toggleFitMode) this.toggleFitMode();
+            }
+            // Ctrl+0 始终是「适合屏幕」：即便当前是铺满，也回到整张可见
+            else if (mod && e.key === '0') { e.preventDefault(); this.fitMode = 'contain'; this.fitZoom(); }
             // 100% 与步进缩放：PS 同款键位（Ctrl+1 / Ctrl+±）。
             // 主键盘的 "+" 必须按 Shift 才出得来，所以这里不能加 !e.shiftKey；
             // 小键盘加号/减号的 e.key 也是 '+'/'-'，再用 code 兜一层防布局差异。
@@ -668,12 +717,16 @@ window.App = Object.assign(window.App || {}, {
     user: null,
 
     async initLogin() {
+        const prevName = this.profileSignatureName ? this.profileSignatureName() : '';
         try {
             const u = await window.qingframe.getUser();
             this.user = u;
         } catch (e) {
             this.user = null;
         }
+        // 启动时签名可能先被补成「清框影」；资料读出来后，没被用户改过的签名
+        // 应自动切换成昵称/用户名。
+        if (this.applySignatureDefault) this.applySignatureDefault(prevName);
         this.refreshLoginStatus();
     },
 
@@ -716,6 +769,7 @@ window.App = Object.assign(window.App || {}, {
         const nickname = this.dom.loginNickname.value.trim() || username;
         // 改名字时保留原来的创建时间与头像，不能把资料当新建处理
         const createdAt = (this.user && this.user.createdAt) ? this.user.createdAt : Date.now();
+        const prevName = this.profileSignatureName ? this.profileSignatureName() : '';
         this.user = { username, nickname, createdAt };
         try {
             await window.qingframe.saveUser(this.user);
@@ -725,10 +779,13 @@ window.App = Object.assign(window.App || {}, {
         } catch (e) {
             this.setStatus('保存失败：' + e.message);
         }
+        // 没被用户手动改过的签名（还是清框影/旧昵称）跟着新昵称走。
+        if (this.applySignatureDefault) this.applySignatureDefault(prevName);
         this.refreshLoginStatus();
     },
 
     async doLogout() {
+        const prevName = this.profileSignatureName ? this.profileSignatureName() : '';
         try {
             await window.qingframe.logoutUser();
             this.user = null;
@@ -741,6 +798,8 @@ window.App = Object.assign(window.App || {}, {
         } catch (e) {
             this.setStatus('清除失败：' + e.message);
         }
+        // 自动用旧昵称做签名的，退出后退回「清框影」；用户自己写过的签名不动。
+        if (this.applySignatureDefault) this.applySignatureDefault(prevName);
         this.refreshLoginStatus();
     },
 

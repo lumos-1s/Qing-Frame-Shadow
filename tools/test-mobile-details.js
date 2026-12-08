@@ -221,6 +221,120 @@ app.whenReady().then(async () => {
             const cv = document.getElementById('previewCanvas');
             const px = cv.getContext('2d').getImageData(Math.round(cv.width / 2), Math.round(cv.height / 2), 1, 1).data;
             out.logoPixel = px[0] > 150 && px[1] < 90 && px[2] < 90;
+
+            // 10) 批量导入 Logo：只进本机池，点缩略图再加到画面；长按可删
+            out.batchBtn = !!document.getElementById('btnBatchLogo');
+            localStorage.removeItem('qfs_custom_icons');
+            const beforeCanvas = (window.App.template.logoElements || []).length;
+            const mkLogo = (color, name) => {
+                const c = document.createElement('canvas'); c.width = 240; c.height = 120;
+                const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(30, 20, 180, 80);
+                return { el: c, name, w: 240, h: 120, grade: null };
+            };
+            window.qfsNative.pickImages = async () => [
+                mkLogo('#e01b22', 'batch-a.png'), mkLogo('#1b8fe0', 'batch-b.png'), mkLogo('#1bc04a', 'batch-c.png')
+            ];
+            document.getElementById('btnBatchLogo').click();
+            await wait(1800);
+            const poolAfter = JSON.parse(localStorage.getItem('qfs_custom_icons') || '[]');
+            out.batchAdded = poolAfter.length;
+            out.batchPoolItems = document.querySelectorAll('[data-pool-logo]').length;
+            out.batchCanvasSame = (window.App.template.logoElements || []).length === beforeCanvas;
+            out.batchToast = (document.getElementById('toast') || {}).textContent || '';
+            const poolBtns = document.querySelectorAll('[data-pool-logo]');
+            const target = poolBtns[poolBtns.length - 1];
+            const beforeAdd = (window.App.template.logoElements || []).length;
+            if (target) target.click();
+            await wait(700);
+            const list = window.App.template.logoElements || [];
+            const added = list[list.length - 1];
+            out.poolAddCount = list.length - beforeAdd;
+            out.poolAddName = added && added.name;
+            out.poolAddPng = !!(added && String(added.dataUrl || '').startsWith('data:image/png'));
+            const again = document.querySelectorAll('[data-pool-logo]');
+            const lastPool = again[again.length - 1];
+            if (lastPool) {
+                lastPool.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 92, pointerType: 'touch', button: 0 }));
+                await wait(760);
+                out.batchDeleteModal = !!document.querySelector('#styleModal');
+                const cancel = Array.from(document.querySelectorAll('#styleModal [data-modal-act]')).find(b => /取消/.test(b.textContent));
+                if (cancel) cancel.click();
+                await wait(200);
+            }
+
+            // 11) 从 ZIP / Eaglepack 直读：解包、按完整名去重、优先 PNG
+            out.zipBtn = !!document.getElementById('btnZipLogo');
+            const b64Bytes = (url) => {
+                const s = atob(String(url).split(',')[1] || '');
+                const a = new Uint8Array(s.length);
+                for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+                return a;
+            };
+            const concat = (arrs) => {
+                const len = arrs.reduce((n, a) => n + a.length, 0);
+                const outb = new Uint8Array(len);
+                let at = 0;
+                arrs.forEach((a) => { outb.set(a, at); at += a.length; });
+                return outb;
+            };
+            const buildZip = (files) => {
+                const enc = new TextEncoder();
+                const locals = [], centrals = [];
+                let offset = 0;
+                files.forEach((f) => {
+                    const name = enc.encode(f.name);
+                    const data = f.data;
+                    const local = new Uint8Array(30 + name.length + data.length);
+                    const ld = new DataView(local.buffer);
+                    ld.setUint32(0, 0x04034b50, true);
+                    ld.setUint16(4, 20, true); ld.setUint16(6, 0x800, true);
+                    ld.setUint16(8, 0, true);
+                    ld.setUint32(18, data.length, true); ld.setUint32(22, data.length, true);
+                    ld.setUint16(26, name.length, true);
+                    local.set(name, 30); local.set(data, 30 + name.length);
+                    locals.push(local);
+                    const c = new Uint8Array(46 + name.length);
+                    const cd = new DataView(c.buffer);
+                    cd.setUint32(0, 0x02014b50, true);
+                    cd.setUint16(4, 20, true); cd.setUint16(6, 20, true);
+                    cd.setUint16(8, 0x800, true); cd.setUint16(10, 0, true);
+                    cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true);
+                    cd.setUint16(28, name.length, true);
+                    cd.setUint32(42, offset, true);
+                    c.set(name, 46);
+                    centrals.push(c);
+                    offset += local.length;
+                });
+                const cd = concat(centrals);
+                const eocd = new Uint8Array(22);
+                const ed = new DataView(eocd.buffer);
+                ed.setUint32(0, 0x06054b50, true);
+                ed.setUint16(8, files.length, true); ed.setUint16(10, files.length, true);
+                ed.setUint32(12, cd.length, true); ed.setUint32(16, offset, true);
+                return concat([...locals, cd, eocd]).buffer;
+            };
+            const mkZipLogo = (color) => {
+                const c = document.createElement('canvas'); c.width = 80; c.height = 40;
+                const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(10, 5, 60, 30);
+                return b64Bytes(c.toDataURL('image/png'));
+            };
+            const zipBuffer = buildZip([
+                { name: 'pack.json', data: new TextEncoder().encode('{}') },
+                { name: 'icon-a.svg', data: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#e01b22"/></svg>') },
+                { name: 'icon-a.png', data: mkZipLogo('#e01b22') },
+                { name: 'icon-b.png', data: mkZipLogo('#1b8fe0') }
+            ]);
+            localStorage.removeItem('qfs_custom_icons');
+            const beforeZipCanvas = (window.App.template.logoElements || []).length;
+            window.qfsNative.pickZip = async () => ({ name: 'test.eaglepack', buffer: zipBuffer });
+            document.getElementById('btnZipLogo').click();
+            await wait(1600);
+            const zipPool = JSON.parse(localStorage.getItem('qfs_custom_icons') || '[]');
+            out.zipPool = zipPool.length;
+            out.zipNames = zipPool.map((x) => x.name);
+            out.zipItems = document.querySelectorAll('[data-pool-logo]').length;
+            out.zipToast = (document.getElementById('toast') || {}).textContent || '';
+            out.zipCanvasSame = (window.App.template.logoElements || []).length === beforeZipCanvas;
         } catch (e) { out.err = String(e && e.stack || e); }
         return out;
     })()`);
@@ -261,6 +375,19 @@ app.whenReady().then(async () => {
         'Logo 导入：PNG 保留透明、落到画布与本机池、预览可见',
         JSON.stringify({ btn: r.importBtn, count: r.logoCount, name: r.logoName, png: r.logoPng,
             pool: r.logoPool, chip: r.logoChip, px: r.logoPixel, err: r.err }));
+    check(!r.err && r.batchBtn && r.batchAdded === 3 && r.batchPoolItems === 3
+        && r.batchCanvasSame && r.poolAddCount === 1 && /^batch-/.test(r.poolAddName || '')
+        && r.poolAddPng && r.batchDeleteModal,
+        '批量导入 Logo：只入池、点缩略图加画面、长按可删',
+        JSON.stringify({ btn: r.batchBtn, added: r.batchAdded, items: r.batchPoolItems,
+            canvasSame: r.batchCanvasSame, add: r.poolAddCount, name: r.poolAddName,
+            png: r.poolAddPng, delModal: r.batchDeleteModal, toast: r.batchToast, err: r.err }));
+    check(!r.err && r.zipBtn && r.zipPool === 2
+        && (r.zipNames || []).indexOf('icon-a') >= 0 && (r.zipNames || []).indexOf('icon-b') >= 0
+        && r.zipItems === 2 && r.zipCanvasSame && /2 个/.test(r.zipToast || ''),
+        'ZIP / Eaglepack：解包按完整名去重、优先 PNG、只入池',
+        JSON.stringify({ btn: r.zipBtn, pool: r.zipPool, names: r.zipNames, items: r.zipItems,
+            canvasSame: r.zipCanvasSame, toast: r.zipToast, err: r.err }));
     check(errors.length === 0, '细节流程无脚本异常', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');

@@ -313,12 +313,16 @@ app.whenReady().then(async () => {
         && /px$/.test(r.grip.inline || '') && !/expanded|panel-collapsed/.test(r.grip.cls || ''),
         '把手可拖拽：上推 80px 面板随之变高，且不吃掉点击切换',
         JSON.stringify({ grip: r.grip, err: r.err }));
+    // 首页网格固定 4:3 画框、封面 object-fit: contain：元素盒子的比例是 4:3，
+    // 不等于原图比例（contain 会在框内留边）。这里验证「完整显示」的正确口径：
+    // contain + 盒子确实是 4:3 + 原图已加载 + 卡宽不超过一列。
     const natSize = String((r.homeCover && r.homeCover.nat) || '').split('x').map(Number);
+    const imgRatio = r.homeCover ? r.homeCover.img[0] / r.homeCover.img[1] : 0;
     const coverRatioOk = natSize.length === 2 && natSize[0] > 0 && natSize[1] > 0
-        && Math.abs(r.homeCover.img[0] / r.homeCover.img[1] - natSize[0] / natSize[1]) < 0.02;
+        && Math.abs(imgRatio - 4 / 3) < 0.04;
     check(!r.err && r.homeCover && r.homeCover.fit === 'contain' && coverRatioOk
         && r.homeCover.card > 120 && r.homeCover.card <= 180,
-        '首页封面：按原比例完整显示、卡宽不超过一列',
+        '首页封面：contain 完整显示、4:3 网格、卡宽不超过一列',
         JSON.stringify({ cover: r.homeCover, err: r.err }));
     check(errors.length === 0, '细节流程无脚本异常', errors.slice(0, 3).join(' / '));
 

@@ -197,7 +197,8 @@
             <div class="grow"></div>
 
             <div class="toolbar-group zoom-group">
-                <button id="btnFit" class="tbtn icon" title="适应窗口（Ctrl+0）"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5H2.5v3"/><path d="M10.5 2.5h3v3"/><path d="M5.5 13.5h-3v-3"/><path d="M10.5 13.5h3v-3"/></svg><span class="tbtn-label">适应</span></button>
+                <button id="btnFit" class="tbtn icon" title="适应窗口（Ctrl+0）：整张照片装进舞台，两侧留白"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5H2.5v3"/><path d="M10.5 2.5h3v3"/><path d="M5.5 13.5h-3v-3"/><path d="M10.5 13.5h3v-3"/></svg><span class="tbtn-label">适应</span></button>
+                <button id="btnFitFill" class="tbtn icon" aria-pressed="false" title="铺满窗口（Ctrl+Alt+0）：照片按比例填满舞台，超出部分只被裁掉显示，不影响导出"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6"/><rect x="3.4" y="4" width="9.2" height="8" rx="0.8" fill="currentColor" stroke="none" opacity=".5"/></svg></button>
                 <button id="btnRuler" class="tbtn icon" aria-pressed="true" title="显示/隐藏四周标尺（Ctrl+Alt+R）"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="7.5" width="19" height="9" rx="1.5"/><path d="M6.5 7.5v3.5M10.5 7.5v2.5M14.5 7.5v3.5M18.5 7.5v2.5"/></svg></button>
                 <input id="zoomInput" class="tzoom" type="text" value="100%" title="缩放比例(%)" />
                 <input id="zoomRange" class="trange" type="range" min="10" max="800" value="100" title="缩放（Ctrl+加号/减号，Ctrl+1 回到 100%）" />
@@ -1037,9 +1038,15 @@
                                     <option value="1">相机型号</option>
                                 </select>
                             </div>
-                            <div class="param-row" id="rowSignText" style="display:none;">
+                            <div class="param-row sign-stack" id="rowSignText" style="display:none;">
                                 <label>个性签名</label>
-                                <input type="text" id="inpSignature" class="ctl-tx" placeholder="输入你的签名文字" />
+                                <div class="sign-main">
+                                    <input type="text" id="inpSignature" class="ctl-tx" placeholder="输入你的签名文字" />
+                                    <div class="sig-lib-line">
+                                        <div class="sig-lib" id="sigLibraryList"></div>
+                                        <button type="button" class="mini-btn sig-lib-save" id="btnSaveSignature" title="把当前签名存入签名库（最多 3 个）">存为常用</button>
+                                    </div>
+                                </div>
                             </div>
                             <div class="param-row" id="rowSignFont" style="display:none;">
                                 <label>签名字体</label>

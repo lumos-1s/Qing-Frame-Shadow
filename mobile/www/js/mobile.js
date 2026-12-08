@@ -18,8 +18,16 @@
     };
 
     // 手机内存红线：每张照片常驻 1600px 代理，RAW 还有半尺寸原图。
-    // 照片库不设上限的话，连拔几十张再导出必崩；16 张覆盖绝大多数拼图场景。
-    const MAX_PHOTOS = 16;
+    // 照片库不设上限的话，连拔几十张再导出必崩。按设备内存分档：
+    // 8GB 及以上 24 张，4GB 及以上 20 张，其余/拿不到 deviceMemory 的机型保守 16 张。
+    // deviceMemory 只会报 2 的幂（6GB 机型通常报 4），所以不设 6GB 档。
+    function photoCap() {
+        let mem = 0;
+        try { mem = Number(navigator.deviceMemory) || 0; } catch (_) { mem = 0; }
+        if (mem >= 8) return 24;
+        if (mem >= 4) return 20;
+        return 16;
+    }
     // 所有本地持久化都走这层：原生端会同时镜像到 Capacitor Preferences，
     // 避免 iOS WebView 清掉 localStorage 后「我的风格 / 收藏 / 草稿」凭空消失。
     const Store = {
@@ -2050,12 +2058,13 @@
             }
             const firstImport = state.images.length === 0;
             // 内存红线：代理图 + 缩略图 + RAW 半尺寸都是常驻的，照片库必须有上限。
-            const room = Math.max(0, MAX_PHOTOS - state.images.length);
+            const cap = photoCap();
+            const room = Math.max(0, cap - state.images.length);
             let capped = false;
             if (list.length > room) {
                 capped = true;
                 list = list.slice(0, room);
-                if (!list.length) { hint(`照片库最多 ${MAX_PHOTOS} 张`, 4800); return; }
+                if (!list.length) { hint(`照片库最多 ${cap} 张（本机按内存分档）`, 4800); return; }
             }
             // 给每张照片一个稳定 id：撤销快照靠它判断是否仍是同一张照片
             list.forEach((im) => { if (!im.__qfsId) im.__qfsId = 'im' + (++photoSeq); });
@@ -2080,7 +2089,7 @@
             restoreView(list[0]);
             const b = stageEmpty.querySelector('b');
             if (b) b.textContent = state.image.name;
-            const capNote = capped ? ` · 已达 ${MAX_PHOTOS} 张上限，多余照片未导入` : '';
+            const capNote = capped ? ` · 已达本机 ${cap} 张上限，多余照片未导入` : '';
             if (errs.length) hint(`已导入 ${list.length} 张，${errs.length} 张失败：${errs[0].name}${capNote}`, 4800);
             else hint(`已导入 ${list.length} 张 · 照片库共 ${state.images.length} 张${capNote}`, 4800);
             updateEmpty();
@@ -3814,9 +3823,9 @@
                 </select></div>
                 <div class="ctl-row"><label>底色</label><input type="color" data-puzzle-opt="borderColor" value="#${String(state.puzzle.borderColor || 'ffffff').replace('#', '')}"></div>
             </details>
-            <h2 style="margin-top:14px">照片库 <span class="style-count">${state.images.length} 张</span></h2>
+            <h2 style="margin-top:14px">照片库 <span class="style-count">${state.images.length} / ${photoCap()} 张</span></h2>
             <div class="photo-strip">${photos}</div>
-            <p class="panel-note">点缩略图放进当前格 · 点 × 两下移除（不会动手机原图）</p>`;
+            <p class="panel-note">点缩略图放进当前格 · 点 × 两下移除（不会动手机原图）· 本机上限 ${photoCap()} 张</p>`;
     }
 
     function setLayout(name) {
@@ -5719,7 +5728,9 @@
             if (!files.length) return;
             const byName = new Map(files.map((f) => [f.__qfsStored || f.name, f]));
             const imgs = [];
-            for (const p of d.photos.slice(0, MAX_PHOTOS)) {
+            // 草稿里可能存着旧版本更多的照片；只按硬上限截断，不按当前机型降档，
+            // 避免 4GB 机型打开 8GB 机型存的草稿时丢照片。
+            for (const p of d.photos.slice(0, 24)) {
                 const f = byName.get(p.stored);
                 if (!f) continue;
                 let im = null;
@@ -6117,7 +6128,7 @@
 
         body.innerHTML = sec('我的风格', myStyles.length, myInner)
             + sec('我的调色', gradePresets.length, gradeInner)
-            + sec('照片库', state.images.length, photoInner)
+            + sec('照片库', `${state.images.length} / ${photoCap()}`, photoInner)
             + `<section class="home-section design-sec">
                 <div class="home-sec-head"><h3>导入与分享</h3></div>
                 <div class="puzzle-acts">
@@ -7242,6 +7253,8 @@
     render('style');
     updateUndoUI();
     showPage('home');
+    // 测试和「我的」页可以查当前机型的照片上限
+    A.photoCap = photoCap;
     window.QF_MOBILE_READY = true;
     // 退到后台 / 切页面时立刻落盘，别等 700ms 的防抖（系统可能直接杀进程）
     document.addEventListener('visibilitychange', () => {

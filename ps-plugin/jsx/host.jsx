@@ -423,6 +423,136 @@ function qfExportSource(path, maxEdge) {
     }
 }
 
+// ── 选中图层作为源图 ──
+// 插件默认取整份文档的可见合成；用户也可以在面板里切成「选中图层」。
+// 这里只做两件事：报出选中层的外框；在文档副本上隔离该层并裁到外框后按同一口径导出。
+function qfPx(v) {
+    try { return Math.round(Number(v && v.as ? v.as('px') : v)); }
+    catch (e0) { return Math.round(Number(v) || 0); }
+}
+
+function qfSelectionBounds(doc, layer) {
+    try {
+        var b = layer.bounds;
+        if (!b || b.length < 4) return null;
+        var dw = qfPx(doc.width), dh = qfPx(doc.height);
+        var x = Math.max(0, Math.floor(qfPx(b[0])));
+        var y = Math.max(0, Math.floor(qfPx(b[1])));
+        var r = Math.min(dw, Math.ceil(qfPx(b[2])));
+        var bottom = Math.min(dh, Math.ceil(qfPx(b[3])));
+        var w = r - x, h = bottom - y;
+        if (w < 1 || h < 1) return null;
+        return { x: x, y: y, w: w, h: h };
+    } catch (e1) { return null; }
+}
+
+// OK:<layerId>␁<x>␁<y>␁<w>␁<h>␁<visible 0|1>␁<name>
+// 复制文档后图层 id 不保证保留，按名字再找一次，避免「选中图层」总回退整文档。
+function qfFindLayerByName(container, name) {
+    if (!container || !name) return null;
+    var i, found;
+    for (i = 0; i < container.layers.length; i++) {
+        var l = container.layers[i];
+        if (String(l.name || '') === name) return l;
+        if (l.layers) {
+            found = qfFindLayerByName(l, name);
+            if (found) return found;
+        }
+    }
+    return null;
+}
+
+function qfGetSelectionInfo() {
+    try {
+        var doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        var layer = doc.activeLayer;
+        if (!layer) return 'ERR:没有选中的图层';
+        var nm = String(layer.name || '');
+        if (nm === QF_GROUP_NAME) return 'ERR:选中了插件边框组，请选择要加框的原图层';
+        var box = qfSelectionBounds(doc, layer);
+        if (!box) return 'ERR:选中图层的范围为空';
+        var vis = layer.visible === false ? 0 : 1;
+        return 'OK:' + layer.id + QF_SEP + box.x + QF_SEP + box.y + QF_SEP + box.w
+            + QF_SEP + box.h + QF_SEP + vis + QF_SEP + nm;
+    } catch (e2) {
+        return 'ERR:' + (e2.message || e2);
+    }
+}
+
+// 只留目标层（及其祖先组）可见，其余全部隐藏。在文档副本上操作，原文档不动。
+function qfIsolateLayer(doc, target) {
+    var chain = {};
+    var cur = target;
+    while (cur) { chain[cur.id] = 1; cur = cur.parent; }
+    function walk(container) {
+        var i;
+        for (i = 0; i < container.layers.length; i++) {
+            var l = container.layers[i];
+            try { l.visible = !!chain[l.id]; } catch (e3) {}
+            if (l.layers) walk(l);
+        }
+    }
+    walk(doc);
+}
+
+// OK:<selectionKey>␁<w>␁<h>；key 基于原文档 id + 选中层外框，不能用副本的 key。
+function qfExportSelection(path, maxEdge) {
+    var oldDialogs = app.displayDialogs;
+    var tmp = null, doc = null;
+    try {
+        doc = app.activeDocument;
+        if (!doc) return 'ERR:没有打开的文档';
+        var info = qfGetSelectionInfo();
+        if (info.indexOf('OK:') !== 0) return info;
+        var p = info.slice(3).split(QF_SEP);
+        var box = { x: Number(p[1]), y: Number(p[2]), w: Number(p[3]), h: Number(p[4]) };
+        var key = qfDocKeyOf(doc) + '|sel:' + [p[0], box.x, box.y, box.w, box.h].join(':');
+        var limit = Number(maxEdge) || 0;
+        app.displayDialogs = DialogModes.NO;
+        var file = new File(path);
+        if (file.exists) file.remove();
+        var opts = new JPEGSaveOptions();
+        opts.quality = limit > 0 ? 10 : 12;
+        try { opts.embedColorProfile = true; } catch (e4) {}
+        var prof = '';
+        try { prof = String(doc.colorProfileName || ''); } catch (e5) {}
+        var needConvert = !/^sRGB/i.test(prof);
+
+        tmp = doc.duplicate('qf-selection');
+        if (!tmp) return 'ERR:复制文档失败';
+        var target = qfFindLayerById(tmp, p[0]) || qfFindLayerByName(tmp, p[6]);
+        if (!target) return 'ERR:副本里找不到选中图层';
+        qfIsolateLayer(tmp, target);
+        tmp.crop([box.x, box.y, box.x + box.w, box.y + box.h]);
+
+        if (limit > 0 && Math.max(box.w, box.h) > limit) {
+            var k = limit / Math.max(box.w, box.h);
+            var tw = Math.max(1, Math.round(box.w * k));
+            var th = Math.max(1, Math.round(box.h * k));
+            var method = ResampleMethod.BICUBIC;
+            try { method = ResampleMethod.BICUBICSHARPER; } catch (e6) {}
+            tmp.resizeImage(new UnitValue(tw, 'px'), new UnitValue(th, 'px'), tmp.resolution, method);
+        }
+        if (needConvert) {
+            try { tmp.convertProfile(QF_SRGB, Intent.RELATIVECOLORIMETRIC, true, true); }
+            catch (e7) { /* 转换失败就保留原 profile，面板照常显示 */ }
+        }
+        var f2 = new File(path);
+        if (f2.exists) f2.remove();
+        tmp.saveAs(f2, opts, true);
+        return 'OK:' + key + QF_SEP + box.w + QF_SEP + box.h;
+    } catch (e8) {
+        return 'ERR:' + (e8.message || e8);
+    } finally {
+        if (tmp) {
+            try { tmp.close(SaveOptions.DONOTSAVECHANGES); } catch (e9) {}
+        }
+        try { if (doc) app.activeDocument = doc; } catch (e10) {}
+        try { app.displayDialogs = oldDialogs; } catch (e11) {}
+    }
+}
+
 // canvas 生成的 JPEG 没有 ICC。先标记成 sRGB，再按需要原生转目标色域，
 // 避免 PS 把未标记的 sRGB 像素按工作空间（可能是 Adobe RGB）误解一次。
 function qfPrepareJpeg(srcPath, dstPath, profileName) {

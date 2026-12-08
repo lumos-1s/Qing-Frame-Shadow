@@ -155,6 +155,7 @@ node tools/publish-frames.js frames/a1.json
 - `--check` 只查三端是否一致，不改文件（CI 用 `npm run frames:check`）。
 - `--dry-run` 只打印计划；`--no-cover` 跳过封面；`--no-sync` 只落桌面库。
 - 没有 `templateTag` 的图层边框默认归到「工作室」分类。
+- 画框本身就是主体（例如浮影、分层画框）时，在 JSON 顶层写 `"paramStripDefaultOff": true`：插件端对该预设始终不画相机参数条（插件本身默认也是关的，这个字段让意图显式化，切回该预设时也回到关），不用再按预设名改代码。缺省为 `false`，字段会随发布链原样分发到三端。
 
 ### 年度照片墙（flow）
 

@@ -451,6 +451,35 @@
         });
     }
 
+    // 选一个 zip / Eagle 素材包；取消时 resolve(null)，不会把 UI 卡死
+    function pickZip() {
+        return new Promise((resolve) => {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.zip,.eaglepack,application/zip,application/x-zip-compressed,application/octet-stream';
+            input.style.display = 'none';
+            document.body.appendChild(input);
+            let settled = false;
+            const done = (v) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                input.onchange = null; input.oncancel = null;
+                input.remove();
+                resolve(v);
+            };
+            input.onchange = async () => {
+                const f = input.files && input.files[0];
+                if (!f) { done(null); return; }
+                try { done({ name: f.name, buffer: await f.arrayBuffer() }); }
+                catch (e) { done({ error: String((e && e.message) || e) }); }
+            };
+            input.oncancel = () => done(null);
+            const timer = setTimeout(() => done(null), 180000);
+            input.click();
+        });
+    }
+
     /* ── 偏好 ── */
     async function getPrefs() {
         if (isNative) {
@@ -701,6 +730,7 @@
         isMac: () => platform === 'ios',
         pickImages,
         pickJson,
+        pickZip,
         decodeStill,
         getPickErrors,
         saveImage,

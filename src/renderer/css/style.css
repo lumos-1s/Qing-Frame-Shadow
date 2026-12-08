@@ -604,6 +604,10 @@ html.dark #canvasPane {
     background: var(--surface);
     border-radius: 18px;
     border: 1px solid var(--border);
+    /* 铺满窗口（Ctrl+Alt+0）时照片会大于舞台，超出部分必须在这里收边：
+       不裁的话画布会压到侧栏/工具栏下面，滚动条和悬浮按钮的位置都会变。
+       圆角也顺带裁干净，不再靠子元素各自圆角兜底。 */
+    overflow: hidden;
     box-shadow:
         0 26px 60px rgba(0,0,0,.30),
         0 8px 20px rgba(0,0,0,.14),
@@ -1593,6 +1597,38 @@ input[type=color]::-webkit-color-swatch {
 .mini-btn:hover { border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
 .mini-btn:active { background: var(--surface-2); }
 .mini-btn.danger:hover { border-color: var(--rose); color: var(--rose-text); background: rgba(212,98,122,.10); }
+
+/* ── 签名库：最多 3 个常用签名，点一下套用，× 删除 ── */
+.sign-stack { align-items: flex-start; }
+.sign-stack > label { padding-top: calc(5px * var(--font-scale)); }
+.sign-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.sign-main .ctl-tx { width: 100%; box-sizing: border-box; }
+.sig-lib-line { display: flex; align-items: flex-start; gap: 5px; min-width: 0; }
+.sig-lib-line .sig-lib { flex: 1 1 auto; }
+.sig-lib {
+    display: flex; flex-wrap: wrap; gap: 5px; flex: 1 1 auto; min-width: 0;
+    align-items: center;
+}
+.sig-empty { color: var(--text-3); font-size: var(--fs-11); }
+.sig-chip {
+    display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
+    min-width: 0; padding: calc(3px * var(--font-scale)) calc(5px * var(--font-scale));
+    border: 1px solid var(--border-strong); border-radius: 999px;
+    background: var(--surface-alt); color: var(--text-2);
+    font: inherit; font-size: var(--fs-11); cursor: pointer;
+    transition: border-color .12s, color .12s, background .12s;
+}
+.sig-chip:hover { border-color: var(--primary); color: var(--primary-text); }
+.sig-chip.active { border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
+.sig-chip-text { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sig-chip-x {
+    flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--text-3); font-size: 11px; line-height: 1;
+}
+.sig-chip-x:hover { color: var(--danger, #e5484d); background: var(--surface-2); }
+.sig-lib-save { flex: 0 0 auto; }
+html.dark .sig-chip { background: var(--surface-2); }
 
 /* 调色组的操作已收进标题；这一行现在只给 RAW 显影的「按全尺寸显影」用，
    保留 flex 换行是为了窄栏下按钮不跟三栏网格抢宽度。 */

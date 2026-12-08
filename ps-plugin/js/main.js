@@ -7,7 +7,7 @@
     const cs = (typeof CSInterface === 'function') ? new CSInterface() : null;
     // 面板角落显示的版本号，和 package.json 的版本保持一致；排障时先看这一行，
     // 省掉「你重启 PS 了吗 / 装的是哪版」的来回确认。
-    const QF_VERSION = '0.1.29';
+    const QF_VERSION = '0.1.32';
     const cepFs = (typeof cep !== 'undefined' && cep.fs) ? cep.fs : null;
     const logEl = document.getElementById('log');
     const presetSel = document.getElementById('preset');
@@ -189,7 +189,9 @@
     }
     let exifInfo = null;
     // 「写入参数条」在普通预设下的选择；分层画框类预设会临时把它关掉，切走再恢复
-    let exifStripPref = true;
+    // 「写入参数条」默认关：成品只保留预设自己排版，不额外压一条相机参数。
+    // 用户在同一会话里手动勾选后，普通预设会记住这个选择；重启回到默认关。
+    let exifStripPref = false;
     // 识别成功时记下文档 key，用来判断「这批 EXIF 是不是这张照片的」
     let exifDocKey = '';
     let previewSource = null;
@@ -571,12 +573,15 @@
         }
     }
 
-    // 分层画框类预设（浮影、画框分层…）画框本身就是主体，参数条默认不写。
-    // 判定收在 StyleCaps 一处，面板只问不自己维护名单。
+    // 画框本身就是主体的预设（浮影、分层画框…）默认不写参数条。
+    // 新口径：预设 JSON 顶层的 paramStripDefaultOff 是唯一真源，随三端发布链一起走；
+    // 名字前缀只作为老预设 / 旧 bundle 的兼容兜底，不再需要为同族新预设改代码。
     function isNoParamStrip(t) {
+        if (!t) return false;
+        if (typeof t.paramStripDefaultOff === 'boolean') return t.paramStripDefaultOff;
         const caps = window.StyleCaps;
         if (!caps || typeof caps.noParamStrip !== 'function') return false;
-        return caps.noParamStrip(t && (t.templateName || t._fileName));
+        return caps.noParamStrip(t.templateName || t._fileName);
     }
 
     // 切预设时把「写入参数条」拨到该预设的默认值。
@@ -610,7 +615,10 @@
             t.__qfAutoExif = [];
             t.__qfExifDocKey = exifDocKey;
         }
-        if (!exifInfo || !on) return;
+        // 「写入参数条」只决定要不要把参数画成一条装饰，不影响 EXIF 回填：
+        // 默认关之后这里仍要把识别结果填进模板并标记为自动字段，
+        // 否则这些值会被当成用户手改写进预设，换照片时盖住新机的型号。
+        if (!exifInfo) return;
         const auto = {
             brand: exifInfo.make || '', model: exifInfo.model || '',
             focal: exifInfo.focal || '', aperture: exifInfo.aperture || '',
@@ -626,13 +634,13 @@
         t.manualExif = Object.assign({}, auto, keep);
         t.__qfExifDocKey = exifDocKey;
         refreshAutoExifFlags(t);
-        decor.exifAutoText = 1;
+        // 只有勾选了才真的画参数条；关掉时上面已经把 decor.exifAutoText 写成 0
+        if (on) decor.exifAutoText = 1;
     }
 
     // 哪些字段是自动填的：存预设编辑差异时剔除，换照片时重填；手改字段不在此列。
     function refreshAutoExifFlags(t) {
         if (!t || !exifInfo) return;
-        const chk = document.getElementById('chkExifAuto');
         const auto = {
             brand: exifInfo.make || '', model: exifInfo.model || '',
             focal: exifInfo.focal || '', aperture: exifInfo.aperture || '',
@@ -646,9 +654,9 @@
             }
         });
         t.__qfManualExifKeys = Array.from(manualKeys);
-        t.__qfAutoExif = (!chk || chk.checked)
-            ? Object.keys(auto).filter((k) => auto[k] && !manualKeys.has(k))
-            : [];
+        // 自动标记与「写入参数条」无关：即使不画那条装饰，这些字段也不是用户编辑，
+        // 存预设差异时要剔除，换照片时才能用新照片的值重填。
+        t.__qfAutoExif = Object.keys(auto).filter((k) => auto[k] && !manualKeys.has(k));
     }
 
     // 相框引擎从 image.exif 读相机型号/参数；把 EXIF 面板和模板里的手改值都同步过去
@@ -745,28 +753,83 @@
             + Date.now().toString(36) + '-' + sourceSeq + '.jpg');
     }
 
-    async function getSource(needFull) {
-        // 文档身份 + 历史 + 色域/模式/位深一起作为 key；变了就重新导出。
+    function sourceModeOf() {
+        const el = document.getElementById('selSourceMode');
+        return el && el.value === 'layer' ? 'layer' : 'doc';
+    }
+
+    // 选中图层的外框与可见性。宿主函数缺失、图层隐藏、外框为空都当作「不可用」，
+    // 由 getSource 回退到整份文档，不让面板报错。
+    async function getSelectionInfo() {
+        try {
+            const r = String(await evalScript('qfGetSelectionInfo()'));
+            if (r.indexOf('OK:') !== 0) return null;
+            const p = r.slice(3).split('\u0001');
+            const sel = {
+                layerId: p[0] || '', x: +p[1] || 0, y: +p[2] || 0,
+                w: +p[3] || 0, h: +p[4] || 0, visible: p[5] === '1', name: p[6] || ''
+            };
+            return (sel.layerId && sel.visible && sel.w > 0 && sel.h > 0) ? sel : null;
+        } catch (_) { return null; }
+    }
+
+    async function getSource(needFull, modeOverride) {
+        // 文档身份 + 历史 + 色域/模式/位深一起作为 key；选中图层模式还要带层 id 与外框，
+        // 否则在 PS 里换个选区，面板会继续用上一张的缓存。
         const state = await getDocState();
-        if (!state) return { got: 'ERR:无法读取文档状态', loaded: null, cached: false, state: null };
-        if (sourceCache.key !== state.key) invalidateSource();
-        sourceCache.key = state.key;
+        if (!state) return { got: 'ERR:无法读取文档状态', loaded: null, cached: false, state: null, effective: 'doc', selection: null };
+        let selection = null, effective = 'doc';
+        if ((modeOverride || sourceModeOf()) === 'layer') {
+            selection = await getSelectionInfo();
+            if (selection) effective = 'layer';
+        }
+        const edge = needFull ? 0 : PROXY_MAX;
+        const exportOne = (path) => evalScript((effective === 'layer' ? 'qfExportSelection(' : 'qfExportSource(')
+            + JSON.stringify(path) + ',' + edge + ')');
+        const cacheKeyOf = (mode, sel) => mode === 'layer'
+            ? state.key + '\u0001sel:' + [sel.layerId, sel.x, sel.y, sel.w, sel.h].join(':')
+            : state.key;
+        let cacheKey = cacheKeyOf(effective, selection);
+        if (sourceCache.key !== cacheKey) invalidateSource();
+        sourceCache.key = cacheKey;
 
         const slot = needFull ? sourceCache.full : sourceCache.proxy;
         if (slot.loaded) {
-            return { got: 'OK:' + state.key, loaded: slot.loaded, cached: true, state };
+            return { got: 'OK:' + cacheKey, loaded: slot.loaded, cached: true, state, effective, selection };
         }
 
-        const src = nextSourcePath(needFull ? 'full' : 'proxy');
-        const got = await evalScript('qfExportSource(' + JSON.stringify(src) + ','
-            + (needFull ? 0 : PROXY_MAX) + ')');
-        if (String(got).indexOf('ERR') === 0) {
-            return { got, loaded: null, cached: false, state };
+        const src = nextSourcePath(needFull ? 'full' : (effective === 'layer' ? 'sel' : 'proxy'));
+        let got = await exportOne(src);
+        // 老版本 host.jsx 没有 qfExportSelection，或用户选中了不支持的层：按原样回退整文档
+        if (String(got).indexOf('ERR') === 0 && effective === 'layer') {
+            log('选中图层导出失败，已回退整文档：' + got);
+            setStatus('选中图层导出失败，已回退整文档', '');
+            effective = 'doc'; selection = null;
+            cacheKey = cacheKeyOf(effective, selection);
+            if (sourceCache.key !== cacheKey) invalidateSource();
+            sourceCache.key = cacheKey;
+            const fallbackSlot = needFull ? sourceCache.full : sourceCache.proxy;
+            if (fallbackSlot.loaded) {
+                return { got: 'OK:' + cacheKey, loaded: fallbackSlot.loaded, cached: true, state, effective, selection: null };
+            }
+            got = await evalScript('qfExportSource(' + JSON.stringify(src) + ',' + edge + ')');
+            if (String(got).indexOf('ERR') === 0) {
+                return { got, loaded: null, cached: false, state, effective, selection: null };
+            }
+            const loadedFull = await loadLayer(src, state.w, state.h, !needFull);
+            fallbackSlot.loaded = loadedFull;
+            fallbackSlot.path = src;
+            return { got, loaded: loadedFull, cached: false, state, effective, selection: null };
         }
-        const loaded = await loadLayer(src, state.w, state.h, !needFull);
+        if (String(got).indexOf('ERR') === 0) {
+            return { got, loaded: null, cached: false, state, effective, selection };
+        }
+        const logicalW = effective === 'layer' ? selection.w : state.w;
+        const logicalH = effective === 'layer' ? selection.h : state.h;
+        const loaded = await loadLayer(src, logicalW, logicalH, !needFull);
         slot.loaded = loaded;
         slot.path = src;
-        return { got, loaded, cached: false, state };
+        return { got, loaded, cached: false, state, effective, selection };
     }
 
     function invalidateSource() {
@@ -824,19 +887,73 @@
 
     // ── 设置持久化 / 导入导出 / 恢复默认 ──
     const OUTPUT_KEY = 'qfs_output_v1';
+    // localStorage 的布局版本。和导出文件的 schema:1 是两回事，别混用。
+    const SCHEMA_KEY = 'qfs_settings_schema';
+    const CURRENT_SCHEMA = 1;
     const SETTINGS_KEYS = [
         'qfs_preset_edits_v2', 'qfs_preset_edits_v1', OUTPUT_KEY,
         'qfs_user_signature', 'qfs_user_avatar', 'qfs_last_preset',
-        'qfs_ui_v1', 'qfs_fav_v1', 'qfs_recent_v1'
+        'qfs_ui_v1', 'qfs_fav_v1', 'qfs_recent_v1', SCHEMA_KEY
     ];
     const OUTPUT_DEFAULTS = {
         colorSpace: 'srgb', canvasMode: 'preset', smart: true, hideSrc: true,
-        docProfile: false, autoPreset: false
+        docProfile: false, autoPreset: false, sourceMode: 'doc'
     };
 
     function readJson(key, fallback) {
         try { return JSON.parse(localStorage.getItem(key) || '') || fallback; }
         catch (_) { return fallback; }
+    }
+
+    // 设置迁移：旧版 qfs_preset_edits_v1 存的是整份模板快照，v2 只存差异。
+    // 以前启动就删 v1，用户调过的参数会静默丢掉。这里幂等回填一次：
+    // 只补 v2 里没有的键、剔除 __ 内部字段和被全局键接管的字段，写成功才删 v1；
+    // 配额不足/损坏 JSON 时保留旧数据，下次启动再试，绝不阻断面板。
+    function migrateSettings() {
+        try {
+            if (Number(localStorage.getItem(SCHEMA_KEY) || 0) >= CURRENT_SCHEMA) return;
+            const raw = localStorage.getItem('qfs_preset_edits_v1');
+            let migrated = false;
+            if (raw) {
+                const old = JSON.parse(raw);
+                const target = readPresetEdits();
+                const indexByKey = {};
+                (window.QF_PRESETS || []).forEach((p, i) => { indexByKey[presetKeyOf(i)] = i; });
+                let added = 0;
+                if (old && typeof old === 'object' && !Array.isArray(old)) {
+                    Object.keys(old).forEach((k) => {
+                        const snap = old[k], i = indexByKey[k];
+                        if (i == null || !snap || typeof snap !== 'object' || Array.isArray(snap)) return;
+                        const fresh = freshPreset(i);
+                        const clean = {};
+                        Object.keys(snap).forEach((f) => {
+                            if (f.indexOf('__') === 0 || f === 'templateName'
+                                || f === 'canvasRatio' || f === 'userSignature') return;
+                            clean[f] = snap[f];
+                        });
+                        const diff = templateDiff(fresh, Object.assign({}, fresh, clean));
+                        const cur = target[k] && typeof target[k] === 'object' && !Array.isArray(target[k])
+                            ? target[k] : null;
+                        if (!cur) {
+                            if (Object.keys(diff).length) { target[k] = diff; added += 1; }
+                            return;
+                        }
+                        // v2 已有同一款预设：只补它没有的字段，用户后来的改动优先
+                        Object.keys(diff).forEach((f) => {
+                            if (Object.prototype.hasOwnProperty.call(cur, f)) return;
+                            cur[f] = diff[f];
+                            added += 1;
+                        });
+                    });
+                }
+                if (added) {
+                    localStorage.setItem(EDIT_KEY, JSON.stringify(target));
+                    migrated = true;
+                }
+                if (migrated) localStorage.removeItem('qfs_preset_edits_v1');
+            }
+            localStorage.setItem(SCHEMA_KEY, String(CURRENT_SCHEMA));
+        } catch (_) { /* 迁移失败不阻断启动，旧键留到下次再试 */ }
     }
 
     // ── UI 状态：预览高度、参数折叠、最近使用 ──
@@ -920,7 +1037,8 @@
             smart: !!(get('chkSmart') && get('chkSmart').checked),
             hideSrc: !!(get('chkHideSrc') && get('chkHideSrc').checked),
             docProfile: !!(get('chkDocProfile') && get('chkDocProfile').checked),
-            autoPreset: !!(get('chkExifAutoPreset') && get('chkExifAutoPreset').checked)
+            autoPreset: !!(get('chkExifAutoPreset') && get('chkExifAutoPreset').checked),
+            sourceMode: sourceModeOf()
         };
     }
     function applyOutputSettings(s) {
@@ -937,6 +1055,7 @@
         set('chkHideSrc', v.hideSrc, true);
         set('chkDocProfile', v.docProfile, true);
         set('chkExifAutoPreset', v.autoPreset, true);
+        set('selSourceMode', v.sourceMode || 'doc', false);
     }
     function saveOutputSettings() {
         try { localStorage.setItem(OUTPUT_KEY, JSON.stringify(currentOutputSettings())); }
@@ -1194,17 +1313,23 @@
                 log('已复制文档，在副本上套用');
             }
 
-            const { got, loaded, cached, state } = await getSource(true);
+            const { got, loaded, cached, state, effective, selection } = await getSource(true);
             markTiming('读取源图');
             updateDocBadge(state, cached);
             recordRecent(Number(presetSel && presetSel.value) || currentPresetIndex);
             log('导出源图：' + got + (cached ? '（缓存）' : ''));
+            log('来源：' + (effective === 'layer'
+                ? '选中图层 ' + (selection ? selection.w + '×' + selection.h : '')
+                : '整个文档'));
             if (!loaded || !state) {
                 setStatus(String(got).replace(/^ERR:/, '失败：'), 'err');
                 return;
             }
             const docW = state.w || 0;
             const docH = state.h || 0;
+            // 选中图层模式下，引擎排版按选中层尺寸算；适配/铺满仍按整份文档口径
+            const fitW = effective === 'layer' && selection ? selection.w : docW;
+            const fitH = effective === 'layer' && selection ? selection.h : docH;
             const image = loaded;
             if (!previewSource) previewSource = image; // 预览还没加载时的兜底
             log('图层尺寸：' + image.w + '×' + image.h);
@@ -1227,8 +1352,8 @@
             lastTemplate = template;
             // 只告诉面板文档尺寸（文字坐标用），画布比例完全交给预设自己，
             // 不再强制扩成文档比例——那会把预设的边框/留白自动撑大。
-            if (docW && docH) {
-                template.__qfDocW = docW; template.__qfDocH = docH;
+            if (fitW && fitH) {
+                template.__qfDocW = fitW; template.__qfDocH = fitH;
             }
             log('套用风格：' + (template.templateName || '默认'));
 
@@ -1236,7 +1361,7 @@
             clearTimeout(previewTimer);
             previewTimer = 0;
             setStatus('正在渲染边框…', 'busy');
-            const A = setupApp(image, template, Math.max(docW || image.w, docH || image.h));
+            const A = setupApp(image, template, Math.max(fitW || image.w, fitH || image.h));
             window.__render(A, false);
             paintPreviewFromFull(template);
             markTiming('渲染');
@@ -1245,7 +1370,8 @@
             let outCanvas = canvas;
             const modeSel = document.getElementById('selCanvasMode');
             const mode = (modeSel && modeSel.value) || 'preset';
-            const canvasFit = mode === 'preset';
+            // 选中图层模式不扩整份文档画布，只把成品 1:1 贴回文档中心
+            const canvasFit = mode === 'preset' && effective !== 'layer';
             if (mode === 'doc' && docW && docH && canvas.width && canvas.height) {
                 const fit = Math.min(1, docW / canvas.width, docH / canvas.height);
                 if (fit < 0.999) {
@@ -1355,7 +1481,7 @@
 
     async function prepareSource() {
         if (!cs && !window.qfMockHost) return; // 本地回归不在这里预加载
-        const { got, loaded, state } = await getSource(false);
+        const { got, loaded, state, effective, selection } = await getSource(false);
         if (!loaded || !state) {
             setStatus('请先在 Photoshop 打开文档', '');
             return;
@@ -1365,11 +1491,11 @@
         if (state.id) lastDocId = state.id;
         updateDocBadge(state, false);
         if (liveTemplate) {
-            liveTemplate.__qfDocW = state.w;
-            liveTemplate.__qfDocH = state.h;
+            liveTemplate.__qfDocW = effective === 'layer' && selection ? selection.w : state.w;
+            liveTemplate.__qfDocH = effective === 'layer' && selection ? selection.h : state.h;
         }
         renderPreviewLive();
-        setStatus('就绪', 'ok');
+        setStatus('就绪' + (effective === 'layer' ? ' · 来源：选中图层' : ''), 'ok');
     }
 
     // 风格列表用纯文字按钮：不再跑 91 次引擎出缩略图，启动更快、也不占 localStorage。
@@ -1515,7 +1641,8 @@
                     // 每张都重新识别 EXIF，参数条按各自照片填写
                     await detectExif();
                     invalidateSource();
-                    const { got, loaded, state } = await getSource(true);
+                    // 批量逐张导出始终按整份文档取图，不跟随面板里的选中图层开关
+                    const { got, loaded, state } = await getSource(true, 'doc');
                     if (!loaded || !state) throw new Error(String(got).replace(/^ERR:/, ''));
                     const template = (window.QF_BorderParams && window.QF_BorderParams.current())
                         || liveTemplate || presetAt();
@@ -1579,7 +1706,8 @@
             const testState = parseDocState(await evalScript('qfCreateTestDoc()'));
             if (!testState) throw new Error('创建测试文档失败');
             invalidateSource();
-            const { got, loaded, state } = await getSource(true);
+            // 自检创建的是新文档，固定按整份文档取图
+            const { got, loaded, state } = await getSource(true, 'doc');
             if (!loaded || !state) throw new Error(String(got).replace(/^ERR:/, ''));
             const template = (window.QF_BorderParams && window.QF_BorderParams.current())
                 || liveTemplate || presetAt();
@@ -1633,9 +1761,10 @@
 
     function init() {
         const list = window.QF_PRESETS || [];
+        migrateSettings();
         applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));
         applyUiState(readUiState());
-        ['selColorSpace', 'selCanvasMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile', 'chkExifAutoPreset']
+        ['selColorSpace', 'selCanvasMode', 'selSourceMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile', 'chkExifAutoPreset']
             .forEach((id) => {
                 const el = document.getElementById(id);
                 if (el) el.addEventListener('change', saveOutputSettings);
@@ -1786,7 +1915,6 @@
                 im.src = av;
             }
         } catch (_) { /* 本地存储不可用时忽略 */ }
-        try { localStorage.removeItem('qfs_preset_edits_v1'); } catch (_) { /* 忽略 */ }
         cleanupSourceFiles();
         log('就绪；共 ' + list.length + ' 款预设。' + (cs ? '已连接 Photoshop。' : '本机测试模式。'));
         const selfBtn = document.getElementById('btnSelfTest');
@@ -1834,7 +1962,7 @@
         ensureAllThumbs, resetCurrent, filterWall, reloadSource, invalidateSource,
         exportSettings, importSettings: loadSettingsProfile, resetAllSettings,
         buildSettingsProfile, currentOutputSettings, copyDiagnostics, batchExport,
-        saveOutputSettings,
+        saveOutputSettings, migrateSettings, isNoParamStrip, getSource, getSelectionInfo,
         togglePreviewSize, saveUiState, renderRecent, updateDocBadge, runIntegrationTest,
         suggestPresetIndex, switchToPreset,
         searchPresets: (q) => filterWall(q),

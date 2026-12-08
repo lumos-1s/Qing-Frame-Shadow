@@ -24,6 +24,13 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 100; i++) { if (await exec('!!window.QF_MOBILE_READY')) break; await new Promise((r) => setTimeout(r, 100)); }
     const savedStyles = await exec("localStorage.getItem('qfm_styles')");
     await exec("localStorage.removeItem('qfm_styles')");
+    // 页面加载时已经把本机旧风格读进内存；只清 localStorage 不够，
+    // 重载一次才能从「1 个风格」的干净状态开始，避免被其他用例的存档污染。
+    await new Promise((resolve) => {
+        win.webContents.once('did-finish-load', resolve);
+        win.webContents.reload();
+    });
+    for (let i = 0; i < 100; i++) { if (await exec('!!window.QF_MOBILE_READY')) break; await new Promise((r) => setTimeout(r, 100)); }
 
     const r = await exec(`(async () => {
         const wait = ms => new Promise(res => setTimeout(res, ms));

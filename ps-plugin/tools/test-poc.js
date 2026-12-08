@@ -92,6 +92,16 @@ app.whenReady().then(async () => {
                     window.qfMockFiles[e[1]] = window.qfMockSourceB64;
                     cb('OK:' + mockKey + '\\u0001800\\u00011000'); return;
                 }
+                if (/qfGetSelectionInfo/.test(src)) {
+                    if (window.qfMockNoSelection) { cb('ERR:\\u6ca1\\u6709\\u9009\\u4e2d\\u7684\\u56fe\\u5c42'); return; }
+                    cb('OK:1\\u00010\\u00010\\u0001800\\u00011000\\u00011\\u0001Layer 1'); return;
+                }
+                const es = /qfExportSelection\\("([^"]+)",(\\d+)\\)/.exec(src);
+                if (es) {
+                    window.qfMockExports.push({ path: es[1], maxEdge: Number(es[2]), selection: true });
+                    window.qfMockFiles[es[1]] = window.qfMockSourceB64;
+                    cb('OK:' + mockKey + '|sel:1:0:0:800:1000\\u0001800\\u00011000'); return;
+                }
                 const c = /qfPrepareJpeg\\("([^"]+)","([^"]+)","([^"]+)"\\)/.exec(src);
                 if (c) {
                     window.qfMockPrepared.push({ src: c[1], dst: c[2], profile: c[3] });
@@ -160,6 +170,7 @@ app.whenReady().then(async () => {
             };
         };
         await window.QF_PS_POC.detectExif();
+        const stripDefaultOff = document.getElementById('chkExifAuto').checked === false;
         const profileAuto = document.getElementById('selColorSpace').value; // 默认应坚持 sRGB
         const initialMode = document.getElementById('selCanvasMode').value;
         document.getElementById('chkDocProfile').checked = true; // 打开自动跟随后才覆盖
@@ -477,7 +488,7 @@ app.whenReady().then(async () => {
         const stripForced = ((window.QF_BorderParams.current() || {}).decorConfig || {}).exifAutoText;
         psSel.value = '1';
         psSel.dispatchEvent(new Event('change', { bubbles: true }));
-        const stripBackOn = stripChk.checked === true;
+        const stripBackOff = stripChk.checked === false;
 
         // 「对比」按住看原图：只切插件组可见性，不复制图层、不动像素
         const cmpBtn = document.getElementById('btnCompare');
@@ -487,6 +498,44 @@ app.whenReady().then(async () => {
         cmpBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
         await wait(40);
         const cmpShown = window.qfMockBorderVisible.slice();
+
+        // 预设能力字段：顶层 paramStripDefaultOff 是唯一真源，名字前缀只兜底老包
+        const psList = window.QF_PRESETS || [];
+        const stripField54 = !!(psList[54] && psList[54].paramStripDefaultOff);
+        const stripField66 = !!(psList[66] && psList[66].paramStripDefaultOff);
+        const stripFieldPlain = !!(psList[1] && psList[1].paramStripDefaultOff);
+        const stripByField = [psList[54], psList[66], psList[1]]
+            .map((p) => p && window.QF_PS_POC.isNoParamStrip(p));
+
+        // 来源切换：选中图层走 qfExportSelection，逻辑尺寸按选中层；无选中回退整文档
+        const srcSel = document.getElementById('selSourceMode');
+        const exportsBefore = window.qfMockExports.length;
+        srcSel.value = 'layer';
+        srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+        const selGot = await window.QF_PS_POC.getSource(false);
+        const selLoaded = selGot.loaded ? { srcW: selGot.loaded.srcW, srcH: selGot.loaded.srcH } : null;
+        const selExports = window.qfMockExports.slice(exportsBefore);
+        window.qfMockNoSelection = true;
+        window.QF_PS_POC.invalidateSource();
+        const fbGot = await window.QF_PS_POC.getSource(false);
+        window.qfMockNoSelection = false;
+        const fbExports = window.qfMockExports.slice(exportsBefore + selExports.length);
+        srcSel.value = 'doc';
+        srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+
+        // 设置迁移：v1 整份快照 → v2 差异；只补空缺、不覆盖新数据，写成功才删 v1
+        localStorage.removeItem('qfs_settings_schema');
+        localStorage.setItem('qfs_preset_edits_v1', JSON.stringify({
+            '浮影白框|': {
+                __qfDocW: 123, templateName: '脏数据', canvasRatio: 9,
+                userSignature: '不该进差异', stroke: 99
+            }
+        }));
+        window.QF_PS_POC.migrateSettings();
+        const migV2 = JSON.parse(localStorage.getItem('qfs_preset_edits_v2') || '{}');
+        const migEntry = migV2['浮影白框|'] || {};
+        const migV1 = localStorage.getItem('qfs_preset_edits_v1');
+        const migSchema = localStorage.getItem('qfs_settings_schema');
 
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
@@ -499,7 +548,11 @@ app.whenReady().then(async () => {
             leicaIdx, guessLeica, autoPresetSaved, secondModel, secondExifText, tiffInfo,
             batchModelAfter, xmpModel, xmpAperture, failModel, failTplModel, failMsg,
             eStatus, ePlaced, versionText,
-            capsNoStrip, stripOff54, stripDecor54, stripOff66, stripForced, stripBackOn, cmpHidden, cmpShown,
+            stripDefaultOff, capsNoStrip, stripOff54, stripDecor54, stripOff66, stripForced, stripBackOff, cmpHidden, cmpShown,
+            stripField54, stripField66, stripFieldPlain, stripByField,
+            selEffective: selGot.effective, selLoaded, selExports,
+            fbEffective: fbGot.effective, fbExports,
+            migEntry, migV1, migSchema,
             appliedStroke, appliedSign, appliedModel, appliedRatio, canvasAtApply, heavyRenderCount, applyRenderCount,
             presets: presets.length, wallCount, thumbImgs,
             hasRender: typeof window.__render === 'function',
@@ -652,12 +705,28 @@ app.whenReady().then(async () => {
     check(r.capsNoStrip && r.stripOff54 && r.stripDecor54 === 0 && r.stripOff66,
         '浮影/画框分层类预设默认不写参数条',
         JSON.stringify({ caps: r.capsNoStrip, float: r.stripOff54, floatDecor: r.stripDecor54, layered: r.stripOff66 }));
-    check(r.stripForced === 1 && r.stripBackOn,
-        '手动勾选可强制加参数条，切回普通预设恢复默认开',
-        JSON.stringify({ forced: r.stripForced, backOn: r.stripBackOn }));
+    check(r.stripForced === 1 && r.stripBackOff,
+        '手动勾选可强制加参数条，切回普通预设恢复默认关',
+        JSON.stringify({ forced: r.stripForced, backOff: r.stripBackOff }));
     check(JSON.stringify(r.cmpHidden) === '["0"]' && JSON.stringify(r.cmpShown) === '["0","1"]',
         '按住「对比」隐藏边框组、松开恢复（不复制图层）',
         JSON.stringify({ hidden: r.cmpHidden, shown: r.cmpShown }));
+    check(r.stripDefaultOff === true, '「写入参数条」默认关闭', String(r.stripDefaultOff));
+    check(r.stripField54 === true && r.stripField66 === true && r.stripFieldPlain === false
+        && JSON.stringify(r.stripByField) === '[true,true,false]',
+        '参数条默认值读预设 JSON 字段（名字前缀仅作兜底）',
+        JSON.stringify({ field: [r.stripField54, r.stripField66, r.stripFieldPlain], viaField: r.stripByField }));
+    check(r.selEffective === 'layer' && r.selLoaded && r.selLoaded.srcW === 800
+        && r.selLoaded.srcH === 1000 && r.selExports.some((e) => e.selection === true),
+        '来源选「选中图层」时按选中层尺寸导出',
+        JSON.stringify({ effective: r.selEffective, loaded: r.selLoaded, exports: r.selExports }));
+    check(r.fbEffective === 'doc' && r.fbExports.some((e) => !e.selection),
+        '没有选中图层时回退整份文档', JSON.stringify({ effective: r.fbEffective, exports: r.fbExports }));
+    check(r.migEntry.stroke === 99 && r.migEntry.__qfDocW === undefined
+        && r.migEntry.templateName === undefined && r.migEntry.canvasRatio === undefined
+        && r.migEntry.userSignature === undefined && r.migV1 === null && r.migSchema === '1',
+        '设置迁移把 v1 快照压成差异，写成功才删旧键',
+        JSON.stringify({ entry: r.migEntry, v1: r.migV1, schema: r.migSchema }));
     // 静态守卫：面板 evalScript 调用的 qf* 必须在 host.jsx 里真有定义。
     // 之前的 qfGetDocPath 被重构误删，mock 顶上了所以测试全绿、真机 EXIF 一直失败。
     const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');

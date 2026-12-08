@@ -136,6 +136,41 @@ app.whenReady().then(async () => {
     const zFit = await exec('App.zoom');
     check(zFit !== 2.4 && zFit > 0 && zFit < 1.5, 'Ctrl+0 回到适应窗口（键没被菜单吞）', 'zoom=' + zFit);
 
+    // ── 2.5 铺满窗口（Ctrl+Alt+0）／适合屏幕（Ctrl+0）
+    //
+    // 判据不是"zoom 变大"，而是「两个方向都盖住舞台可视区」：这正是 cover 与 contain
+    // 的唯一区别（contain 至少让出一边）。舞台可视区 = 舞台尺寸减去标尺占的 2×22。
+    await exec('App.fitMode = "contain"; App.fitZoom()');
+    const fitC = await exec(`(() => {
+        const A = App, st = A.dom.stage, cv = A.dom.canvas;
+        return { m: A.fitMode, z: A.zoom, w: cv.clientWidth, h: cv.clientHeight,
+                 sw: st.clientWidth - 44, sh: st.clientHeight - 44 };
+    })()`);
+    check(fitC.m === 'contain', '默认是适合屏幕（contain）', JSON.stringify(fitC));
+    await key('0', [MOD, 'alt']);
+    const fitV = await exec(`(() => {
+        const A = App, st = A.dom.stage, cv = A.dom.canvas;
+        return { m: A.fitMode, z: A.zoom, w: cv.clientWidth, h: cv.clientHeight,
+                 sw: st.clientWidth - 44, sh: st.clientHeight - 44,
+                 pan: [A.panX, A.panY],
+                 rulerHidden: !!(A._rulerBox && A._rulerBox.hidden),
+                 rulerBtn: document.getElementById('btnRuler') ? document.getElementById('btnRuler').getAttribute('aria-pressed') : null,
+                 pressed: A.dom.btnFitFill ? A.dom.btnFitFill.getAttribute('aria-pressed') : null };
+    })()`);
+    check(fitV.m === 'cover' && fitV.z > fitC.z + 1e-6, 'Ctrl+Alt+0 切到铺满窗口', JSON.stringify(fitV));
+    check(fitV.w >= fitV.sw - 1 && fitV.h >= fitV.sh - 1, '铺满后两个方向都不小于舞台可视区', `canvas ${fitV.w}x${fitV.h} vs stage ${fitV.sw}x${fitV.sh}`);
+    check(fitV.pan[0] === 0 && fitV.pan[1] === 0, '铺满后仍居中（pan 归零 = 对称裁切）', JSON.stringify(fitV.pan));
+    check(fitV.pressed === 'true', '铺满按钮进入按下态', String(fitV.pressed));
+    // 铺满的短边必然溢出，尺子压上去等于把照片切一条边：所以铺满时尺子必须让位
+    check(fitV.rulerHidden === true, '铺满时标尺自动让位（不压照片）', 'hidden=' + fitV.rulerHidden);
+    check(fitV.rulerBtn === 'false', '铺满时标尺按钮不亮（与眼前的画面一致）', String(fitV.rulerBtn));
+    // Ctrl+0 的语义必须始终是「整张可见」：即便当前在铺满，也要退回 contain
+    await key('0', [MOD]);
+    const backC = await exec('({ m: App.fitMode, z: App.zoom, pressed: App.dom.btnFitFill.getAttribute("aria-pressed"), rulerHidden: !!(App._rulerBox && App._rulerBox.hidden), rulerBtn: document.getElementById("btnRuler").getAttribute("aria-pressed") })');
+    check(backC.m === 'contain' && Math.abs(backC.z - fitC.z) < 1e-6, 'Ctrl+0 从铺满退回适合屏幕', JSON.stringify(backC));
+    check(backC.pressed === 'false', '退回后按钮不再按下', String(backC.pressed));
+    check(backC.rulerHidden === false && backC.rulerBtn === 'true', '退回适合屏幕后标尺自动回来', JSON.stringify({ h: backC.rulerHidden, btn: backC.rulerBtn }));
+
     // ── 3. Ctrl+1 = 100%
     await exec('App.setZoom(2)');
     await key('1', [MOD]);

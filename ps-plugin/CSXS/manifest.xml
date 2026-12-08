@@ -3,10 +3,10 @@
      未签名分发：安装器会把扩展放进用户级 CEP 目录并开启 PlayerDebugMode。 -->
 <ExtensionManifest xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     ExtensionBundleId="com.qingframe.ps.bridge.poc"
-    ExtensionBundleVersion="0.1.29"
+    ExtensionBundleVersion="0.1.32"
     Version="12.0">
   <ExtensionList>
-    <Extension Id="com.qingframe.ps.bridge.poc.panel" Version="0.1.29" />
+    <Extension Id="com.qingframe.ps.bridge.poc.panel" Version="0.1.32" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>

@@ -66,8 +66,15 @@ app.whenReady().then(async () => {
             const openEdit = async (sub) => {
                 document.querySelector('[data-tab="edit"]').click();
                 await wait(160);
-                const b = document.querySelector('[data-edit-sub="' + sub + '"]');
-                if (b) b.click();
+                if (sub === 'style') {
+                    document.getElementById('btnHdrMore').click();
+                    await wait(200);
+                    const row = document.querySelector('#styleModal [data-hmenu="style"]');
+                    if (row) row.click();
+                } else {
+                    const b = document.querySelector('[data-edit-sub="' + sub + '"]');
+                    if (b) b.click();
+                }
                 await wait(220);
             };
             const labels = () => Array.from(document.querySelectorAll('#panel .ctl-row > label'))
@@ -229,12 +236,13 @@ app.whenReady().then(async () => {
             if (origChip) origChip.click();
             await wait(600);
 
-            // 8) 画布直拖照片：边框页单指拖 = 改 imgOffset，不用找滑杆
+            // 8) 画布直拖整张成片：预览平移（照片+边框+文字一起动），导出不变
             await apply('NOMO复古相机');
             await openEdit('border');
             const off0 = [Number((window.App.template.baseMargin || {}).imgOffsetX) || 0,
                 Number((window.App.template.baseMargin || {}).imgOffsetY) || 0];
             const cvEl = document.getElementById('previewCanvas');
+            const tf0 = cvEl.style.transform;
             const rr = cvEl.getBoundingClientRect();
             const cx0 = rr.left + rr.width / 2, cy0 = rr.top + rr.height / 2;
             const pev = (type, x, y) => new PointerEvent(type, {
@@ -248,8 +256,22 @@ app.whenReady().then(async () => {
             cvEl.dispatchEvent(pev('pointerup', cx0 + 36, cy0 + 20));
             await wait(420);
             const bm2 = window.App.template.baseMargin || {};
-            out.photoDrag = [off0, [Number(bm2.imgOffsetX) || 0, Number(bm2.imgOffsetY) || 0]];
-            out.photoDragMoved = out.photoDrag[1][0] !== off0[0] && out.photoDrag[1][1] !== off0[1];
+            out.panDrag = { t0: tf0, t1: cvEl.style.transform,
+                off: [off0, [Number(bm2.imgOffsetX) || 0, Number(bm2.imgOffsetY) || 0]] };
+            out.panDragMoved = out.panDrag.t1 !== tf0
+                && out.panDrag.off[1][0] === off0[0] && out.panDrag.off[1][1] === off0[1];
+            // 把这轮平移复位，别影响后面「双击画布直达文字页」等用例
+            const tapPe = (id) => {
+                cvEl.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: id,
+                    pointerType: 'touch', isPrimary: true, clientX: cx0, clientY: cy0, button: 0 }));
+                cvEl.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: id,
+                    pointerType: 'touch', isPrimary: true, clientX: cx0, clientY: cy0, button: 0 }));
+            };
+            tapPe(32);
+            await wait(80);
+            tapPe(33);
+            await wait(260);
+            out.panReset = cvEl.style.transform;
 
             // 9) 相机参数跨风格保留：换预设不该把填好的品牌/光圈清空
             await apply('NOMO复古相机');
@@ -455,6 +477,27 @@ app.whenReady().then(async () => {
             };
             if (gridBtn && gridBtn.classList.contains('on')) { gridBtn.click(); await wait(260); }
 
+            // 16.5) 顶栏「更多」：分屏对比 / 构图参考线 / 复位预览收进弹层
+            document.querySelector('[data-tab="edit"]').click();
+            await wait(250);
+            const moreBtn = document.getElementById('btnHdrMore');
+            out.moreShown = !!moreBtn && getComputedStyle(moreBtn).display !== 'none';
+            if (moreBtn) moreBtn.click();
+            await wait(260);
+            const moreMenu = document.getElementById('styleModal');
+            out.moreRows = moreMenu
+                ? Array.from(moreMenu.querySelectorAll('[data-hmenu]')).map((x) => x.dataset.hmenu) : [];
+            const splitRow = moreMenu && moreMenu.querySelector('[data-hmenu="split"]');
+            if (splitRow) splitRow.click();
+            await wait(320);
+            const cmpW = document.getElementById('compareWrap');
+            out.moreSplitOpen = !!cmpW && !cmpW.hidden;
+            if (cmpW && !cmpW.hidden) {
+                document.getElementById('btnSplitCompare').click();
+                await wait(240);
+            }
+            out.moreSplitClosed = !cmpW || cmpW.hidden;
+
             // 7) EXIF 浮标：有照片就在，点一下直达「文字 › EXIF 参数」
             await apply('NOMO复古相机');
             await wait(300);
@@ -557,11 +600,13 @@ app.whenReady().then(async () => {
         '顶栏 EXIF：开面板 → 编辑水印 → 文字页展开分组，角标随开关更新',
         JSON.stringify({ shown: r.exifShown, hit: r.exifHitSelf, off: r.exifNumOff,
             sub: r.exifSub, open: r.exifGroupOpen, on: r.exifNum1, err: r.err }));
-    check(!r.err && r.photoDragMoved && Array.isArray(r.photoDrag)
-        && r.photoDrag[1][0] > r.photoDrag[0][0] && r.photoDrag[1][1] > r.photoDrag[0][1],
-        '画布直拖照片：边框页单指拖动改写位移，方向跟手',
-        JSON.stringify({ before: r.photoDrag && r.photoDrag[0], after: r.photoDrag && r.photoDrag[1],
-            moved: r.photoDragMoved, err: r.err }));
+    check(!r.err && r.panDragMoved && r.panDrag
+        && /translate\(-?\d+px, -?\d+px\)/.test(r.panDrag.t1 || '')
+        && r.panDrag.t1 !== r.panDrag.t0
+        && r.panReset === 'translate(0px, 0px) scale(1)',
+        '画布直拖整张成片：预览平移且照片位移不变',
+        JSON.stringify({ before: r.panDrag && r.panDrag.t0, after: r.panDrag && r.panDrag.t1,
+            off: r.panDrag && r.panDrag.off, reset: r.panReset, moved: r.panDragMoved, err: r.err }));
     check(!r.err && r.exifBefore && r.exifAfter
         && r.exifBefore.brand === 'LEICA' && r.exifAfter.brand === 'LEICA'
         && r.exifAfter.ap === 'f/1.4' && r.exifBefore.on === 1 && r.exifAfter.on === 1,
@@ -603,6 +648,12 @@ app.whenReady().then(async () => {
         && r.camLibFilled && r.camLibFilled[0] === 'Nikon' && r.camLibFilled[2] === '50mm',
         '相机参数组：存一组后能一键填回（手动镜头场景）',
         JSON.stringify({ lib: r.camLib, filled: r.camLibFilled, err: r.err }));
+    check(!r.err && r.moreShown && Array.isArray(r.moreRows)
+        && r.moreRows.indexOf('split') >= 0 && r.moreRows.indexOf('grid') >= 0
+        && r.moreRows.indexOf('reset') >= 0 && r.moreSplitOpen && r.moreSplitClosed,
+        '顶栏「更多」收纳分屏/参考线/复位，分屏可开关',
+        JSON.stringify({ shown: r.moreShown, rows: r.moreRows,
+            open: r.moreSplitOpen, closed: r.moreSplitClosed, err: r.err }));
     check(!r.err && r.gridBtnShown && r.grid && r.grid.on && r.grid.fits && r.grid.left === 0
         && r.grid.snapNear === 500 && r.grid.snapFar === 540 && Math.abs(r.grid.snapThird - 333.33) < 0.6,
         '构图参考线：贴合照片、只在规定区间吸附',

@@ -59,6 +59,9 @@ window.App = {
     // 用户没填个性签名时的默认文案。票根/电影票等「签名行默认关」的风格例外,
     // 见 StyleCaps.sigRowDefaultOff()。
     DEFAULT_SIGNATURE: '清框影',
+    SIG_MEMORY_KEY: 'qfs_signature_memory',
+    SIG_LIBRARY_KEY: 'qfs_signature_library',
+    SIG_LIBRARY_MAX: 3,
     selectedEls: [],      // 画布元素选中集(引用自模板数组)
     _elClip: null,        // 复制的元素快照 {kind, el}
     _puzzleSlot: '',         // 拼图当前选中项('s0'..槽位 / 'v0'/'h0'..间隙);空 = 未选中
@@ -125,6 +128,8 @@ window.App = {
                 if (s.xmLeica && typeof s.xmLeica === 'object') t.xmLeica = s.xmLeica;
                 // 用户显式记忆过「背景模糊默认开/关」时，它优先于旧草稿里的单次值。
                 if (typeof this.applyBgBlurDefault === 'function') this.applyBgBlurDefault(t);
+                // 旧草稿里存的是空签名时，启动后按记忆/资料名补默认。
+                if (this.fillDefaultSignature) this.fillDefaultSignature(t);
             };
             // 找到对应预设并选中
             if (s.presetName && Array.isArray(this.presets)) {
@@ -241,7 +246,7 @@ window.App = {
         const tips = {
             btnUndo: `撤销 (${mod}+Z)`, btnRedo: `重做 (${mod}+Y)`,
             btnReset: '重置全部', btnRandom: '随机预设',
-            btnFit: '适应窗口', btnOpen: '导入照片',
+            btnFit: `适应窗口 (${mod}+0)`, btnFitFill: `铺满窗口 (${mod}+Alt+0)`, btnOpen: '导入照片',
         };
         Object.entries(tips).forEach(([id, tip]) => {
             const el = document.getElementById(id);
@@ -596,6 +601,7 @@ window.App = {
             btnEpPickDir: $('btnEpPickDir'), btnEpClearDir: $('btnEpClearDir'), epExportDirPath: $('epExportDirPath'),
             btnSyncSel: $('btnSyncSel'), btnUndo: $('btnUndo'), btnRedo: $('btnRedo'),
             btnReset: $('btnReset'), btnRandom: $('btnRandom'), btnFit: $('btnFit'),
+            btnFitFill: $('btnFitFill'),
             zoomInput: $('zoomInput'), zoomRange: $('zoomRange'), btnTheme: $('btnTheme'),
             toolbar: $('toolbar'), btnImportMore: $('btnImportMore'), importPop: $('importPop'),
             btnToolbarMore: $('btnToolbarMore'), toolbarMoreMenu: $('toolbarMoreMenu'),
@@ -717,7 +723,11 @@ window.App = {
         d.btnRedo.addEventListener('click', () => this.redo());
         d.btnReset.addEventListener('click', () => this.resetAll());
         d.btnRandom.addEventListener('click', () => this.randomBorder());
-        d.btnFit.addEventListener('click', () => this.fitZoom());
+        // 「适应」= 永远回到整张可见；铺满是旁边那个按钮（Ctrl+Alt+0），两个状态互斥，
+        // 不能让「适应」在铺满模式下继续按 cover 算——那样按钮名字就和行为对不上了。
+        d.btnFit.addEventListener('click', () => { this.fitMode = 'contain'; this.fitZoom(); });
+        const btnFitFill = this.$('btnFitFill');
+        if (btnFitFill && this.toggleFitMode) btnFitFill.addEventListener('click', () => this.toggleFitMode());
         // 标尺开关：按钮只管翻状态，按钮亮灭由 setRulers 统一同步（键盘入口也走同一条）
         const btnRuler = this.$('btnRuler');
         if (btnRuler && this.toggleRulers) btnRuler.addEventListener('click', () => this.toggleRulers());
@@ -804,9 +814,30 @@ window.App = {
         d.loginNickname.addEventListener('keydown', e => { if (e.key === 'Enter') this.doLogin(); });
         this.loadUserAvatar();
         this.setupDragDrop();
-        // 签名输入
+        // 签名输入：用户真输入的内容写进签名记忆；清空后提交时回填默认值。
         const inpSig = document.getElementById('inpSignature');
-        if (inpSig) inpSig.addEventListener('input', () => { this.template.userSignature = inpSig.value; this.onSettingChanged(); });
+        if (inpSig) {
+            inpSig.addEventListener('input', () => {
+                this.template.userSignature = inpSig.value;
+                this.onSettingChanged();
+                // 只高亮当前签名；记忆延迟 700ms（或失焦/回车）再写，避免把半截输入记成"上次签名"。
+                this.renderSignatureLibrary();
+                clearTimeout(this._sigMemoryTimer);
+                this._sigMemoryTimer = setTimeout(() => this.rememberSignature(inpSig.value), 700);
+            });
+            inpSig.addEventListener('change', () => {
+                clearTimeout(this._sigMemoryTimer);
+                const v = String(inpSig.value || '').trim();
+                if (v) { this.rememberSignature(v); return; }
+                const fill = this.defaultSignatureText();
+                this.template.userSignature = fill;
+                inpSig.value = fill;
+                this.rememberSignature('');
+                this.onSettingChanged();
+            });
+        }
+        const btnSaveSig = document.getElementById('btnSaveSignature');
+        if (btnSaveSig) btnSaveSig.addEventListener('click', () => this.saveSignatureToLibrary());
         // 拍立得底部文字输入
         const inpPC = document.getElementById('inpPolaroidCaption');
         if (inpPC) inpPC.addEventListener('input', () => { this.template.polaroidCaption = inpPC.value; this.onSettingChanged(); });
@@ -994,11 +1025,160 @@ window.App = {
         const style = tpl && tpl.photoFrameStyle;
         return !!(window.StyleCaps && window.StyleCaps.sigRowDefaultOff && window.StyleCaps.sigRowDefaultOff(style));
     },
-    // 用户没输入签名时,非票券风格统一显示「清框影」。只填空值,不覆盖用户已输入的内容。
+    // 用户资料里的显示名（昵称优先，没填昵称就是用户名）。
+    profileSignatureName() {
+        const u = this.user;
+        if (!u) return '';
+        return String(u.nickname || u.username || '').trim();
+    },
+    // 用户上次真正输入/套用的签名。只记用户内容，不记自动补的默认值，
+    // 否则先看到「清框影」再设置用户名时，签名会一直停在旧默认值。
+    signatureMemory() {
+        try {
+            const v = localStorage.getItem(this.SIG_MEMORY_KEY);
+            return v ? String(v).trim() : '';
+        } catch (e) { return ''; }
+    },
+    rememberSignature(text) {
+        const v = String(text == null ? '' : text).trim();
+        try {
+            if (v) localStorage.setItem(this.SIG_MEMORY_KEY, v);
+            else localStorage.removeItem(this.SIG_MEMORY_KEY);
+        } catch (e) { /* localStorage 不可用时只影响记忆，不影响本次编辑 */ }
+        this.renderSignatureLibrary();
+    },
+    // 没有用户签名时的默认值：上次用过的签名 > 资料显示名 > 清框影。
+    defaultSignatureText() {
+        return this.signatureMemory() || this.profileSignatureName() || this.DEFAULT_SIGNATURE;
+    },
+    // 判断当前值是否只是「自动补出来的默认值」。用户真输入过（有记忆）就不算。
+    isAutoSignatureText(value, prevName) {
+        const v = String(value == null ? '' : value).trim();
+        if (!v) return true;
+        if (this.signatureMemory()) return false;
+        if (v === this.DEFAULT_SIGNATURE) return true;
+        const name = this.profileSignatureName();
+        if (name && v === name) return true;
+        if (prevName && v === String(prevName).trim()) return true;
+        return false;
+    },
+    // 资料名变化（登录/改名/退出）后，把仍处于「自动默认」的签名跟着换掉。
+    // 用户自己输入过的签名（有记忆）绝不动。
+    applySignatureDefault(prevName) {
+        if (!this.template || this.signatureDefaultOff(this.template)) return false;
+        const cur = String(this.template.userSignature || '').trim();
+        if (!this.isAutoSignatureText(cur, prevName)) return false;
+        const want = this.defaultSignatureText();
+        if (cur === want) return false;
+        this.template.userSignature = want;
+        const inp = document.getElementById('inpSignature');
+        if (inp) inp.value = want;
+        this.scheduleRender(true);
+        return true;
+    },
+    // 用户没输入签名时，非票券风格统一补默认值（记忆签名 / 用户名 / 清框影）。
+    // 只填「空值或自动默认值」，不覆盖用户已输入的内容。
     fillDefaultSignature(tpl) {
         if (!tpl || this.signatureDefaultOff(tpl)) return tpl;
-        if (!tpl.userSignature) tpl.userSignature = this.DEFAULT_SIGNATURE;
+        if (this.isAutoSignatureText(tpl.userSignature)) tpl.userSignature = this.defaultSignatureText();
         return tpl;
+    },
+    signatureLibrary() {
+        try {
+            const raw = localStorage.getItem(this.SIG_LIBRARY_KEY);
+            const arr = raw ? JSON.parse(raw) : [];
+            if (!Array.isArray(arr)) return [];
+            const out = [];
+            for (const item of arr) {
+                const v = String(item == null ? '' : item).trim();
+                if (v && out.indexOf(v) < 0) out.push(v);
+                if (out.length >= this.SIG_LIBRARY_MAX) break;
+            }
+            return out;
+        } catch (e) { return []; }
+    },
+    saveSignatureToLibrary() {
+        const inp = document.getElementById('inpSignature');
+        const v = String((inp ? inp.value : '') || (this.template && this.template.userSignature) || '').trim();
+        if (!v) { this.setStatus('先输入个性签名，再存为常用'); return false; }
+        const list = this.signatureLibrary();
+        if (list.indexOf(v) >= 0) {
+            this.rememberSignature(v);
+            this.renderSignatureLibrary();
+            this.setStatus('这个签名已在签名库里');
+            return true;
+        }
+        if (list.length >= this.SIG_LIBRARY_MAX) {
+            this.setStatus(`签名库最多保存 ${this.SIG_LIBRARY_MAX} 个，先删一个再存`);
+            return false;
+        }
+        list.unshift(v);
+        try { localStorage.setItem(this.SIG_LIBRARY_KEY, JSON.stringify(list)); } catch (e) { /* 同上 */ }
+        this.rememberSignature(v);
+        this.renderSignatureLibrary();
+        this.setStatus(`已存入签名库「${v}」`);
+        return true;
+    },
+    applySignatureFromLibrary(text) {
+        const v = String(text == null ? '' : text).trim();
+        if (!v || !this.template) return false;
+        this.template.userSignature = v;
+        const inp = document.getElementById('inpSignature');
+        if (inp) inp.value = v;
+        this.rememberSignature(v);
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        this.renderSignatureLibrary();
+        this.setStatus(`已套用签名「${v}」`);
+        return true;
+    },
+    deleteSignatureFromLibrary(text) {
+        const v = String(text == null ? '' : text).trim();
+        if (!v) return false;
+        const list = this.signatureLibrary().filter(x => x !== v);
+        try {
+            if (list.length) localStorage.setItem(this.SIG_LIBRARY_KEY, JSON.stringify(list));
+            else localStorage.removeItem(this.SIG_LIBRARY_KEY);
+        } catch (e) { /* 同上 */ }
+        this.renderSignatureLibrary();
+        this.setStatus(`已从签名库删除「${v}」`);
+        return true;
+    },
+    renderSignatureLibrary() {
+        const box = document.getElementById('sigLibraryList');
+        if (!box) return;
+        const list = this.signatureLibrary();
+        const cur = this.template ? String(this.template.userSignature || '').trim() : '';
+        box.textContent = '';
+        if (!list.length) {
+            const empty = document.createElement('span');
+            empty.className = 'sig-empty';
+            empty.textContent = `空（最多 ${this.SIG_LIBRARY_MAX} 个）`;
+            box.appendChild(empty);
+            return;
+        }
+        for (const text of list) {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'sig-chip' + (text === cur ? ' active' : '');
+            chip.title = '点击套用「' + text + '」';
+            const label = document.createElement('span');
+            label.className = 'sig-chip-text';
+            label.textContent = text;
+            const x = document.createElement('span');
+            x.className = 'sig-chip-x';
+            x.textContent = '×';
+            x.title = '从签名库删除';
+            x.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.deleteSignatureFromLibrary(text);
+            });
+            chip.appendChild(label);
+            chip.appendChild(x);
+            chip.addEventListener('click', () => this.applySignatureFromLibrary(text));
+            box.appendChild(chip);
+        }
     },
     loadUserAvatar() {
         this.updateTopBar();
@@ -1467,13 +1647,23 @@ window.App = {
                     }
                     const rect = canvas.getBoundingClientRect();
                     const kx = canvas.width / rect.width, ky = canvas.height / rect.height;
-                    // AI 图层的 x0/y0 是「按下时的画布像素」口径（见 pickElement 的 layerCenter）。
-                    // 若拖动中画布尺寸变了（切预览质量、窗口缩放），先按比例换算到当前口径，
-                    // 否则 setLayerCenter 会拿旧口径的像素除以新宽度，元素一下飞到画外。
+                    // 按下时的 x0/y0 是「按下那一刻的画布像素」口径。拖动中画布后备尺寸
+                    // 可能变化（选中元素后右侧面板换页、切预览质量、窗口缩放、拼图手势降清）。
+                    // 若不先换算，旧像素会被当成新像素用，logo 会先「跳」到偏右下的位置，
+                    // 再跟着鼠标走——看起来就是拖不准/卡一下。文字坐标是逻辑口径，不参与。
                     let bx = this._dragEl.x, by = this._dragEl.y;
-                    if (this._dragEl.kind === 'aiLayer') {
-                        if (this._dragEl.cw0 > 1 && canvas.width > 1 && this._dragEl.cw0 !== canvas.width) bx *= canvas.width / this._dragEl.cw0;
-                        if (this._dragEl.ch0 > 1 && canvas.height > 1 && this._dragEl.ch0 !== canvas.height) by *= canvas.height / this._dragEl.ch0;
+                    const kd = this._dragEl.kind;
+                    if (kd === 'aiLayer' || kd === 'logo' || kd === 'sticker') {
+                        if (this._dragEl.cw0 > 1 && canvas.width > 1 && this._dragEl.cw0 !== canvas.width) {
+                            bx *= canvas.width / this._dragEl.cw0;
+                            this._dragEl.x = bx;
+                            this._dragEl.cw0 = canvas.width;
+                        }
+                        if (this._dragEl.ch0 > 1 && canvas.height > 1 && this._dragEl.ch0 !== canvas.height) {
+                            by *= canvas.height / this._dragEl.ch0;
+                            this._dragEl.y = by;
+                            this._dragEl.ch0 = canvas.height;
+                        }
                     }
                     this.moveElement(this._dragEl, bx + dx * kx, by + dy * ky);
                 }
@@ -1607,7 +1797,13 @@ window.App = {
                 this._dragPz = null;
                 canvas.style.cursor = '';
             }
-            if (this._dragEl) { this._dragEl = null; this._skipAiLayer = null; this._backingCap = 0; this._aiGuides = null; this._aiSnap = null; this._skipUserEl = null; this._dropDragBase(); this._logoSnapV = null; this._logoSnapH = null; this._logoSnapEdgeV = null; this._logoSnapEdgeH = null; this._logoSnapPhotoV = null; this._logoSnapPhotoH = null; }
+            if (this._dragEl) {
+                // 拖动中的高频路径不再逐帧落盘（见 onElementDragMove），失焦/移出窗口时
+                // 这里补一次提交，避免位置只留在活模板里、切图后丢失。
+                if (this._dragEl.moved) this.commitNoPush();
+                this._dragEl = null;
+                this._skipAiLayer = null; this._backingCap = 0; this._aiGuides = null; this._aiSnap = null; this._skipUserEl = null; this._dropDragBase(); this._logoSnapV = null; this._logoSnapH = null; this._logoSnapEdgeV = null; this._logoSnapEdgeH = null; this._logoSnapPhotoV = null; this._logoSnapPhotoH = null;
+            }
             if (this._resizeEl) { this._resizeEl = null; this._skipUserEl = null; this._dropDragBase(); canvas.style.cursor = ''; }
             if (this._rotEl) { this._rotEl = null; this._skipUserEl = null; this._dropDragBase(); canvas.style.cursor = ''; }
             this._hideRotateHint();
@@ -1812,7 +2008,8 @@ window.App = {
                 textColor: '#ffffff', subColor: '#d9d9d9', divColor: '#ffffff',
             },
             paramFontSize: 33, paramType: 0, paramPosition: 'CENTER',
-            userSignature: this.DEFAULT_SIGNATURE,
+            // 默认签名：用户上次用过的 > 资料显示名 > 清框影（见 defaultSignatureText）
+            userSignature: this.defaultSignatureText(),
             puzzle: {
                 enabled: 0, layout: 'single', layoutType: 0, gap: 6, slotFill: 'cover', bgMode: 0,
                 canvasRatio: 'auto', borderColor: 'ffffff', offsetX: 0, offsetY: 0, zoom: 100,
@@ -2289,6 +2486,7 @@ window.App = {
             }
             if ($('chkGlassDate')) $('chkGlassDate').checked = this.template.liquidGlassDate !== 0;
             if ($('inpSignature')) $('inpSignature').value = this.template.userSignature || '';
+            this.renderSignatureLibrary();
             if ($('inpPolaroidCaption')) $('inpPolaroidCaption').value = this.template.polaroidCaption || '';
             if ($('inpHassyCaption')) $('inpHassyCaption').value = this.template.hassyCaption || '';
             // 苹果信息卡回填(缺省值 = 引擎默认值)
@@ -2665,6 +2863,8 @@ window.App = {
         const saved = this.getTpl(this.image);
         if (saved) this.template = saved;
         else this.normalizeTemplate();
+        // 每张图自己的模板优先；但空签名/自动默认签名要按当前记忆或资料名补齐。
+        if (this.fillDefaultSignature) this.fillDefaultSignature(this.template);
         this.selectedEls = [];
         // 切照片后 AI 面板的画廊预览与「微调基准」都按新照片重建，
         // 不然下一次微调会把上一张照片的图层写回当前照片。
@@ -2701,6 +2901,9 @@ window.App = {
         this.image = this.images[idx];
         // 换图即使宽高恰好相同也要重新适配(苹果信息卡的高度豁免只针对"调参数")
         this._forceFitNext = true;
+        // 切图一律回到「适合屏幕」：上一张按铺满取景是它的构图需要，新照片一进来
+        // 就被裁掉四成会让人以为图坏了。铺满是临时视角，不该跨图继承。
+        this.fitMode = 'contain';
         // 切图时退出蒙版「原图预览」：预览属于上一张照片的编辑上下文，
         // 不清的话新图会一直显示未调色源，而蒙版面板已经不在了（看起来就是调色丢了）
         if (this._maskPreviewOriginal) {

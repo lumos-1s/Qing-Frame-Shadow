@@ -138,6 +138,10 @@ function makeDoc(id, name) {
         },
         resizeImage: function () {},
         resizeCanvas: function (w, h) { doc.width = w; doc.height = h; },
+        crop: function (r) {
+            doc.width = U(Math.max(1, r[2] - r[0]));
+            doc.height = U(Math.max(1, r[3] - r[1]));
+        },
         convertProfile: function () {},
         assignProfile: function () {},
         saveAs: function () {},
@@ -180,18 +184,22 @@ vm.runInContext(BOOTSTRAP + '\n' + hostSrc, sandbox, { filename: 'host.jsx' });
 // 这是「面板要什么」的唯一事实来源，比手工维护清单可靠。
 const panelSrc = fs.readFileSync(PANEL, 'utf8');
 const calledFns = Array.from(new Set(
-    Array.from(panelSrc.matchAll(/evalScript\(\s*'(qf\w+)\(/g)).map((m) => m[1])
+    Array.from(panelSrc.matchAll(/evalScript\(\s*['"](qf\w+)\(/g)).map((m) => m[1])
 ));
 
 const missing = calledFns.filter((fn) => typeof sandbox[fn] !== 'function');
-check(calledFns.length >= 10 && missing.length === 0,
-    '面板调用的宿主函数都在 host.jsx 里存在',
-    JSON.stringify({ called: calledFns.length, missing }));
+// 源码级检查：mock 或 BOOTSTRAP 顶上一个函数不算数，host.jsx 里必须真有定义。
+const notDefined = calledFns.filter((fn) => !new RegExp('function\\s+' + fn + '\\s*\\(').test(hostSrc));
+check(calledFns.length >= 18 && missing.length === 0 && notDefined.length === 0,
+    '面板调用的宿主函数都在 host.jsx 源码里有定义',
+    JSON.stringify({ called: calledFns.length, missing, notDefined }));
 
 // 每个函数一组「像真的」参数；没列到的走空参数
 const ARGS = {
     qfActivateDoc: ['1'],
     qfExportSource: ['C:/tmp/qf-test.jpg', 1600],
+    qfGetSelectionInfo: [],
+    qfExportSelection: ['C:/tmp/qf-sel.jpg', 1600],
     qfPrepareJpeg: ['C:/tmp/qf-src.jpg', 'C:/tmp/qf-dst.jpg', 'sRGB IEC61966-2.1'],
     qfPlacePng: ['C:/tmp/qf-out.png', '清框影边框', 'true', 'true', 'true', 800, 1000, '1', '', 'L1'],
     qfPlacePngDirect: ['C:/tmp/qf-out.png', '清框影边框', 'true', 'true', 'true', 800, 1000, '1', '', 'L1'],
@@ -246,6 +254,10 @@ check(st.indexOf('OK:') === 0 && st.split('\u0001').length === 9,
 const dp = run('qfGetDocPath()');
 check(dp.indexOf('OK:') === 0 && dp.indexOf('|') > 0,
     'qfGetDocPath 返回「路径|色彩配置」', dp);
+
+const si = run('qfGetSelectionInfo()');
+check(si.indexOf('OK:') === 0 && si.split('\u0001').length === 7,
+    'qfGetSelectionInfo 返回 7 段选中层信息', si.slice(0, 80));
 
 const xmp = run('qfGetDocExifXmp()');
 check(xmp.indexOf('OK:') === 0 && new RegExp(sandbox.QF_TEST_MODEL).test(xmp),

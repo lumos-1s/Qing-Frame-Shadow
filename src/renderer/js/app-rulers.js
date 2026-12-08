@@ -64,13 +64,9 @@ window.App = Object.assign(window.App || {}, {
         const box = this._rulerBox;
         if (!box) return;
         this.rulersEnabled = !!on;
-        box.hidden = !this.rulersEnabled;
-        // 工具栏按钮跟着亮/灭（aria-pressed 供读屏，.on 供视觉）
-        const btn = document.getElementById('btnRuler');
-        if (btn) {
-            btn.setAttribute('aria-pressed', this.rulersEnabled ? 'true' : 'false');
-            btn.classList.toggle('on', this.rulersEnabled);
-        }
+        // 显不显示由 _applyRulerVisibility 一处决定：铺满（cover）时即便开关是「开」，
+        // 尺子也要让位——cover 的短边必然溢出，20px 宽的尺子压在上面等于把照片切掉一条边。
+        this._applyRulerVisibility();
         // 关了就把让出来的 40px 还给画面：停在「适应」状态时重算一次
         if (this.image && this._followFit) {
             setTimeout(() => this.fitZoom(), 24);
@@ -84,7 +80,31 @@ window.App = Object.assign(window.App || {}, {
             : '已隐藏标尺（Ctrl+Alt+R 开启）');
     },
 
+    // 尺子的可见性只从这一处算：开关意图（rulersEnabled）× 取景方式（fitMode）。
+    // 铺满时 rulersEnabled 不动，只是此刻不画——退出铺满自动回来，不用记临时状态。
+    // 按钮亮灭跟着"眼前到底有没有尺子"走，而不是跟着那个意图走，否则会出现
+    // 「按钮是亮的、尺子却不在」这种自相矛盾的画面。
+    _applyRulerVisibility() {
+        const box = this._rulerBox;
+        if (!box) return false;
+        const visible = !!this.rulersEnabled && this.fitMode !== 'cover';
+        box.hidden = !visible;
+        const btn = document.getElementById('btnRuler');
+        if (btn) {
+            btn.setAttribute('aria-pressed', visible ? 'true' : 'false');
+            btn.classList.toggle('on', visible);
+        }
+        return visible;
+    },
+
     toggleRulers() {
+        // 铺满时尺子是让位的：这时按开关键，意图一定是"我要看尺子"，
+        // 直接回适合屏幕把尺子叫回来，比"按了没反应"清楚。
+        if (this.fitMode === 'cover') {
+            this.setFitMode('contain');
+            if (!this.rulersEnabled) this.setRulers(true);
+            return;
+        }
         this.setRulers(!this.rulersEnabled);
     },
 

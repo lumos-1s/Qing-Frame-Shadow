@@ -1856,46 +1856,70 @@ window.App = Object.assign(window.App || {}, {
         // 槽位里如果有 RAW，先把参与合成的照片补到全尺寸：拼图成品是 4000px，
         // 用 1600px 代理画进去那几格会明显糊。
         if (this.rawPrepareOutput) await this.rawPrepareOutput([this.image], [this.template]);
-        const exportPuzzleNow = () => {
-            if (!window.__renderPuzzle) { this.setStatus('拼图渲染不可用'); return Promise.resolve(false); }
+        const exportPuzzleNow = async () => {
+            if (!window.__renderPuzzle) { this.setStatus('拼图渲染不可用'); return false; }
+            // 先把排队的预览帧落定：下面的 previewW / __lastPuzzleGeom 必须是用户当前看到的这一版。
+            if (this._renderRaf || this._renderDirty) {
+                try { await this.flushRender(); } catch (_) { /* 沿用当前画布 */ }
+            }
             const prev = this.displayMax;
             const prevDpr = this.uiDprOverride;
             const prevScale = this.exportScale;
-            this.displayMax = 4000;
-            this.uiDprOverride = 1;
-            this.exportScale = 4000;
-            return (async () => {
-                try {
-                    await this._awaitFrameRender(true);
-                    let src = this.dom.canvas;
-                    if (fmt === 'jpeg') {
-                        // JPG 不支持透明:与主导出一致,先铺白底再合成
-                        const bg = document.createElement('canvas');
-                        bg.width = src.width; bg.height = src.height;
-                        const bgx = bg.getContext('2d');
-                        bgx.fillStyle = '#ffffff';
-                        bgx.fillRect(0, 0, bg.width, bg.height);
-                        bgx.drawImage(src, 0, 0);
-                        src = bg;
-                    }
-                    // ② 编码走 toBlob + 字节直传（和主导出同一条 _encodeExportCanvas）：
-                    //    toDataURL 是同步的、要占住主线程，还要把结果拼成 base64 字符串
-                    //    （体积 +33%），主进程再 decode 回来 —— 4000px 图上这一来一回就是几百 ms。
-                    return await this._encodeExportCanvas(this.applyExportColorSpace(src), mime, quality);
-                } catch (e) {
-                    console.error('[exportPuzzle] render failed', e);
-                    this.setStatus('导出失败');
-                    return false;
-                } finally {
-                    // 临时档位必须还原:渲染/取数抛错时旧写法 res 永不执行,会把 4000 档永久钉死
-                    if (prev === undefined) delete this.displayMax;
-                    else this.displayMax = prev;
-                    if (prevDpr === undefined) delete this.uiDprOverride;
-                    else this.uiDprOverride = prevDpr;
-                    if (prevScale === undefined) delete this.exportScale;
-                    else this.exportScale = prevScale;
+            const prevTpl = this.template;
+            const prevExporting = this._exporting;
+            // 导出期间会临时换 displayMax/exportScale/模板；期间任何自动保存都不能落盘，
+            // 否则 4000 档的临时状态会被写回正在编辑的模板（和主导出同一个约定）。
+            this._exporting = true;
+            const previewW = Math.max(1, this.dom.canvas.width || 1);
+            // 拼图导出长边固定 4000；横图宽=4000，竖图宽按版式比例换算。
+            // __lastPuzzleGeom 由 renderPuzzle 写入，正是当前预览那套版式的 W/H。
+            const geom = (typeof window !== 'undefined') ? window.__lastPuzzleGeom : null;
+            const longSide = 4000;
+            const exportW = (geom && geom.Wn > 0 && geom.Hn > 0)
+                ? Math.max(1, Math.round(longSide * geom.Wn / Math.max(geom.Wn, geom.Hn)))
+                : longSide;
+            const k = exportW / previewW;
+            try {
+                // 与主导出同一口径：把 Logo / 贴纸 / 自由文字按预览→导出倍率放大。
+                // 直接改 this.template 会污染正在编辑的模板，这里用深拷贝，最后 finally 还原。
+                if (this._scaleElPix && this._hasScalableElements && this._hasScalableElements(this.template)) {
+                    const scaled = JSON.parse(JSON.stringify(this.template));
+                    if (this._scaleElPix(scaled, k)) this.template = scaled;
                 }
-            })();
+                this.displayMax = longSide;
+                this.uiDprOverride = 1;
+                this.exportScale = longSide;
+                await this._awaitFrameRender(true);
+                let src = this.dom.canvas;
+                if (fmt === 'jpeg') {
+                    // JPG 不支持透明:与主导出一致,先铺白底再合成
+                    const bg = document.createElement('canvas');
+                    bg.width = src.width; bg.height = src.height;
+                    const bgx = bg.getContext('2d');
+                    bgx.fillStyle = '#ffffff';
+                    bgx.fillRect(0, 0, bg.width, bg.height);
+                    bgx.drawImage(src, 0, 0);
+                    src = bg;
+                }
+                // ② 编码走 toBlob + 字节直传（和主导出同一条 _encodeExportCanvas）：
+                //    toDataURL 是同步的、要占住主线程，还要把结果拼成 base64 字符串
+                //    （体积 +33%），主进程再 decode 回来 —— 4000px 图上这一来一回就是几百 ms。
+                return await this._encodeExportCanvas(this.applyExportColorSpace(src), mime, quality);
+            } catch (e) {
+                console.error('[exportPuzzle] render failed', e);
+                this.setStatus('导出失败');
+                return false;
+            } finally {
+                this.template = prevTpl;
+                if (prevExporting === undefined) delete this._exporting; else this._exporting = prevExporting;
+                // 临时档位必须还原:渲染/取数抛错时旧写法 res 永不执行,会把 4000 档永久钉死
+                if (prev === undefined) delete this.displayMax;
+                else this.displayMax = prev;
+                if (prevDpr === undefined) delete this.uiDprOverride;
+                else this.uiDprOverride = prevDpr;
+                if (prevScale === undefined) delete this.exportScale;
+                else this.exportScale = prevScale;
+            }
         };
         // 4000px 整图合成 + 编码实测约 690ms，这段时间界面完全不动。
         // 先把「正在导出」画上屏再干活，否则用户以为按钮没响应。

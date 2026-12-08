@@ -47,7 +47,7 @@
       <summary>相机参数<span id="exifHint" class="hint"></span></summary>
       <div id="exifFields" class="exif-fields"></div>
       <div class="exif-opts">
-        <label><input id="chkExifAuto" type="checkbox" checked> 写入参数条</label>
+        <label><input id="chkExifAuto" type="checkbox"> 写入参数条</label>
         <label><input id="chkExifAutoPreset" type="checkbox"> 自动选风格</label>
       </div>
       <div class="btn-row">
@@ -73,6 +73,13 @@
           <option value="preset" selected>按预设调整</option>
           <option value="doc">适配原文档</option>
           <option value="cover">铺满原文档</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label for="selSourceMode">来源</label>
+        <select id="selSourceMode">
+          <option value="doc" selected>整个文档</option>
+          <option value="layer">选中图层</option>
         </select>
       </div>
       <div class="check-list">

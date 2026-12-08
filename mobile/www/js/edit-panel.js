@@ -614,10 +614,11 @@
             + `<button id="btnTextAutoFont" type="button">文字跟随图片</button>`
             + `<button id="btnParamFsAuto" type="button">参数字号自动</button></div>`;
         if (lines.length) {
-            out += `<div class="chips">` + lines.map((l, i) =>
-                `<button class="chip${i === selectedText ? ' active' : ''}" data-text-index="${i}">${esc((l.text || '文字').slice(0, 8))}</button>`
-            ).join('') + `</div>`;
+            const cur = lines[Math.max(0, Math.min(lines.length - 1, selectedText))] || {};
+            out += `<p class="ctl-sub">正在编辑：<b>${esc(String(cur.text || '文字').slice(0, 16))}</b>`
+                + ` · 点画布或「图层」换行</p>`;
         }
+        // 选哪一行走到画布上点，或在底部「图层」里选；这里不再重复一排文字行胶囊。
         // 与边框页同一张能力表：当前风格不画的署名/头像/参数行不再摆出来
         const vis = (window.StyleCaps && window.StyleCaps.visibleRows)
             ? Object.assign({}, window.StyleCaps.visibleRows(style)) : {};
@@ -789,9 +790,12 @@
             return out + '<p class="panel-note">还没有 Logo / 贴纸 / 自由文字。添加一个，或去「文字」页加自由文字。</p>';
         }
         const activeCls = (k) => ((multiSelect ? selectedKeys.has(k) : k === selectedEl) ? ' active' : '');
-        out += `<div class="chips">` + list.map((e) =>
-            `<button class="chip${activeCls(e.key)}" data-el-key="${esc(e.key)}">${esc(e.label)}</button>`
-        ).join('') + `</div><div class="text-acts">`
+        // 选择 / 批量操作和下方的几何滑杆都收起来：画布点选、图层清单和顶部检查器
+        // 已经能完成日常操作；这里只留「添加」和「高级」两类入口，首屏更干净。
+        out += `<details class="ctl-group"><summary>选择与批量操作</summary>`
+            + `<div class="chips">` + list.map((e) =>
+                `<button class="chip${activeCls(e.key)}" data-el-key="${esc(e.key)}">${esc(e.label)}</button>`
+            ).join('') + `</div><div class="text-acts">`
             + `<button id="btnMultiEl" type="button">${multiSelect ? '退出多选' : '多选'}</button>`
             + `<button id="btnCopyEl" type="button">复制</button>`
             + `<button id="btnDeleteEl" type="button">删除</button>`
@@ -805,6 +809,7 @@
                     .map(([k, label]) => `<button data-align="${k}" type="button">${label}</button>`).join('')
                 + `</div>`;
         }
+        out += `</details>`;
         if (cur) {
             const rows = elDefs(t, cur).map((c) => {
                 c.id = ctls.length;
@@ -812,7 +817,7 @@
                 ctls.push(c);
                 return rowHtml(c);
             }).join('');
-            out += `<details class="ctl-group" open><summary>${cur.kind === 'logo' ? 'Logo' : cur.kind === 'sticker' ? '贴纸' : '文字'} 位置与大小</summary>${rows}</details>`;
+            out += `<details class="ctl-group"><summary>${cur.kind === 'logo' ? 'Logo' : cur.kind === 'sticker' ? '贴纸' : '文字'} 位置与大小（精细）</summary>${rows}</details>`;
         }
         return out;
     }

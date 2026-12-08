@@ -1356,7 +1356,7 @@ window.App = Object.assign(window.App || {}, {
                 // setLayerCenter 自己会把像素换算成 0..1 比例，这里传的就是画布像素。
                 window.AiLayers.setLayerCenter(e, snap.x, snap.y, cw, ch);
             }
-            this.onSettingChanged();
+            this.onElementDragMove();
             return;
         }
         if (drag.kind === 'text') {
@@ -1371,7 +1371,7 @@ window.App = Object.assign(window.App || {}, {
             this._logoSnapV = snap.v; this._logoSnapH = snap.h;
             this._logoSnapEdgeV = snap.vEdge; this._logoSnapEdgeH = snap.hEdge;
             this._logoSnapPhotoV = snap.photoV; this._logoSnapPhotoH = snap.photoH;
-            this.onSettingChanged();
+            this.onElementDragMove();
             return;
         }
         const snap = this.snapToGuides(x, y, cw, ch, e, drag.kind);
@@ -1386,7 +1386,7 @@ window.App = Object.assign(window.App || {}, {
         this._logoSnapV = snap.v; this._logoSnapH = snap.h;
         this._logoSnapEdgeV = snap.vEdge; this._logoSnapEdgeH = snap.hEdge;
         this._logoSnapPhotoV = snap.photoV; this._logoSnapPhotoH = snap.photoH;
-        this.onSettingChanged();
+        this.onElementDragMove();
     },
 
     // 参考线 + 四边吸附:吸附元素中心并记录命中的位置(供高亮)
@@ -2029,6 +2029,12 @@ window.App = Object.assign(window.App || {}, {
         if (!logo) return;
         this.onSettingCommit();
         if (!this.template) return;
+        // 画布尺寸可能刚随换图/换模板/进出拼图变化，但这一帧还没画完。此时按旧尺寸
+        // 算 size / x / y，下一帧就会「跳」一下；导出还会按错误基准继续缩放。
+        // 先让排队的帧落定，再按用户实际看到的画布量。
+        if (this._renderRaf || this._renderDirty) {
+            try { await this.flushRender(); } catch (_) { /* 渲染失败就退回当前画布 */ }
+        }
         // 预加载图标到缓存,确保渲染时图片已就绪(避免首帧因 Image 未加载完而跳过绘制)
         const bmp = this.logoImgCache[logo.dataUrl] || window.qfsImage();
         this.logoImgCache[logo.dataUrl] = bmp;

@@ -2,6 +2,7 @@
   "templateName": "浮影白框",
   "templateTag": "高级感",
   "exportDpi": 300,
+  "paramStripDefaultOff": true,
   "baseMargin": {
     "marginLock": 1,
     "marginTop": 60,

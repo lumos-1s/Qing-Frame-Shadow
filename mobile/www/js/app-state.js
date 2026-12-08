@@ -14,6 +14,16 @@ window.App = Object.assign(window.App || {}, {
         this._autoSaveTimer = setTimeout(() => this.autoSaveState(), 800);
     },
 
+    // 拖动 Logo / 贴纸 / 文字期间的高频路径：只刷新画面。
+    // 不走 onSettingChanged —— 那会每个 mousemove 都全量 syncModelFromUI、深拷贝整个模板、
+    // 排缩略图/草稿；模板大一点（72 格拼图、Logo dataURL）就是明显的拖动卡顿。
+    // 位置/尺寸已经由 moveElement 直接写进模型，松手时 mouseup 的 commitNoPush 会统一落盘。
+    onElementDragMove() {
+        if (!this.template) return;
+        if (this.syncElInputs) this.syncElInputs();
+        this.scheduleRender();
+    },
+
     autoSaveState() {
         try {
             if (!this.template) return;

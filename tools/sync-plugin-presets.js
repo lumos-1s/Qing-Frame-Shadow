@@ -13,10 +13,49 @@ const crypto = require('crypto');
 const ROOT = path.resolve(__dirname, '..');
 const PRESET_DIR = path.join(ROOT, 'shared', 'presets');
 const BUNDLE = path.join(ROOT, 'ps-plugin', 'js', 'presets-bundle.js');
-const AI_SRC = path.join(ROOT, 'src', 'renderer', 'js', 'app-ai-layers.js');
-const AI_DST = path.join(ROOT, 'ps-plugin', 'js', 'app-ai-layers.js');
 const INDEX = path.join(ROOT, 'ps-plugin', 'index.html');
 const CHECK = process.argv.includes('--check');
+
+// 逐字相同的公共模块：插件端没有理由和桌面/共享端不一样。
+const IDENTICAL = [
+    ['src/renderer/js/app-ai-layers.js', 'ps-plugin/js/app-ai-layers.js', 'app-ai-layers.js'],
+    ['src/renderer/js/focal-eq.js', 'ps-plugin/js/focal-eq.js', 'focal-eq.js'],
+    ['src/renderer/js/qfs-img.js', 'ps-plugin/js/qfs-img.js', 'qfs-img.js'],
+    ['src/shared/color-space.js', 'ps-plugin/js/color-space.js', 'color-space.js']
+];
+
+// 有意裁剪的分支：插件不做 collage/flow，也不做桌面专属的元素/性能优化。
+// 这里不比哈希，只查「桌面有的函数在插件里是否还在」：新增函数必须人工评估一次，
+// 确实是桌面专属的才加进豁免名单，防止又一次 qfGetDocPath 式的静默漂移。
+const FORKS = [
+    ['src/renderer/js/engine.js', 'ps-plugin/js/engine.js', 'engine.js'],
+    ['src/renderer/js/engine-styles.js', 'ps-plugin/js/engine-styles.js', 'engine-styles.js'],
+    ['src/renderer/js/style-params.js', 'ps-plugin/js/style-params.js', 'style-params.js'],
+    ['src/renderer/js/exif.js', 'ps-plugin/js/exif.js', 'exif.js'],
+    ['src/renderer/js/style-caps.js', 'ps-plugin/js/style-caps.js', 'style-caps.js']
+];
+const EXEMPT = {
+    // 桌面专属：用户元素图层、拼贴墙、年度照片墙、拼图代理与预热
+    'engine.js': [
+        'photoFillColor', 'fillLayerPhotoBlur', 'overlayGroupRank', 'buildOverlayDrawList',
+        'exifStateFor', 'drawStickerItem', 'drawLogoItem', 'drawOrderedUserElements',
+        'collageTemplateOf', 'collageRectsOf', 'collageTemplateList', 'flowTextDigits',
+        'flowCanvasRatio', 'flowColsOf', 'buildFlowRects', 'drawFlowYearGlyph',
+        'drawCollageBorder', 'puzzleProxyEdgeOf', 'srcPxW', 'srcPxH', 'puzzleProxyOf',
+        'sw2', 'sh2', 'prewarmPuzzleProxies', '_pzBlurTmpOf'
+    ],
+    // 桌面专属：风格内建文字编辑
+    'engine-styles.js': ['styleTextOf', 'styleTextMeasure', 'run'],
+    'style-params.js': [],
+    'exif.js': [],
+    // 插件专属 noParamStrip 是反方向，桌面 supportsOffset 尚未移植
+    'style-caps.js': ['supportsOffset']
+};
+
+const abs = (p) => path.join(ROOT, p);
+function fnNames(text) {
+    return new Set(Array.from(text.matchAll(/function\s+([A-Za-z_$][\w$]*)\s*\(/g), (m) => m[1]));
+}
 
 const md5 = (p) => crypto.createHash('md5').update(fs.readFileSync(p)).digest('hex');
 let bad = 0;
@@ -53,27 +92,53 @@ if (!fs.existsSync(PRESET_DIR)) {
     }
 }
 
-// 图层边框的渲染器：手机端、桌面端、插件端必须是同一份，否则同一 JSON 会画出三种结果。
-{
-    if (!fs.existsSync(AI_SRC)) {
-        console.error('[sync-plugin-presets] 找不到图层渲染器: ' + AI_SRC);
+// 公共模块必须逐字相同，否则同一份预设会在三端画出不同结果。
+IDENTICAL.forEach(([src, dst, label]) => {
+    const from = abs(src), to = abs(dst);
+    if (!fs.existsSync(from)) {
+        console.error('[sync-plugin-presets] 找不到源文件: ' + src);
         process.exit(1);
     }
-    if (!fs.existsSync(AI_DST) || md5(AI_SRC) !== md5(AI_DST)) {
-        if (CHECK) report('app-ai-layers.js 不同步（请运行 npm run plugin:sync）');
+    if (!fs.existsSync(to) || md5(from) !== md5(to)) {
+        if (CHECK) report(label + ' 不同步（请运行 npm run plugin:sync）');
         else {
-            fs.copyFileSync(AI_SRC, AI_DST);
-            console.log('[sync-plugin-presets] 复制 js/app-ai-layers.js');
+            fs.copyFileSync(from, to);
+            console.log('[sync-plugin-presets] 复制 js/' + label);
         }
     }
-}
+});
+
+// 有意裁剪的分支：不比哈希，但桌面新增的函数必须在插件端有对应实现或显式豁免，
+// 防止「桌面改了、插件悄悄落后」这类只有真机才暴露的回归。
+FORKS.forEach(([src, dst, label]) => {
+    const from = abs(src), to = abs(dst);
+    if (!fs.existsSync(from) || !fs.existsSync(to)) {
+        report(label + ' 源文件缺失，无法做契约检查');
+        return;
+    }
+    const desk = fnNames(fs.readFileSync(from, 'utf8'));
+    const plugin = fnNames(fs.readFileSync(to, 'utf8'));
+    const exempt = new Set(EXEMPT[label] || []);
+    const drift = Array.from(desk).filter((n) => !plugin.has(n) && !exempt.has(n));
+    if (drift.length) {
+        report(label + ' 桌面有而插件没有的函数：' + drift.join(', ') + '（同步或加入 EXEMPT 并写明理由）');
+    }
+});
 
 // 清单里漏了 script 标签，文件同步了也不会生效 —— 这条只能靠读 HTML 验。
 {
     const html = fs.existsSync(INDEX) ? fs.readFileSync(INDEX, 'utf8') : '';
-    const wired = /<script[^>]+src=["']js\/app-ai-layers\.js["']/.test(html);
-    if (!wired) {
-        const msg = 'index.html 没有加载 js/app-ai-layers.js（图层边框会渲染成普通模板）';
+    const modules = [
+        'app-stub.js', 'presets-bundle.js', 'style-params.js', 'style-caps.js',
+        'border-params.js', 'text-params.js', 'color-space.js', 'qfs-img.js',
+        'exif.js', 'focal-eq.js', 'app-ai-layers.js', 'engine.js', 'engine-styles.js', 'main.js'
+    ];
+    const missing = modules.filter((name) => {
+        const re = new RegExp('<script[^>]+src=["\']js\\/' + name.replace(/\./g, '\\.') + '["\']');
+        return !re.test(html);
+    });
+    if (missing.length) {
+        const msg = 'index.html 没有加载：' + missing.join(', ');
         if (CHECK) report(msg);
         else console.error('[sync-plugin-presets] ✗ ' + msg);
     }

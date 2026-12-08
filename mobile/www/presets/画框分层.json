@@ -2,6 +2,7 @@
   "templateName": "画框分层",
   "templateTag": "质感",
   "exportDpi": 300,
+  "paramStripDefaultOff": true,
   "baseMargin": {
     "marginLock": 0,
     "marginTop": 90,

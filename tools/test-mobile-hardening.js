@@ -418,6 +418,7 @@ app.whenReady().then(async () => {
         const rows = Array.from(document.querySelectorAll('[data-layer]'));
         const kinds = rows.map((r) => r.dataset.layer.split(':')[0]);
         const textRow = rows.find((r) => r.dataset.layer.indexOf('text:') === 0);
+        const textKey = textRow ? textRow.dataset.layer : '';
         if (textRow) textRow.click();
         await wait(250);
         const active = !!document.querySelector('.layer-row.active');
@@ -438,7 +439,7 @@ app.whenReady().then(async () => {
         await wait(220);
         const fs1 = Number((lines[0] || {}).fontSize) || 0;
         const rot1 = Number((lines[0] || {}).rotation) || 0;
-        const eye = textRow && textRow.querySelector('[data-layer-eye]');
+        const eye = textKey ? document.querySelector('[data-layer-eye="' + textKey + '"]') : null;
         if (eye) eye.click();
         await wait(220);
         return { count: rows.length, kinds, active, fs0, fs1, rot1,
@@ -501,7 +502,21 @@ app.whenReady().then(async () => {
     check(sheetSlider.hidden && sheetSlider.after === sheetSlider.before,
         '从滑杆区域下滑可收起参数面板且不改参数', JSON.stringify(sheetSlider));
 
-    // 照片上限：一次塞 20 张，只应留下 16 张
+    // 照片上限：按设备内存分档（8GB+ 24 / 4GB+ 20 / 其余 16），超量导入要明确提示
+    const capTiers = await win.webContents.executeJavaScript(`(() => {
+        const set = (v) => Object.defineProperty(navigator, 'deviceMemory', { configurable: true, get: () => v });
+        const out = {};
+        set(2); out.mem2 = window.App.photoCap();
+        set(4); out.mem4 = window.App.photoCap();
+        set(8); out.mem8 = window.App.photoCap();
+        set(undefined); out.unknown = window.App.photoCap();
+        set(4);
+        return out;
+    })()`);
+    check(capTiers.mem2 === 16 && capTiers.mem4 === 20 && capTiers.mem8 === 24
+        && capTiers.unknown === 16,
+        '照片上限按设备内存分档（16 / 20 / 24）', JSON.stringify(capTiers));
+
     const capped = await win.webContents.executeJavaScript(`(async () => {
         const mk = (n) => {
             const cv = document.createElement('canvas'); cv.width = 120; cv.height = 90;
@@ -509,15 +524,16 @@ app.whenReady().then(async () => {
             cv.naturalWidth = 120; cv.naturalHeight = 90; cv.complete = true;
             return { el: cv, name: 'cap' + n + '.png', w: 120, h: 90, grade: null };
         };
-        const list = []; for (let i = 0; i < 20; i++) list.push(mk(i));
+        const list = []; for (let i = 0; i < 30; i++) list.push(mk(i));
         window.qfsNative.pickImages = async () => list;
         document.getElementById('btnPick').click();
         await new Promise(r => setTimeout(r, 700));
         return { count: window.App.images.length,
+                 cap: window.App.photoCap(),
                  toast: document.getElementById('toast').textContent };
     })()`);
-    check(capped.count === 16 && /16 张上限/.test(capped.toast),
-        '照片库 16 张上限生效并明确提示', JSON.stringify(capped));
+    check(capped.count === 20 && capped.cap === 20 && /20 张上限/.test(capped.toast),
+        '4GB 机型 20 张上限生效并明确提示', JSON.stringify(capped));
 
     // 草稿：套风格后落盘，且只存 descriptors，不把整张画布写进 localStorage
     const draft = await win.webContents.executeJavaScript(`(async () => {
@@ -529,7 +545,7 @@ app.whenReady().then(async () => {
         return { ok: !!d && d.v === 1, photos: d && d.photos ? d.photos.length : 0,
                  hasTemplate: !!(d && d.template), len: raw.length };
     })()`);
-    check(draft.ok && draft.photos === 16 && draft.hasTemplate && draft.len < 400000,
+    check(draft.ok && draft.photos === 20 && draft.hasTemplate && draft.len < 400000,
         '草稿保存模板与照片描述而不存画布', JSON.stringify(draft));
 
     // 长按预设卡可换封面：本机覆盖表生效，风格卡显示自定义小图

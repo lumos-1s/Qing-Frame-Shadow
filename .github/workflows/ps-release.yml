@@ -24,6 +24,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: 版本一致性门禁
+        run: node tools/check-ps-version.js
+
       - name: 生成发布包
         run: node ps-plugin/tools/make-release.js
 

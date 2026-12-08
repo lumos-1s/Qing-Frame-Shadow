@@ -18,6 +18,9 @@ const rawTestFile = path.join(ROOT, 'mobile', 'www', rawTestName);
 if (fs.existsSync(rawSample)) fs.copyFileSync(rawSample, rawTestFile);
 
 const fails = [];
+// 模块级持有窗口引用：启动/加载失败时 catch 里也要能清理并退出，
+// 否则 cleanupRaw(win) 因作用域取不到 win 会抛错，进程一直挂着。
+let win = null;
 // 控制台报错收集器：注入脚本抛错时，catch 里要能把真实原因打出来
 const errors = [];
 const check = (ok, label, extra) => {
@@ -26,7 +29,7 @@ const check = (ok, label, extra) => {
 };
 
 app.whenReady().then(async () => {
-    const win = new BrowserWindow({
+    win = new BrowserWindow({
         width: 420, height: 860, show: false,
         webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
     });
@@ -372,13 +375,16 @@ app.whenReady().then(async () => {
             await wait(200);
         } catch (e) { elErr = String(e && e.message || e); }
 
-        // 15) 编辑 › 样式：保存/载入/导出配置/分享码往返
+        // 15) 编辑 › 保存/分享：从顶栏「更多」进入，保存/载入/导出配置/分享码往返
         let tpl = {}, tplErr = '';
         try {
             document.querySelector('[data-tab="edit"]').click();
             await wait(300);
-            document.querySelector('[data-edit-sub="style"]').click();
-            await wait(300);
+            document.getElementById('btnHdrMore').click();
+            await wait(220);
+            const styleRow = document.querySelector('#styleModal [data-hmenu="style"]');
+            if (styleRow) styleRow.click();
+            await wait(320);
             const name = document.querySelector('[data-tpl-name]');
             if (name) { name.value = '回归模板'; name.dispatchEvent(new Event('input', { bubbles: true })); }
             document.getElementById('btnTplSave').click();
@@ -1138,7 +1144,7 @@ app.whenReady().then(async () => {
             const size = () => ({ w: cvEl.width, h: cvEl.height });
             document.querySelector('[data-tab="edit"]').click();
             await wait(320);
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(260);
             rot.buttons = document.querySelectorAll('[data-img-op]').length;
             rot.before = size();
@@ -1152,7 +1158,7 @@ app.whenReady().then(async () => {
             rot.undone = size();
 
             // 导出时要在全尺寸上重放方向：挂一张 1600×1200 的假「原图」
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(220);
             document.querySelector('[data-img-op="r"]').click();
             await wait(520);
@@ -1199,7 +1205,7 @@ app.whenReady().then(async () => {
 
             document.querySelector('[data-tab="edit"]').click();
             await wait(300);
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(250);
             const rb = document.getElementById('btnImgReset');
             rot.hasReset = !!rb;
@@ -1216,7 +1222,7 @@ app.whenReady().then(async () => {
             const size = () => ({ w: cvEl.width, h: cvEl.height });
             document.querySelector('[data-tab="edit"]').click();
             await wait(320);
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(260);
             cp.chips = document.querySelectorAll('[data-crop-ratio]').length;
             cp.before = size();
@@ -1259,7 +1265,7 @@ app.whenReady().then(async () => {
 
             document.querySelector('[data-tab="edit"]').click();
             await wait(300);
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(240);
             document.querySelector('[data-crop-ratio="4:5"]').click();
             await wait(600);
@@ -1267,7 +1273,7 @@ app.whenReady().then(async () => {
             document.getElementById('btnUndo').click();
             await wait(600);
             cp.undone = size();
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(220);
             document.querySelector('[data-crop-ratio="orig"]').click();
             await wait(600);
@@ -1280,7 +1286,7 @@ app.whenReady().then(async () => {
             const cvEl = document.getElementById('previewCanvas');
             document.querySelector('[data-tab="edit"]').click();
             await wait(320);
-            document.querySelector('[data-edit-sub="photo"]').click();
+            document.querySelector('[data-edit-sub="border"]').click();
             await wait(240);
             document.querySelector('[data-crop-ratio="free"]').click();
             await wait(700);
@@ -1412,9 +1418,9 @@ app.whenReady().then(async () => {
     check(!r.cropFullErr && Number(String(r.cropFull.dims[0]).split('x')[0]) >= 800 && r.cropFull.count === 9,
         '切图从全尺寸成品上切出 9 块', JSON.stringify({ crop: r.cropFull, err: r.cropFullErr }));
 
-    check(!r.editErr && r.edit.tabs === 5 && r.edit.subs === 5 && r.edit.ctls > 10
+    check(!r.editErr && r.edit.tabs === 5 && r.edit.subs === 3 && r.edit.ctls > 10
         && r.edit.textCtls > 10 && /·\s*2\s*张$/.test(r.edit.stageMeta),
-        '编辑页五个页签、五个子页（含照片方向）与边框/文字控件都在', JSON.stringify({ edit: r.edit, err: r.editErr }));
+        '编辑页五个页签、三个子页（基础/文字/元素）与边框/文字控件都在', JSON.stringify({ edit: r.edit, err: r.editErr }));
     check(!r.editErr && r.edit.changedStroke && r.edit.changedFill && r.edit.stroke === 40 && r.edit.fill === '00ff00',
         '边框控件写入 template.layerList（描边宽度/填充颜色）', JSON.stringify({ edit: r.edit, err: r.editErr }));
 
@@ -1617,14 +1623,14 @@ app.whenReady().then(async () => {
     check(errors.length === 0, '本次回归全程无相框占位/渲染失败警告', errors.slice(0, 3).join(' / '));
 
     console.log(fails.length ? `\n${fails.length} FAILURE(S)` : '\nALL PASS');
-    await cleanupRaw(win);
+    if (win) await cleanupRaw(win);
     app.exit(fails.length ? 1 : 0);
 }).catch(async (e) => {
     console.error(e && e.stack || e);
     // 注入脚本抛错时，真正的原因在渲染器控制台里，不打出来只能看到
     // 一句「Script failed to execute」
     if (errors.length) console.error('渲染器报错:\n' + errors.slice(-6).join('\n'));
-    await cleanupRaw(win);
+    if (win) await cleanupRaw(win);
     app.exit(1);
 });
 

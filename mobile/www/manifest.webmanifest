@@ -4,8 +4,8 @@
   "description": "给照片加边框、水印与相机参数，全程本地处理。",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0B0C0B",
-  "theme_color": "#0B0C0B",
+  "background_color": "#0B0A09",
+  "theme_color": "#0B0A09",
   "icons": [
     { "src": "img/favicon-32.png", "sizes": "32x32", "type": "image/png" },
     { "src": "img/apple-touch-icon-180.png", "sizes": "180x180", "type": "image/png" },

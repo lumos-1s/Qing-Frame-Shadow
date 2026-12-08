@@ -22,6 +22,8 @@ const styles = read('src/renderer/js/engine-styles.js');
 const elements = read('src/renderer/js/app-elements.js');
 const engine = read('src/renderer/js/engine.js');
 const puzzle = read('src/renderer/js/app-puzzle.js');
+const exporter = read('src/renderer/js/app-export.js');
+const state = read('src/renderer/js/app-state.js');
 const yearPreset = JSON.parse(read('shared/presets/年度照片墙.json'));
 
 console.log('稳定性契约');
@@ -73,6 +75,41 @@ for (const fn of ['setWallAutoYear', 'setWallColor', 'setWallPos', 'setWallOpaci
 for (const id of ['chkWallAuto', 'cpWallFrom', 'cpWallTo', 'selWallPos', 'slWallOpacity', 'chkWallOutline', 'chkWallColsPriority']) {
     check(html.indexOf(`id="${id}"`) >= 0, `①d 参数区有 #${id}`);
 }
+
+// ①g 个性签名：默认值（清框影 / 用户名）、记忆、最多 3 个的签名库
+check(app.indexOf("SIG_MEMORY_KEY: 'qfs_signature_memory'") >= 0
+    && app.indexOf("SIG_LIBRARY_KEY: 'qfs_signature_library'") >= 0
+    && app.indexOf('SIG_LIBRARY_MAX: 3') >= 0, '①g 签名记忆/签名库存储键与上限');
+check(/defaultSignatureText\(\)\s*\{[\s\S]{0,220}signatureMemory\(\)[\s\S]{0,120}profileSignatureName\(\)/.test(app),
+    '①g 默认签名优先级：记忆 > 用户名 > 清框影');
+check(html.indexOf('id="sigLibraryList"') >= 0 && html.indexOf('id="btnSaveSignature"') >= 0,
+    '①g 面板有签名库与「存为常用」入口');
+
+// ①e 拼图叠层：Logo / 文字转图片在拼图预览与导出里都要画，且导出尺寸跟着画布缩放
+check(/function renderPuzzle[\s\S]{0,24000}drawOrderedUserElements\(ctx, app\.template/.test(engine),
+    '①e 拼图渲染叠用户元素（Logo / 贴纸 / 自由文字）');
+check(engine.indexOf('drawOrderedUserElements(ctx, app.template') >= 0
+    && engine.indexOf('drawDraftText(ctx, app.template, ocw, och, textScl)') >= 0,
+    '①e 拼图叠层走统一绘制入口，不另写一套');
+check(/if \(k !== 1 && scaleElPix\(this\.template, k\)\) \{[\s\S]{0,260}_awaitFrameRender\(puzzle\)/.test(exporter),
+    '①e 拼图导出同样按导出尺寸缩放元素');
+check(!/if \(!puzzle && k !== 1/.test(exporter), '①e 不再跳过拼图的元素缩放');
+check(/exportPuzzle\(\)[\s\S]{0,4000}_scaleElPix\(scaled, k\)/.test(puzzle),
+    '①e 拼图面板「导出拼图」同样缩放元素');
+
+// ①f 元素拖动高频路径：只刷新画面，不每帧全量同步 DOM/深拷贝模板
+check(/onElementDragMove\(\)\s*\{[\s\S]{0,400}scheduleRender\(\)/.test(state)
+    && state.indexOf('onElementDragMove() {') >= 0,
+    '①f 拖动有独立轻量路径 onElementDragMove');
+check(!/onElementDragMove\(\)\s*\{[\s\S]{0,500}(saveCurrentTemplate|syncModelFromUI)\(\)/.test(state),
+    '①f 拖动轻量路径不落盘、不全量 syncModelFromUI');
+const mvStart = elements.indexOf('moveElement(drag, x, y) {');
+const mvEnd = elements.indexOf('photoRectEstimate()', mvStart);
+const mvBody = (mvStart >= 0 && mvEnd > mvStart) ? elements.slice(mvStart, mvEnd) : '';
+check((mvBody.match(/this\.onElementDragMove\(\)/g) || []).length >= 3,
+    '①f moveElement 三个分支都走轻量路径');
+check(mvBody && mvBody.indexOf('this.onSettingChanged()') < 0,
+    '①f moveElement 不再逐帧 onSettingChanged');
 
 // ── ② syncModelFromUI / refreshUI 镜像对拍 ──
 // 条件：syncModelFromUI 里读到的每个 DOM id，在 app.js 里至少出现两次

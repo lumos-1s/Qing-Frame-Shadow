@@ -153,30 +153,13 @@ window.App = Object.assign(window.App || {}, {
         const originalIdx = this.currentIdx;
         const baseTemplate = this.template;
         const prevMax = this.displayMax;
+        // uiMaxSave 是「用户当前看到的预览画布宽度」，元素缩放倍率靠它。
+        // 刚改过模板/切过照片时可能还有一帧没画完，先落定，别拿上一帧的尺寸当基准。
+        if (this._renderRaf || this._renderDirty) {
+            try { await this.flushRender(); } catch (_) { /* 沿用当前画布 */ }
+        }
         const uiMaxSave = this.dom.canvas.width;
-        const scaleElPix = (tpl, k) => {
-            if (k === 1) return false;
-            let any = false;
-            (tpl.logoElements || []).forEach(el => {
-                // 只缩放「尺寸」。位置不再按 k 放大:
-                //  - rel 元素的位置是相对比例(rx/ry),与画布大小无关,放大比例会把它推出画布;
-                //  - 锚点元素兼容旧模板的 offsetX/offsetY,按 k 放大以保持视觉边距。
-                if (el.size) el.size *= k;
-                if (typeof el.x !== 'number' && (el.offsetX || el.offsetY)) {
-                    if (el.offsetX) el.offsetX *= k;
-                    if (el.offsetY) el.offsetY *= k;
-                }
-                any = true;
-            });
-            (tpl.decorConfig && tpl.decorConfig.stickers || []).forEach(s => {
-                s.x = (s.x || 0) * k; s.y = (s.y || 0) * k; s.scale = (s.scale || 1) * k;
-                any = true;
-            });
-            (tpl.decorConfig && tpl.decorConfig.textLines || []).forEach(l => {
-                if (l.align === 'free') { l.x = (l.x || 0) * k; l.y = (l.y || 0) * k; l.fontSize = (l.fontSize || 18) * k; any = true; }
-            });
-            return any;
-        };
+        const scaleElPix = (tpl, k) => this._scaleElPix(tpl, k);
         // 试渲染只服务于「元素随导出尺寸等比缩放」;拼图仍走原口径。整批都没有 logo/贴纸/
         // 自由文字时,一次 UI 尺寸试渲染都不做 —— 3D 卡片这类重样式在 1800px 上就要 ~0.8s。
         // 只要有一张需要,就沿用原口径(每张都试),_exportPathDpr 的取值顺序与之前一致。
@@ -263,10 +246,15 @@ window.App = Object.assign(window.App || {}, {
                             this._exportPathDpr = (uiMaxSave > 0) ? (uiMaxSave / beforeW) : 1;
                         }
                         const k = this.exportSizeScale(afterW, beforeW, this._exportPathDpr);
-                        // 元素坐标为基准画布像素:导出画布变大时等比放大,避免缩到角落
+                        // 元素坐标为基准画布像素:导出画布变大时等比放大,避免缩到角落。
+                        // 拼图同样要缩放：Logo/贴纸/自由文字是叠在拼图成片上的，
+                        // 预览画布(拼图有 1600px 级预览上限)与拼图导出 4000px 不同，
+                        // 不补这一步，导出里的 Logo 会小一圈。
                         // (this.template 是导出专用拷贝,副本随本循环丢弃,无需再按 1/k 还原)
-                        if (!puzzle && k !== 1 && scaleElPix(this.template, k)) {
-                            await this._awaitFrameRender();
+                        if (k !== 1 && scaleElPix(this.template, k)) {
+                            // 必须把 puzzle 传进去：拼图模板要用 __renderPuzzle 重画，
+                            // 走 __render 会得到单图边框，最后写盘的就不是拼图了。
+                            await this._awaitFrameRender(puzzle);
                         }
                     }
                     this.displayMax = uiMaxSave;
@@ -1466,6 +1454,33 @@ window.App = Object.assign(window.App || {}, {
             this._setAboutDiagStatus(msg, 'error');
             this.setStatus(msg);
         }
+    },
+
+    // 导出时把用户元素按「预览画布 → 导出画布」的倍率缩放。主导出与拼图导出共用，
+    // 避免两处各写一份后拼图又漏掉（旧 bug：拼图导出里 Logo 小一圈/看起来不存在）。
+    // 只动尺寸与锚点偏移；rel 元素的位置是比例，不能再乘倍率。
+    _scaleElPix(tpl, k) {
+        if (!tpl || k === 1) return false;
+        let any = false;
+        (tpl.logoElements || []).forEach(el => {
+            if (el.size) el.size *= k;
+            if (typeof el.x !== 'number' && (el.offsetX || el.offsetY)) {
+                if (el.offsetX) el.offsetX *= k;
+                if (el.offsetY) el.offsetY *= k;
+            }
+            any = true;
+        });
+        ((tpl.decorConfig && tpl.decorConfig.stickers) || []).forEach(s => {
+            s.x = (s.x || 0) * k; s.y = (s.y || 0) * k; s.scale = (s.scale || 1) * k;
+            any = true;
+        });
+        ((tpl.decorConfig && tpl.decorConfig.textLines) || []).forEach(l => {
+            if (l.align === 'free') {
+                l.x = (l.x || 0) * k; l.y = (l.y || 0) * k; l.fontSize = (l.fontSize || 18) * k;
+                any = true;
+            }
+        });
+        return any;
     },
 
     // 导出时元素尺寸/锚点偏移要乘的倍数。抽成纯函数便于单测(见 tools/test-engine-invariants.js ⑥):

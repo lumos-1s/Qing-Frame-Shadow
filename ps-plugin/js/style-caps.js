@@ -51,7 +51,8 @@
     const SIG_ROW_DEFAULT_OFF = ['TICKET_VINTAGE', 'TICKET_SCRAP', 'TICKET_CONCERT', 'MOVIE_TICKET', 'BOARDING_PASS'];
     // 「相机参数条」默认关的预设。这类预设的画框本身就是主体（浮影、分层画框），
     // 再压一条参数条会盖住画框下沿，所以要用户显式勾选才写。
-    // 按预设名前缀匹配，方便以后加「浮影黑框」这类同族预设。
+    // 兼容兜底：新预设请在 JSON 顶层写 paramStripDefaultOff，随发布链带过来；
+    // 只有老 bundle / 老预设才走这里的前缀匹配。
     // 注意：这里不参与渲染判定——渲染只认模板里的 decorConfig.exifAutoText。
     const PARAM_STRIP_DEFAULT_OFF = ['浮影', '画框分层'];
     const OVERLAY_STYLES = ['OVERLAY_PARAM_LEFT', 'OVERLAY_PARAM_RIGHT', 'OVERLAY_PARAM_BOTTOM'];

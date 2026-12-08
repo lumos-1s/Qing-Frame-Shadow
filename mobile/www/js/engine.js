@@ -403,9 +403,8 @@ function renderTemplateStyle(app) {
     const stripTop = image.el ? ((pm.marginTop || 0) + (pusableH - pih) / 2 + (pm.imgOffsetY || 0) + pih) * scl : ch;
     // Logo/贴纸/文字/装饰仅允许出现在“加边框后的成品图片”范围内:圆角卡片时剪辑到卡片轮廓
     const cardClip = beginCardClip(ctx, template, cw, ch);
-    drawDecoration(ctx, template.decorConfig || {}, cw, ch, image, template, stripTop, textScl);
+    drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl, stripTop });
     drawDraftText(ctx, template, cw, ch, textScl);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
     if (cardClip) ctx.restore();
 
     app.applyZoomStyle();
@@ -471,9 +470,8 @@ function renderAiLayerStyle(app) {
     const textScl = (app.dom.canvas._logW > 1) ? cw / app.dom.canvas._logW : 1;
     const stripTop = (slot.y + slot.h) * canvasH * scl;
     const cardClip = beginCardClip(ctx, template, cw, ch);
-    drawDecoration(ctx, template.decorConfig || {}, cw, ch, image, template, stripTop, textScl);
+    drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl, stripTop });
     drawDraftText(ctx, template, cw, ch, textScl);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
     if (cardClip) ctx.restore();
 
     app.applyZoomStyle();
@@ -1447,73 +1445,186 @@ function stripExifSrc(manual, image) {
 }
 
 // 装饰总入??原版 drawDecoration:文字/贴纸/四角括号/EXIF 底条)
-function drawDecoration(ctx, decor, cw, ch, image, template, stripTop, scl) {
-    if (!decor) return;
+// ── 统一叠层顺序 ──────────────────────────────────────────────
+// layerOrder 是「从上到下」的稳定 ID 列表（文字 / 贴纸 / Logo 共用）。
+// 引擎绘制时反过来：列表末尾 = 最底层，列表开头 = 最上层。
+// 没有 layerOrder 的旧模板仍按原来的分组顺序画，保证 91 套预设观感不变。
+function overlayGroupRank(kind) {
+    return kind === 'text' ? 0 : kind === 'sticker' ? 1 : 2;
+}
+function buildOverlayDrawList(template, opts) {
+    opts = opts || {};
+    const decor = (template && template.decorConfig) || {};
+    const items = [];
+    const push = (kind, obj, index) => {
+        if (!obj || typeof obj !== 'object') return;
+        items.push({
+            kind, obj, index,
+            lid: obj._lid || (kind + ':' + index)
+        });
+    };
+    (decor.textLines || []).forEach((o, i) => {
+        if (opts.onlyFreeText && o && o.align !== 'free') return;
+        push('text', o, i);
+    });
+    (decor.stickers || []).forEach((o, i) => push('sticker', o, i));
+    ((template && template.logoElements) || []).forEach((o, i) => push('logo', o, i));
 
-    const exifOn = (decor.exifAutoText || 0) === 1;
+    const order = (template && Array.isArray(template.layerOrder)) ? template.layerOrder : null;
+    if (order && order.length) {
+        const rank = new Map();
+        order.forEach((lid, i) => { if (!rank.has(lid)) rank.set(lid, i); });
+        items.forEach((it) => { it.rank = rank.has(it.lid) ? rank.get(it.lid) : -1; });
+        // 从上到下排；缺 ID 的新图层按「最上层」处理
+        items.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+        items.reverse();
+        return items;
+    }
+    // 旧口径（从下到上）：文字数组顺序 → 贴纸 → EXIF 替换行 → Logo z 升序
+    // EXIF 行在原 drawDecoration 里是「贴纸之后、Logo 之前」画的；这里用 1.5 组
+    // 保持 91 套预设的默认叠放观感不变。
+    const exifLineIdx = (typeof opts.exifLineIdx === 'number') ? opts.exifLineIdx : -1;
+    const legacyRank = (it) => {
+        if (it.kind === 'text' && it.index === exifLineIdx) return 1.5;
+        return overlayGroupRank(it.kind);
+    };
+    items.sort((a, b) => {
+        const ga = legacyRank(a), gb = legacyRank(b);
+        if (ga !== gb) return ga - gb;
+        if (a.kind === 'logo') return (a.obj.z || 0) - (b.obj.z || 0) || a.index - b.index;
+        return a.index - b.index;
+    });
+    return items;
+}
+
+// EXIF 参数条的数据与替换目标。drawDecoration 和新顺序绘制共用这一份，
+// 避免「原地换字」和「底部参数条」两条路径算出不同内容。
+function exifStateFor(decor, image, template) {
+    const on = !!(decor && (decor.exifAutoText || 0) === 1);
+    if (!on) return { on: false, lineIdx: -1, parts: [] };
     const tpl = template || {};
     const manual = (tpl.manualExif && typeof tpl.manualExif === 'object') ? tpl.manualExif : {};
-    // 手动(含相机库填入)> 自动识别,逐字段合并 —— 见 stripExifSrc 注释
     const src = stripExifSrc(manual, image);
-    const exifParts = [
+    const parts = [
         src.brand && src.model ? `${src.brand} ${src.model}` : (src.brand || src.model || ''),
         (src.shutter != null ? src.shutter : ''), (src.aperture != null ? src.aperture : ''),
         (src.iso != null ? src.iso : ''), (src.focal != null ? src.focal : ''),
-        // 位置/拍摄时间只在真的有值时才进参数条，老预设一片空白时外观完全不变
         (src.captureTime || ''), (src.location || ''),
     ].map(String).filter(Boolean);
-    const lines = decor.textLines || [];
-    const exifLineIdx = exifOn ? lines.findIndex(l => l.text && (l.align === 'bottom' || l.align === 'exif')) : -1;
-    // 画布内编辑时，文字由 textarea 覆盖层显示；这里跳过同一元素，避免两层字形
-    // 因为字体度量/缩放取整差 1px 而出现重影。
-    const app = (typeof window !== 'undefined') ? window.App : null;
-    const editingText = (app && app._textEditor) ? app._textEditor.el : null;
-    // 拖动/旋转/缩放中的元素也要跳过：背景缓存里不能烤进它，否则快速通道
-    // 会在旧字上再画一遍新字，旋转时看起来就是重影 + 拖尾。
-    const skip = app ? app._skipUserEl : null;
+    const lines = (decor && decor.textLines) || [];
+    const lineIdx = lines.findIndex(l => l && l.text && (l.align === 'bottom' || l.align === 'exif'));
+    return { on, lineIdx, parts };
+}
 
-    for (let i = 0; i < lines.length; i++) {
-        const textLine = lines[i];
-        if (!textLine.text || textLine.visible === false) continue;
-        if (i === exifLineIdx) continue;
-        if (textLine === editingText || textLine === skip) continue;
-        drawTextLine(ctx, textLine, cw, ch, false, 0, 0, scl);
-    }
-    for (const sticker of (decor.stickers || [])) {
-        if (!sticker.src || sticker === skip) continue;
-        const tex = getElementBitmap(sticker.src);
-        if (!tex || !tex.complete || !tex.naturalWidth) continue;
-        const sw = tex.naturalWidth * (sticker.scale || 1);
-        const sh = tex.naturalHeight * (sticker.scale || 1);
-        ctx.save();
-        ctx.translate(sticker.x || 0, sticker.y || 0);
-        if (sticker.rotation) ctx.rotate(sticker.rotation * Math.PI / 180);
-        ctx.globalAlpha = clamp((sticker.opacity == null ? 100 : sticker.opacity) / 100, 0, 1);
-        ctx.drawImage(tex, -sw / 2, -sh / 2, sw, sh);
-        ctx.restore();
-    }
-    if ((decor.cornerDecorEnable || 0) === 1) {
-        drawCornerDecor(ctx, decor.cornerDecorType || 'line', decor.cornerDecorSize || 30, cw, ch);
-    }
-    // 勾选「EXIF 参数条」时：
-    //   · 底部已经有文字行 → **原地换字**，字体/字号/颜色/字距全部沿用那一行。
-    //     换的只是内容：预设里的「Kodak Portra 400 · 35mm」变成照片真实的相机参数。
-    //     以前这里不分青红皂白画一条大字条：14px 的落款会被一行 40px+ 的字顶掉，
-    //     2000px 宽的成片上直接铺满整个底边，版式就坏了。
-    //   · 底部没有文字行 → 才在留白里画参数条（drawExifStrip）。
-    if (exifOn) {
-        const srcLine = exifLineIdx >= 0 ? lines[exifLineIdx] : null;
-        if (srcLine) {
-            if (srcLine !== editingText && srcLine !== skip) {
-                // 没有可用的相机参数时把原字照常画回去 —— 勾上了却什么都没有，比不勾更糟
-                const text = exifParts.length ? exifParts.join(' · ') : srcLine.text;
-                drawTextLine(ctx, Object.assign({}, srcLine, { text }), cw, ch, false, 0, 0, scl);
-            }
-        } else {
-            const text = exifParts.length ? exifParts.join(' · ') : '';
-            if (text) drawExifStrip(ctx, text, stripTop, cw, ch);
+function drawStickerItem(ctx, sticker) {
+    if (!sticker || !sticker.src || sticker.visible === false) return;
+    const tex = getElementBitmap(sticker.src);
+    if (!tex || !tex.complete || !tex.naturalWidth) return;
+    const sw = tex.naturalWidth * (sticker.scale || 1);
+    const sh = tex.naturalHeight * (sticker.scale || 1);
+    ctx.save();
+    ctx.translate(sticker.x || 0, sticker.y || 0);
+    if (sticker.rotation) ctx.rotate(sticker.rotation * Math.PI / 180);
+    ctx.globalAlpha = clamp((sticker.opacity == null ? 100 : sticker.opacity) / 100, 0, 1);
+    ctx.drawImage(tex, -sw / 2, -sh / 2, sw, sh);
+    ctx.restore();
+}
+
+function drawLogoItem(ctx, el, cw, ch) {
+    if (!el || !el.dataUrl || el.visible === false) return;
+    const img = getElementBitmap(el.dataUrl);
+    if (!img || !img.complete || !img.naturalWidth) return;
+    // 按原图宽高比缩放(size为宽度,高度按比例)
+    const ratio = img.naturalHeight / img.naturalWidth || 1;
+    // 放大上限:宽、高都不超过画布。手势期 canvas 会临时缩到 900px,
+    // 此时用 App 按手势前画布算出的上限，避免拖动过程中把 Logo 压小；
+    // 导出/正常预览没有手势，直接用当前真实画布做最终兜底。
+    const app = (typeof window !== 'undefined') ? window.App : null;
+    let maxSize = Math.min(cw, ch / ratio);
+    if (app && app._gesture && typeof app.logoMaxSize === 'function') maxSize = app.logoMaxSize(el);
+    if (!(maxSize > 0)) maxSize = Infinity;
+    const size = Math.max(2, Math.min(el.size || 60, maxSize));
+    const dw = size, dh = size * ratio;
+    let cx, cy;
+    if (el.rel && typeof el.rx === 'number' && typeof el.ry === 'number') {
+        // 相对比例以「显示画布 canvas.width/height」为分母(rx∈[0,1]):预览在可能
+        // canvas=_logW×dpr 的画布上按同一分数解析,导出(canvas=_logW)亦然,两处位置一致。
+        // 旧模板(rx 以基准画布为分母)由 app 侧 normalizeTemplate 的 migrateRelCanvasFrac
+        // 在渲染前一次性换算,这里直接按显示画布还原即可。
+        const cvEl = (typeof window !== 'undefined' && window.App && window.App.dom && window.App.dom.canvas) || null;
+        if (cvEl && cvEl.width > 1 && cvEl.height > 1) {
+            cx = el.rx * cvEl.width;
+            cy = el.ry * cvEl.height;
         }
     }
+    if (cx === undefined) {
+        if (typeof el.x === 'number' && typeof el.y === 'number') {
+            cx = el.x; cy = el.y;
+        } else {
+            const hAlign = el.x || 'right', vAlign = el.y || 'bottom';
+            const ox = el.offsetX || 20, oy = el.offsetY || 20;
+            // 与 app.js 的 logoPos 口径一致:此处 dw/dh 已是实际绘制尺寸,直接用
+            cx = hAlign === 'left' ? ox + dw / 2 : hAlign === 'center' ? cw / 2 : cw - ox - dw / 2;
+            cy = vAlign === 'top' ? oy + dh / 2 : vAlign === 'center' ? ch / 2 : ch - oy - dh / 2;
+        }
+    }
+    ctx.save();
+    ctx.globalAlpha = clamp((el.opacity == null ? 100 : el.opacity) / 100, 0, 1);
+    ctx.translate(cx, cy);
+    if (el.rotation) ctx.rotate(el.rotation * Math.PI / 180);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+}
+
+// 按 layerOrder 绘制文字 / 贴纸 / Logo。card 通道里 anchored 文字也在这里画，
+// 相框通道 onlyFreeText=true，避免和 engine-styles 已画的锚点文字重复。
+function drawOrderedUserElements(ctx, template, cw, ch, opts) {
+    opts = opts || {};
+    if (!template) return;
+    const app = (typeof window !== 'undefined') ? window.App : null;
+    const skip = app ? app._skipUserEl : null;
+    const editingText = (app && app._textEditor) ? app._textEditor.el : null;
+    const decor = template.decorConfig || {};
+    const exif = opts.exif ? exifStateFor(decor, app && app.image, template) : null;
+    const items = buildOverlayDrawList(template, Object.assign({}, opts, {
+        exifLineIdx: exif ? exif.lineIdx : -1
+    }));
+
+    // 四角括号 / EXIF 底条在旧管线里位于「贴纸之后、Logo 之前」。
+    // 按 layerOrder 画时，碰到第一个 Logo 就把它们补上，保持默认观感。
+    let extrasDrawn = false;
+    const drawExtras = () => {
+        if (extrasDrawn) return;
+        extrasDrawn = true;
+        if (opts.cornerDecor !== false && (decor.cornerDecorEnable || 0) === 1) {
+            drawCornerDecor(ctx, decor.cornerDecorType || 'line', decor.cornerDecorSize || 30, cw, ch);
+        }
+        if (exif && exif.on && exif.lineIdx < 0 && exif.parts.length) {
+            drawExifStrip(ctx, exif.parts.join(' · '), opts.stripTop, cw, ch);
+        }
+    };
+
+    for (const it of items) {
+        const o = it.obj;
+        if (!o || o === skip || o === editingText) continue;
+        if (o.visible === false) continue;
+        if (it.kind === 'logo') drawExtras();
+        if (it.kind === 'text') {
+            if (!o.text) continue;
+            let line = o;
+            if (exif && exif.on && it.index === exif.lineIdx && exif.parts.length) {
+                // 旧管线里四角括号在 EXIF 替换行之前画，补一次保持默认观感
+                drawExtras();
+                line = Object.assign({}, o, { text: exif.parts.join(' · ') });
+            }
+            drawTextLine(ctx, line, cw, ch, false, 0, 0, opts.scl);
+        } else if (it.kind === 'sticker') {
+            drawStickerItem(ctx, o);
+        } else if (it.kind === 'logo') {
+            drawLogoItem(ctx, o, cw, ch);
+        }
+    }
+    drawExtras();
 }
 
 // EXIF 参数文字:黑色、字号随底部留白(图片底边~卡片底边)自适应,垂直居中于留白条内
@@ -1663,9 +1774,8 @@ function renderCardStyle(app) {
     const cardScl = canvasW > 0 ? cw / canvasW : 1;
     // 同上：文字层按 _logW 口径换算（与 app-elements 的 textSpaceScale 一致）
     const textScl2 = (app.dom.canvas._logW > 1) ? cw / app.dom.canvas._logW : 1;
-    drawDecoration(ctx, template.decorConfig || {}, cw, ch, image, template, (drawY + drawH) * cardScl, textScl2);
+    drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl2, stripTop: (drawY + drawH) * cardScl });
     drawDraftText(ctx, template, cw, ch, textScl2);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
 
     app.applyZoomStyle();
 }
@@ -1682,96 +1792,16 @@ function drawBlurredBackground(ctx, img, cw, ch, margin) {
     ctx.restore();
 }
 
-// Logo 元素绘制(透明 PNG 叠在最上层;坐标为基准画布像素,拖拽/命中检测一致)
-// 拖动优化:app._skipUserEl 指向正在拖的元素时把它排除,使其余内容可作为静态背景缓存,
-// 拖动期间只需 blit 背景 + 重绘该元素(见 app.js 的 renderPreview)
-function _filterUserEls(elements) {
-    const skip = (typeof window !== 'undefined' && window.App) ? window.App._skipUserEl : null;
-    if (!skip || !elements || !elements.length) return elements;
-    return elements.filter(el => el !== skip);
-}
-
-function drawLogoElements(ctx, elements, cw, ch) {
-    elements = _filterUserEls(elements);
-    if (!elements || !elements.length) return;
-    const sorted = elements.slice().sort((a, b) => (a.z || 0) - (b.z || 0));
-    for (const el of sorted) {
-        if (!el || !el.dataUrl) continue;
-        const img = getElementBitmap(el.dataUrl);
-        if (!img || !img.complete || !img.naturalWidth) continue;
-        // 按原图宽高比缩放(size为宽度,高度按比例)
-        const ratio = img.naturalHeight / img.naturalWidth || 1;
-        // 放大上限:宽、高都不超过画布。手势期 canvas 会临时缩到 900px,
-        // 此时用 App 按手势前画布算出的上限，避免拖动过程中把 Logo 压小；
-        // 导出/正常预览没有手势，直接用当前真实画布做最终兜底。
-        const app = (typeof window !== 'undefined') ? window.App : null;
-        let maxSize = Math.min(cw, ch / ratio);
-        if (app && app._gesture && typeof app.logoMaxSize === 'function') maxSize = app.logoMaxSize(el);
-        if (!(maxSize > 0)) maxSize = Infinity;
-        const size = Math.max(2, Math.min(el.size || 60, maxSize));
-        const dw = size, dh = size * ratio;
-        let cx, cy;
-        if (el.rel && typeof el.rx === 'number' && typeof el.ry === 'number') {
-            // 相对比例以「显示画布 canvas.width/height」为分母(rx∈[0,1]):预览在可能
-            // canvas=_logW×dpr 的画布上按同一分数解析,导出(canvas=_logW)亦然,两处位置一致。
-            // 旧模板(rx 以基准画布为分母)由 app 侧 normalizeTemplate 的 migrateRelCanvasFrac
-            // 在渲染前一次性换算,这里直接按显示画布还原即可。
-            const cvEl = (typeof window !== 'undefined' && window.App && window.App.dom && window.App.dom.canvas) || null;
-            if (cvEl && cvEl.width > 1 && cvEl.height > 1) {
-                cx = el.rx * cvEl.width;
-                cy = el.ry * cvEl.height;
-            }
-        }
-        if (cx === undefined) {
-            if (typeof el.x === 'number' && typeof el.y === 'number') {
-                cx = el.x; cy = el.y;
-            } else {
-                const hAlign = el.x || 'right', vAlign = el.y || 'bottom';
-                const ox = el.offsetX || 20, oy = el.offsetY || 20;
-                // 与 app.js 的 logoPos 口径一致:此处 dw/dh 已是实际绘制尺寸,直接用
-                cx = hAlign === 'left' ? ox + dw / 2 : hAlign === 'center' ? cw / 2 : cw - ox - dw / 2;
-                cy = vAlign === 'top' ? oy + dh / 2 : vAlign === 'center' ? ch / 2 : ch - oy - dh / 2;
-            }
-        }
-        ctx.save();
-        ctx.globalAlpha = clamp((el.opacity == null ? 100 : el.opacity) / 100, 0, 1);
-        ctx.translate(cx, cy);
-        if (el.rotation) ctx.rotate(el.rotation * Math.PI / 180);
-        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
-        ctx.restore();
-    }
-}
-
 // 用户叠层元素:自由文字 + 贴纸 + Logo(用于相框风格??避免与样式内绘制重复)
 /* exported drawUserElements */ function drawUserElements(ctx, template, cw, ch) {
     if (!template) return;
-    const decor = template.decorConfig || {};
-    const app = (typeof window !== 'undefined') ? window.App : null;
-    const skip = app ? app._skipUserEl : null;
-    // 相框风格（engine-styles）走的是这条通道，不是 drawDecoration。
-    // 画布内编辑时也必须跳过同一段文字，否则半透明 textarea 下面还压着画布字形，
-    // 看起来就是打字有重影（用户实测；只在默认模板通道里修过，相框预设没覆盖到）。
-    const editingText = (app && app._textEditor) ? app._textEditor.el : null;
-    for (const textLine of (decor.textLines || [])) {
-        if (textLine === skip || textLine === editingText || textLine.visible === false) continue;
-        if (textLine.text && textLine.align === 'free') drawTextLine(ctx, textLine, cw, ch, false, 0, 0);
-    }
-    for (const sticker of (decor.stickers || [])) {
-        if (sticker === skip || sticker.visible === false) continue;
-        if (!sticker.src) continue;
-        const tex = getElementBitmap(sticker.src);
-        if (!tex || !tex.complete || !tex.naturalWidth) continue;
-        const sw = tex.naturalWidth * (sticker.scale || 1);
-        const sh = tex.naturalHeight * (sticker.scale || 1);
-        ctx.save();
-        ctx.translate(sticker.x || 0, sticker.y || 0);
-        if (sticker.rotation) ctx.rotate(sticker.rotation * Math.PI / 180);
-        ctx.globalAlpha = clamp((sticker.opacity == null ? 100 : sticker.opacity) / 100, 0, 1);
-        ctx.drawImage(tex, -sw / 2, -sh / 2, sw, sh);
-        ctx.restore();
-    }
+    // 相框风格通道：只补自由文字/贴纸/Logo，锚点文字已由 engine-styles 绘制。
+    drawOrderedUserElements(ctx, template, cw, ch, {
+        onlyFreeText: true,
+        exif: false,
+        cornerDecor: false
+    });
     drawDraftText(ctx, template, cw, ch);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
 }
 
 function renderPlaceholder(app) {
@@ -2830,6 +2860,9 @@ function renderPuzzle(app, compare, noSelection) {
         if (scap && (scap.line1 || scap.line2)) drawPuzzleCaption(ctx, scap, { x: cx, y: cy, w: cw, h: chh }, scap.vAlign || 'bottom', capFs);
         // 选中格高亮(空格在分支里已画)
         if (app._activePuzzleSlot === idx) drawSlotSel(cx, cy, cw, chh);
+        // 收掉本格开头那次 save。以前每格都漏一次：72 格一帧就多 71 层 save，
+        // 调用方拿到的是带缩放的画布，随后画的选中框/参考线全被再缩一次。
+        ctx.restore();
     });
 
     if (layout === 'collage') drawCollageBorder(ctx, pk, Wn, Hn);
@@ -2929,6 +2962,24 @@ function renderPuzzle(app, compare, noSelection) {
     }
 
     ctx.restore();
+
+    // 用户元素（Logo / 文字转图片 / 贴纸 / 自由文字）与单图、相框管线同口径叠在成片上。
+    // 拼图此前只画格子与内置字幕，用户加的 Logo 数据还在模板里，但预览和导出都看不到。
+    // 元素叠层（与单图管线一样）用后备像素坐标，这里明确切回单位变换，
+    // 不依赖上面每格 save/restore 的收尾是否完全——位置和尺寸都不能被再缩一次。
+    const ocw = app.dom.canvas.width, och = app.dom.canvas.height;
+    const textScl = (app.dom.canvas._logW > 1) ? ocw / app.dom.canvas._logW : 1;
+    ctx.save();
+    try {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        drawOrderedUserElements(ctx, app.template, ocw, och, {
+            onlyFreeText: true, exif: false, cornerDecor: false, scl: textScl
+        });
+        drawDraftText(ctx, app.template, ocw, och, textScl);
+    } finally {
+        ctx.restore();
+    }
+
     if (typeof window !== 'undefined') window.__lastPuzzleGeom = { Wn, Hn, gapPx, layout, axes, bandFrac: geo.bandFrac, yScale };
     app.applyZoomStyle();
 }
@@ -3010,7 +3061,6 @@ window.drawTextLine = drawTextLine;
 // 文字几何:命中框/选中框/面板要用同一份度量(见 textLineMetrics 注释)
 window.textLineMetrics = textLineMetrics;
 window.textLineDir = textLineDir;
-window.drawLogoElements = drawLogoElements;
 window.PUZZLE_LAYOUT_TYPES = PUZZLE_LAYOUT_TYPES;
 window.PUZZLE_LAYOUT_AXES = PUZZLE_LAYOUT_AXES;
 window.__buildPuzzleSlots = buildPuzzleSlots;
