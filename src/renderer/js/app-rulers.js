@@ -26,7 +26,7 @@ window.App = Object.assign(window.App || {}, {
             '<canvas class="ruler ruler-l"></canvas>',
             '<canvas class="ruler ruler-r"></canvas>',
             '<canvas class="ruler ruler-b"></canvas>',
-            '<div class="ruler-corner" id="rulerCorner" aria-hidden="true">px</div>'
+            '<div class="ruler-corner" id="rulerCorner" aria-hidden="true"></div>'
         ].join('');
         stage.appendChild(box);
         this._rulerBox = box;
@@ -130,8 +130,11 @@ window.App = Object.assign(window.App || {}, {
         const top = cr.top - br.top;
 
         const cs = getComputedStyle(box);
-        const ink = cs.getPropertyValue('--text-3').trim() || '#666';
-        const line = cs.getPropertyValue('--border-strong').trim() || '#cbc4b2';
+        // 刻度线颜色不能再取 --border-strong：深色主题下它是 #3C433F，标尺底是
+        // #272C2A，两者几乎同明度——刻度等于看不见，整条尺子沦为"灰带 + 几个淡数字"。
+        // 现在刻度取 --text-3 靠透明度分主次，数字取 --text-2，层级在、量感也在。
+        const ink = cs.getPropertyValue('--text-2').trim() || '#525752';
+        const tickInk = cs.getPropertyValue('--text-3').trim() || '#666';
         const bgc = cs.getPropertyValue('--surface-alt').trim() || '#f1ede3';
         const hot = cs.getPropertyValue('--primary').trim() || '#129e78';
         const dpr = window.devicePixelRatio || 1;
@@ -158,7 +161,7 @@ window.App = Object.assign(window.App || {}, {
             if (!g) return;
             const i0 = Math.ceil((ox - left) / z / minor);
             const i1 = Math.floor((ox + cw - left) / z / minor);
-            g.strokeStyle = line;
+            g.strokeStyle = tickInk;
             g.fillStyle = ink;
             g.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
             g.textAlign = 'center';
@@ -169,21 +172,29 @@ window.App = Object.assign(window.App || {}, {
                 const sx = Math.round(left + v * z - ox) + 0.5;
                 const major = Math.abs(v / step - Math.round(v / step)) < 1e-6;
                 const len = major ? 8 : 4;
+                // 主次刻度靠透明度分层：主刻度 90%、次刻度 45%。同色不同浓，
+                // 比"两种灰"更像一把尺子，也不会让次刻度消失。
+                g.globalAlpha = major ? 0.9 : 0.45;
                 g.beginPath();
                 g.moveTo(sx, fromBottom ? 0 : ch);
                 g.lineTo(sx, fromBottom ? len : ch - len);
                 g.stroke();
-                if (major) g.fillText(String(Math.round(v)), sx, fromBottom ? len + 1 : ch - len - 1);
+                if (major) {
+                    g.globalAlpha = 1;
+                    g.fillText(String(Math.round(v)), sx, fromBottom ? len + 1 : ch - len - 1);
+                }
             }
-            // 指针游标
+            g.globalAlpha = 1;
+            // 指针游标：只画在刻度那一段（长度≈主刻度），不再整条竖穿数字。
+            // 之前整条贯通，压住数字时像帖子上划了一道绿线，读都读不清。
             if (this._rulerCursor) {
                 const px = this._rulerCursor.cx - br.left - ox + 0.5;
                 if (px >= 0 && px <= cw) {
                     g.strokeStyle = hot;
-                    g.lineWidth = 1;
+                    g.lineWidth = 2;
                     g.beginPath();
-                    g.moveTo(px, 0);
-                    g.lineTo(px, ch);
+                    g.moveTo(px, fromBottom ? 0 : ch);
+                    g.lineTo(px, fromBottom ? 8 : ch - 8);
                     g.stroke();
                 }
             }
@@ -196,7 +207,7 @@ window.App = Object.assign(window.App || {}, {
             if (!g) return;
             const i0 = Math.ceil((oy - top) / z / minor);
             const i1 = Math.floor((oy + ch - top) / z / minor);
-            g.strokeStyle = line;
+            g.strokeStyle = tickInk;
             g.fillStyle = ink;
             g.font = '10px ui-monospace, monospace';
             g.lineWidth = 1;
@@ -204,14 +215,18 @@ window.App = Object.assign(window.App || {}, {
                 const v = i * minor;
                 const sy = Math.round(top + v * z - oy) + 0.5;
                 const major = Math.abs(v / step - Math.round(v / step)) < 1e-6;
-                const len = major ? 8 : 4;
+                // 竖条第 20px 太窄：主刻度取 7（横向条取 8），旋转后的数字才挤得下。
+                // 取 8 时数字与刻度重叠 2~3px，看着就是"字压在线上"。
+                const len = major ? 7 : 4;
+                g.globalAlpha = major ? 0.9 : 0.45;
+                g.beginPath();
                 // 刻度线一律从「靠近画布的那一侧」往里伸：
                 // 左条贴 stage 左边，靠画布的是它的右边缘；右条反过来。
-                g.beginPath();
                 g.moveTo(fromRight ? 0 : cw, sy);
                 g.lineTo(fromRight ? len : cw - len, sy);
                 g.stroke();
                 if (major) {
+                    g.globalAlpha = 1;
                     g.save();
                     g.translate(fromRight ? cw - len - 1 : len + 1, sy);
                     g.rotate(-Math.PI / 2);
@@ -221,14 +236,15 @@ window.App = Object.assign(window.App || {}, {
                     g.restore();
                 }
             }
+            g.globalAlpha = 1;
             if (this._rulerCursor) {
                 const py = this._rulerCursor.cy - br.top - oy + 0.5;
                 if (py >= 0 && py <= ch) {
                     g.strokeStyle = hot;
-                    g.lineWidth = 1;
+                    g.lineWidth = 2;
                     g.beginPath();
-                    g.moveTo(0, py);
-                    g.lineTo(cw, py);
+                    g.moveTo(fromRight ? 0 : cw, py);
+                    g.lineTo(fromRight ? 7 : cw - 7, py);
                     g.stroke();
                 }
             }
@@ -240,8 +256,8 @@ window.App = Object.assign(window.App || {}, {
         paintY(els.l, 0, corner, false);
         paintY(els.r, br.width - thick, corner, true);
 
-        // 左上角方块只标单位（px），不放缩放百分比：百分比顶栏已经有，
-        // 20px 宽的角块里塞三位数既挤又容易和紧邻的 0 刻度混在一起。
-        if (els.corner && els.corner.textContent !== 'px') els.corner.textContent = 'px';
+        // 左上角方块留空（PS / AI / Figma 都是空角块）。
+        // 之前塞了一个 8.5px 的 "px"：20px 见方里既看不清，又紧挨着第一个刻度数字，
+        // 视觉上像一块污点；单位本来就是像素，不需要写出来。
     }
 });

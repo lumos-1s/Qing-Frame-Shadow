@@ -332,7 +332,11 @@ html.dark .inline-select { color-scheme: dark; }
 }
 .side-search { padding: var(--sp-1) var(--sp-3) var(--sp-3); }
 .side-search-row { display: flex; align-items: center; gap: 6px; }
-.side-search-row input {
+/* 注意：这里必须写 .side-search input，不能收窄成 .side-search-row input。
+   调色预设那栏的搜索框（#tfGradePresetSearch）直接挂 .side-search.grade-search 下，
+   没有 .side-search-row 包裹；选择器一旦收窄，它就退回浏览器默认样式——深色主题里
+   出现一条纯白底、黑字的输入框。 */
+.side-search input {
     flex: 1; min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 10px;
     background: var(--surface-alt); padding: calc(7px * var(--font-scale)) calc(11px * var(--font-scale)); font-size: var(--fs-12); color: var(--text);
     outline: none; transition: all .15s;
@@ -630,7 +634,8 @@ html.dark .stage {
 .ruler-l { left: 0; top: 20px; width: 20px; height: calc(100% - 20px); }
 .ruler-r { right: 0; top: 20px; width: 20px; height: calc(100% - 20px); }
 .ruler-b { left: 20px; bottom: 0; width: calc(100% - 20px); height: 20px; }
-/* 左上角方块：显示当前缩放百分比（100 = 1:1） */
+/* 左上角方块：留空（PS / AI / Figma 同款）。曾经塞过缩放百分比和 "px"，
+   20px 见方里都嫌挤，还紧挨着第一个刻度数字，看着像一块污点。 */
 .ruler-corner {
     position: absolute; left: 0; top: 0; width: 20px; height: 20px;
     display: flex; align-items: center; justify-content: center;

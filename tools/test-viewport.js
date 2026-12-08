@@ -196,12 +196,61 @@ app.whenReady().then(async () => {
     check(Math.abs(coords.b.x + 40) <= 1 && Math.abs(coords.b.y + 20) <= 1,
         '画布外读成负坐标（PS 口径）', JSON.stringify(coords.b));
 
-    // ── 9. 角块标的是单位而不是百分比（百分比顶栏已有，角块只有 20px 宽）
+    // ── 9. 角块留空（PS / AI / Figma 同款）：塞过 8.5px 的 "px"，
+    //    20px 见方里既看不清又像一块污点，单位本来就是像素。
     await exec('App.setZoom(2)');
     await sleep(160);
     const corner2 = await exec(`document.getElementById('rulerCorner').textContent`);
-    check(corner2 === 'px', '角块显示单位 px', 'corner=' + corner2);
+    check(corner2 === '', '角块留空，不再塞单位文字', 'corner=' + corner2);
+    // 刻度线不能再取 --border-strong（深色下与标尺底几乎同明度，等于没画）：
+    // 直接量底色与刻度色的距离，确保"看得见"这件事有回归保护。
+    const tickContrast = await exec(`(() => {
+        const cs = getComputedStyle(document.getElementById('rulerBox'));
+        const px = (k) => (cs.getPropertyValue(k).trim() || '');
+        const lum = (hex) => {
+            const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+            if (!m) return null;
+            const n = parseInt(m[1], 16);
+            const f = (v) => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); };
+            return .2126 * f(n >> 16) + .7152 * f((n >> 8) & 255) + .0722 * f(n & 255);
+        };
+        const a = lum(px('--surface-alt')), b = lum(px('--text-3'));
+        if (a == null || b == null) return { skip: true };
+        const ratio = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+        return { ratio: Math.round(ratio * 100) / 100, bg: px('--surface-alt'), tick: px('--text-3') };
+    })()`);
+    check(tickContrast.skip || tickContrast.ratio >= 2.5,
+        '标尺刻度与底色对比度 ≥2.5（深色下别再画成看不见）', JSON.stringify(tickContrast));
     await exec('App.fitZoom()');
+
+    // ── 9b. 深色主题下不许有"纯白底黑字"的漏网元素。
+    //     调色预设的搜索框曾因选择器写成 .side-search-row input 而退回浏览器默认样式，
+    //     在深色左栏里显示成一条纯白横条——正是肉眼觉得"别扭"的元凶。
+    const whiteLeak = await exec(`(async () => {
+        const A = window.App;
+        if (A.setSideMode) A.setSideMode('grade', { activateTab: false });
+        await new Promise(r => setTimeout(r, 260));
+        const hits = [];
+        const isWhite = (s) => /^rgb\\(255,\\s*255,\\s*255\\)$/.test(s);
+        const walk = (el) => {
+            for (const ch of el.children) {
+                const c = getComputedStyle(ch);
+                if (ch.getClientRects().length && isWhite(c.backgroundColor)) {
+                    hits.push((ch.id || ch.className || ch.tagName) + '|' + c.color);
+                }
+                walk(ch);
+            }
+        };
+        walk(document.body);
+        const si = document.getElementById('tfGradePresetSearch');
+        const s = si ? getComputedStyle(si) : null;
+        return { hits, searchBg: s ? s.backgroundColor : null, searchColor: s ? s.color : null,
+                 theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light' };
+    })()`);
+    check(whiteLeak.hits.length === 0,
+        '深色主题里没有纯白底元素（漏配主题的控件会被这条抓住）', JSON.stringify(whiteLeak.hits));
+    check(whiteLeak.searchBg !== 'rgb(255, 255, 255)',
+        '调色预设搜索框用主题底色，不再是纯白输入框', whiteLeak.searchBg + ' / ' + whiteLeak.searchColor);
 
     // ── 10. Ctrl+Alt+R 开关 + 持久化
     await key('r', [MOD, 'alt']);
