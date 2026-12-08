@@ -179,6 +179,16 @@ body {
     white-space: nowrap;
 }
 .tbtn svg { flex: 0 0 auto; }
+/* 开关型工具按钮的按下态（目前只有标尺）：用主色淡底 + 主色文字，
+   和 hover 的灰底拉开层级，用户一眼能看出"这个功能现在是开着的" */
+.tbtn[aria-pressed="true"] {
+    color: var(--primary-text);
+    background: var(--primary-soft);
+}
+.tbtn[aria-pressed="true"]:hover {
+    background: var(--primary-soft);
+    color: var(--primary-text);
+}
 #updateBanner {
     position: fixed; top: 56px; left: 50%; transform: translateX(-50%); z-index: 999;
     display: flex; align-items: center; gap: var(--sp-2-5);
@@ -605,6 +615,30 @@ html.dark .stage {
         inset 0 1px 0 rgba(255,255,255,.06);
 }
 .stage:not(.has-img) { display: none; }
+/* ── 画布标尺：四周数值卡尺 ──
+   纯覆盖层：不吃布局、不吃点击（pointer-events:none）、不参与画布渲染与导出，
+   所以开关标尺不会改变任何一个导出像素。
+   四条窄条嵌在 stage 的 18px 圆角里，外层裁一下圆角，避免直角戳出圆角外。 */
+.ruler-box {
+    position: absolute; inset: 0; z-index: 17;
+    overflow: hidden; border-radius: 17px;
+    pointer-events: none;
+}
+.ruler-box[hidden] { display: none; }
+.ruler { position: absolute; display: block; }
+.ruler-t { left: 20px; top: 0; width: calc(100% - 20px); height: 20px; }
+.ruler-l { left: 0; top: 20px; width: 20px; height: calc(100% - 20px); }
+.ruler-r { right: 0; top: 20px; width: 20px; height: calc(100% - 20px); }
+.ruler-b { left: 20px; bottom: 0; width: calc(100% - 20px); height: 20px; }
+/* 左上角方块：显示当前缩放百分比（100 = 1:1） */
+.ruler-corner {
+    position: absolute; left: 0; top: 0; width: 20px; height: 20px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 8.5px; letter-spacing: -.3px; color: var(--text-3);
+    background: var(--surface-alt);
+    border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+}
 /* 悬停文字旋转把手时的提示：画布默认光标本来就是 grab，单靠 cursor
    用户看不出这是旋转热区，所以在把手旁边给一个可见的小气泡。 */
 .rot-hint {

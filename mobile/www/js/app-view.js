@@ -1,4 +1,11 @@
 // 视图模块：缩放/平移 / 状态栏 / 通用弹窗 / 主题 / 本地用户 —— 从 app.js 拆分
+//
+// 缩放下限 10%（再小就只剩缩略图，看不清边框细节）、上限 800%
+// （Ctrl+1 打到 100% 之后还得能继续放大看像素）。
+// 改上限时记得同步 index.html 的 #zoomRange max 与 zoom 输入框的夹取。
+const ZOOM_MIN = 0.1;
+const ZOOM_MAX = 8;
+
 window.App = Object.assign(window.App || {}, {
     /* ══ 缩放 / 平移 / 状态栏 / 主题 ══ */
     zoomAt(e, stage, factor) {
@@ -6,7 +13,7 @@ window.App = Object.assign(window.App || {}, {
         const mx = e.clientX - rect.left, my = e.clientY - rect.top;
         const cx = rect.width / 2, cy = rect.height / 2;
         const z0 = this.zoom;
-        const z1 = Math.min(3, Math.max(0.1, z0 * factor));
+        const z1 = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z0 * factor));
         if (z1 === z0) return;
         const px = (mx - cx - this.panX) / z0;
         const py = (my - cy - this.panY) / z0;
@@ -16,11 +23,14 @@ window.App = Object.assign(window.App || {}, {
     },
 
     setZoom(z) {
+        // 所有入口（滚轮/滑杆/输入框/快捷键/元素聚焦）统一在这里夹取，
+        // 否则滑杆或输入框能绕过上限，画出超出画布的多余空白。
+        const nz = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(z) || ZOOM_MIN));
         // 任何显式缩放(滚轮/滑杆/输入/元素聚焦)都退出「跟随适应」:窗口变化不再自动重算
         this._followFit = false;
-        this.zoom = z;
-        this.dom.zoomInput.value = Math.round(z * 100) + '%';
-        this.dom.zoomRange.value = Math.round(z * 100);
+        this.zoom = nz;
+        this.dom.zoomInput.value = Math.round(nz * 100) + '%';
+        this.dom.zoomRange.value = Math.round(nz * 100);
         this.applyZoomStyle();
     },
     fitZoom() {
@@ -30,7 +40,10 @@ window.App = Object.assign(window.App || {}, {
         const canvas = this.dom.canvas;
         if (!canvas.width) return;
         const stage = this.dom.stage;
-        const sw = stage.clientWidth - 8, sh = Math.max(60, stage.clientHeight - 8);
+        // 标尺开着时四周各占 20px（再留 2px 缝隙），"适应"要把这块让出去，
+        // 否则画布四边正好被尺子压住——量边距的时候最容易踩到。
+        const inset = this.rulersEnabled ? 22 : 4;
+        const sw = stage.clientWidth - inset * 2, sh = Math.max(60, stage.clientHeight - inset * 2);
         // 用「显示逻辑尺寸」而不是画布像素:手势低清预览时 canvas.width 会临时变小,
         // 拿它算缩放会让画面突然放大;正常态两者相等,行为不变。
         const cw = canvas._logW || canvas.width, ch = canvas._logH || canvas.height;
@@ -39,6 +52,32 @@ window.App = Object.assign(window.App || {}, {
         this.setZoom(Math.max(0.1, z));
         // 视图回到「适应」状态:窗口尺寸变化时自动重算(app.js 的 ResizeObserver 读这个标志)
         this._followFit = true;
+    },
+
+    // Ctrl/Cmd+1：100% 显示（1 画面像素 = 1 屏幕像素）。看锐度、噪点、像素级对齐时用。
+    actualSize() {
+        if (!this.image) { this.setStatus('请先打开一张照片'); return; }
+        // 导出渲染期间不动视图：那时画布是按导出像素临时放大的，改了会跟导出尺寸打架
+        if (this.uiDprOverride === 1) return;
+        this.panX = 0; this.panY = 0;
+        this.setZoom(1);
+        this.setStatus('100% 显示（1:1）');
+    },
+
+    // Ctrl/Cmd+±：按固定倍率步进缩放。
+    // 不锚定鼠标位置，而是围绕舞台中心——画布由 flex 居中，pan 不变时尺寸变化天然
+    // 中心对称，这正是键盘缩放该有的手感（锚在鼠标上会让画面跟着鼠标乱跑）。
+    zoomStep(factor) {
+        if (!this.image) { this.setStatus('请先打开一张照片'); return false; }
+        if (this.uiDprOverride === 1) return false;
+        const z1 = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, this.zoom * factor));
+        // 已经到顶/到底：明确说一句，否则用户会以为快捷键失灵
+        if (Math.abs(z1 - this.zoom) < 0.001) {
+            this.setStatus(z1 >= ZOOM_MAX ? '已放到最大 800%' : '已缩到最小 10%');
+            return false;
+        }
+        this.setZoom(z1);
+        return true;
     },
     applyZoomStyle() {
         // 导出渲染期间不动 CSS 显示样式(见 fitZoom 守卫)
@@ -59,6 +98,9 @@ window.App = Object.assign(window.App || {}, {
             && typeof this.activeMask === 'function' && this.activeMask(this.image)) {
             this.drawMaskOverlay();
         }
+        // 标尺是纯屏幕覆盖层：贴住画布边缘、跟着缩放/平移重画。
+        // 它不参与画布渲染，也不参与导出，所以视觉基线与导出像素都不会受影响。
+        if (typeof this.syncRulers === 'function') this.syncRulers();
     },
 
     // 画布页的两个子页：'basic'（画布与照片）/ 'border'（边框）。
@@ -331,6 +373,24 @@ window.App = Object.assign(window.App || {}, {
             else if (mod && e.key.toLowerCase() === 'e') { e.preventDefault(); this.doExport(); }
             else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); this.applyBorderToSelected(); }
             else if (mod && e.key === '0') { e.preventDefault(); this.fitZoom(); }
+            // 100% 与步进缩放：PS 同款键位（Ctrl+1 / Ctrl+±）。
+            // 主键盘的 "+" 必须按 Shift 才出得来，所以这里不能加 !e.shiftKey；
+            // 小键盘加号/减号的 e.key 也是 '+'/'-'，再用 code 兜一层防布局差异。
+            else if (mod && e.key === '1') { e.preventDefault(); this.actualSize(); }
+            else if (mod && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) {
+                e.preventDefault();
+                this.zoomStep(1.25);
+            }
+            else if (mod && (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
+                e.preventDefault();
+                this.zoomStep(1 / 1.25);
+            }
+            // 标尺开关用 Ctrl/Cmd+Alt+R：Ctrl+R 留给刷新（调试需要），
+            // Ctrl+Shift+R 又被强制刷新占着，所以加 Alt 避让。
+            else if (mod && e.altKey && e.key.toLowerCase() === 'r') {
+                e.preventDefault();
+                if (this.toggleRulers) this.toggleRulers();
+            }
             else if (mod && e.shiftKey && e.key.toLowerCase() === 's') { e.preventDefault(); this.saveTemplate(); }
             // Compositor 借鉴:选中元素时方向键微移(1px/次,Shift=10px);无选中元素时左右键仍切图
             else if (this.selectedEls && this.selectedEls.length && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -588,6 +648,8 @@ window.App = Object.assign(window.App || {}, {
             });
         }
         this.initThemeWatcher();
+        // 标尺的线条/文字颜色取自 CSS 变量，主题一变必须重画（否则深色底上留浅色刻度）
+        if (typeof this.syncRulers === 'function') this.syncRulers();
     },
 
     // 跟随系统时监听系统主题变化；只装一次，避免每次 applyTheme 都加监听器。

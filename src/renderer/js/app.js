@@ -718,6 +718,9 @@ window.App = {
         d.btnReset.addEventListener('click', () => this.resetAll());
         d.btnRandom.addEventListener('click', () => this.randomBorder());
         d.btnFit.addEventListener('click', () => this.fitZoom());
+        // 标尺开关：按钮只管翻状态，按钮亮灭由 setRulers 统一同步（键盘入口也走同一条）
+        const btnRuler = this.$('btnRuler');
+        if (btnRuler && this.toggleRulers) btnRuler.addEventListener('click', () => this.toggleRulers());
         // 窗口尺寸变化:视图停在「适应」时自动重算缩放。
         // 否则窄窗会把画布裁掉(画布区 overflow:hidden,没有滚动条),宽窗又只占中间一小块。
         // 手动缩放/平移会退出跟随(setZoom / 画布平移处置 false),不打扰用户已经调好的视角。
@@ -736,7 +739,8 @@ window.App = {
         d.zoomRange.addEventListener('input', e => this.setZoom(parseInt(e.target.value, 10) / 100));
         d.zoomInput.addEventListener('change', e => {
             const v = parseFloat(String(e.target.value).replace('%', ''));
-            if (!isNaN(v)) this.setZoom(Math.min(3, Math.max(0.1, v / 100)));
+            // 夹取交给 setZoom（内部统一按 ZOOM_MIN/ZOOM_MAX 处理），这里只做数字解析
+            if (!isNaN(v)) this.setZoom(v / 100);
         });
         d.presetSearch.addEventListener('input', () => this.filterTree(d.presetSearch.value.trim()));
         const borderBackWall = this.$('btnBorderBackWall');
@@ -974,6 +978,9 @@ window.App = {
         // 头像上传走 app-view.js 的 bindAvatarUpload()（昵称与头像弹窗里的「选择图片」）。
         this.bindAvatarUpload();
         this.bindInteractive();
+        // 四周数值标尺（默认开，Ctrl+Alt+R 可关）。必须放在 bindInteractive 之后：
+        // 它要挂在已经绑好平移手势的 stage 上，并且要读得到 cacheDom 的 canvas/stage。
+        if (this.initRulers) this.initRulers();
     },
 
     updateTopBar() {

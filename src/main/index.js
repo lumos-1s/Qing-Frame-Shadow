@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { pathToFileURL } = require('url');
 const zlib = require('zlib');
 const { createStateStore, writeFileAtomic } = require('./state');
+const { buildAppMenuTemplate } = require('./app-menu');
 const { safeLeafName, safeExportName, autoExportTarget, EXPORT_EXTS } = require('./export-path');
 const { normalizeMirror, mirrorUrlFor, downloadVerified, releaseAssetUrl } = require('./update-mirror');
 const { normalizeAutoCheck, shouldAutoCheck } = require('./update-policy');
@@ -372,6 +373,13 @@ const createWindow = () => {
         if (/^https?:/i.test(url)) shell.openExternal(url).catch(() => {});
         return { action: 'deny' };
     });
+    // 页面自身不再允许缩放：Unity 级的「Ctrl+± 把整个界面放大」已经通过菜单让路关掉，
+    // 这里再把触控板双指捏合（visual zoom）和可能残留的 zoomFactor 一起归零，
+    // 保证缩放只发生在画布上（由渲染层的 zoom 控制）。
+    try { win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}); } catch (_) { /* 旧版无此 API */ }
+    win.webContents.on('did-finish-load', () => {
+        try { win.webContents.setZoomFactor(1); } catch (_) { /* 忽略 */ }
+    });
     wireTitleBar(win);
     // 关窗/退出前落盘；最大化时存 normalBounds，还原后不会"一开就是全屏大"。
     win.on('close', () => writeWindowState(win));
@@ -380,86 +388,38 @@ const createWindow = () => {
     return win;
 };
 
-// macOS 的菜单栏是全局的,不能像 Windows 那样 autoHideMenuBar 了事。
-// 快捷键默认交给渲染进程(Cmd+Z/C/V/A 等要操作画布元素),因此菜单项用
-// registerAccelerator:false:菜单里仍显示快捷键,但不抢键盘事件。
-const setupMacMenu = () => {
-    if (process.platform !== 'darwin') return;
-    const devItems = app.isPackaged ? [] : [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'toggleDevTools' },
-        { type: 'separator' }
-    ];
-    const template = [
-        {
-            label: '清框影',
-            submenu: [
-                { role: 'about' },
-                { type: 'separator' },
-                { role: 'services' },
-                { type: 'separator' },
-                { role: 'hide' },
-                { role: 'hideOthers' },
-                { role: 'unhide' },
-                { type: 'separator' },
-                { role: 'quit' }
-            ]
-        },
-        {
-            label: '文件',
-            submenu: [
-                { role: 'close' }
-            ]
-        },
-        {
-            label: '编辑',
-            submenu: [
-                { role: 'undo', registerAccelerator: false },
-                { role: 'redo', registerAccelerator: false },
-                { type: 'separator' },
-                { role: 'cut', registerAccelerator: false },
-                { role: 'copy', registerAccelerator: false },
-                { role: 'paste', registerAccelerator: false },
-                { role: 'selectAll', registerAccelerator: false }
-            ]
-        },
-        {
-            label: '显示',
-            submenu: [
-                ...devItems,
-                { role: 'togglefullscreen' }
-            ]
-        },
-        {
-            label: '窗口',
-            submenu: [
-                { role: 'minimize' },
-                { role: 'zoom' },
-                { type: 'separator' },
-                { role: 'front' }
-            ]
-        },
-        {
-            label: '帮助',
-            submenu: [
-                {
-                    label: '项目主页',
-                    click: () => shell.openExternal(REPO_URL)
-                }
-            ]
-        }
-    ];
-    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-    app.setAboutPanelOptions({
-        applicationName: '清框影',
-        applicationVersion: app.getVersion(),
-        copyright: 'Copyright © 2026 清框影'
+// 应用菜单：两端都显式建。这里的关键不是菜单位置，而是**加速器归属**。
+//
+// Windows 以前不建菜单，走的是 Electron 默认菜单；默认菜单里 reload / zoomin /
+// zoomout / resetzoom 都注册了加速器，于是 Ctrl+0、Ctrl+± 在到达渲染层之前就被
+// 菜单吃掉——而且 zoomin/zoomout 做的是 webContents 页面缩放（整个界面变大），
+// 图片纹丝不动。这就是「Ctrl+0 适应窗口」一直按不动、Ctrl+加号把 UI 放大的根因。
+//
+// 因此：① 绝不出现 zoomin / zoomout / resetzoom；② 编辑类项一律
+// registerAccelerator:false，把键盘让给渲染层（画布撤销/复制/粘贴都是自己实现的）；
+// ③ 刷新与 DevTools 保留加速器，开发期调试还需要它们（Ctrl+R / Ctrl+Shift+R / Ctrl+Shift+I）。
+const setupAppMenu = () => {
+    const isMac = process.platform === 'darwin';
+    // 模板抽在 ./app-menu.js：tools/test-viewport.js 会 require 同一份代码，
+    // 真的 setApplicationMenu 到测试窗口上，再发 Ctrl+0/Ctrl+± 验证按键能落到页面。
+    // （拒绝 zoomin/zoomout/resetzoom 的理由见该文件头。）
+    const template = buildAppMenuTemplate({
+        isMac,
+        isPackaged: app.isPackaged,
+        onOpenRepo: () => shell.openExternal(REPO_URL)
     });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+    if (isMac) {
+        app.setAboutPanelOptions({
+            applicationName: '清框影',
+            applicationVersion: app.getVersion(),
+            copyright: 'Copyright © 2026 清框影'
+        });
+    }
 };
 
 app.whenReady().then(() => {
-    setupMacMenu();
+    setupAppMenu();
     protocol.handle('qflocal', async (request) => {
         // 页面是 file://、图片是 qflocal://，两者不同源。渲染端给 <img> 设了
         // crossOrigin='anonymous'（见 renderer/js/qfs-img.js），请求因此走 CORS 模式，
