@@ -426,7 +426,11 @@ function renderAiLayerStyle(app) {
     const nh = img.naturalHeight || img.height || 0;
     if (!nw || !nh) { renderPlaceholder(app, '#ffffff'); return; }
 
-    const size = window.AiLayers.computeFrameSize(nw, nh, layers, { maxBase: 6000 });
+    // 横向传播 canvasRatio：机型卡片这类海报要固定 2:3，而不是由照片槽反推
+    const size = window.AiLayers.computeFrameSize(nw, nh, layers, {
+        maxBase: 6000,
+        canvasRatio: template.canvasRatio
+    });
     const canvasW = size.W, canvasH = size.H;
     const slot = size.slot;
     const ctx = setupCanvas(app, canvasW, canvasH);
@@ -441,7 +445,9 @@ function renderAiLayerStyle(app) {
     const skip = app._skipAiLayer;
     const bgLayers = layers.slice(0, pi).filter((l) => l !== skip);
     const fgLayers = layers.slice(pi + 1).filter((l) => l !== skip);
-    window.AiLayers.render(ctx, bgLayers, canvasW, canvasH, () => {});
+    // 机身 PNG/SVG 首帧还没加载完：加载完要求重绘一次（AiLayers 内部只通知一次，不会成环）
+    const onAssetReady = () => { if (app.scheduleRender) app.scheduleRender(); };
+    window.AiLayers.render(ctx, bgLayers, canvasW, canvasH, onAssetReady);
 
     // 照片槽位（这是唯一绘制照片的地方）
     window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, slot);
@@ -450,7 +456,7 @@ function renderAiLayerStyle(app) {
         w: slot.w * canvasW, h: slot.h * canvasH
     };
 
-    window.AiLayers.render(ctx, fgLayers, canvasW, canvasH, () => {});
+    window.AiLayers.render(ctx, fgLayers, canvasW, canvasH, onAssetReady);
 
     // 全局光影（模板可选；AI 模板默认没有）
     applyGlobalLight(ctx, template.lightEffect, canvasW, canvasH);
@@ -2102,6 +2108,12 @@ const FLOW_DIGIT_ASPECT = 0.78; // 单字宽 / 数字总高
 const FLOW_DIGIT_GAP = 0.62;    // 字间距 / 数字总高
 const FLOW_DIGIT_STROKE = 0.2;  // 笔画厚 / 数字总高
 
+// 通高竖笔的长度：有下横的数字停在它顶部，没有下横的 1/4/7 要落到字底。
+// 抽成函数是为了让"7 不再矮一截"这条能被单测锁住，而不是靠肉眼盯截图。
+function flowStemLength(hasBottomBar, dh, t) {
+    return hasBottomBar ? dh - t * 2 : dh - t;
+}
+
 function flowTextDigits(pk) {
     const cfg = (pk && pk.flowYear) || {};
     // 跟随今年：草稿 / .qfs 里存下来的旧年份也能在跨年时自动更新。
@@ -2215,14 +2227,18 @@ function drawFlowYearGlyph(ctx, pk, W, H) {
         if (lit.indexOf('g') >= 0) ctx.rect(x, midTop, dw, t);
         if (lit.indexOf('d') >= 0) ctx.rect(x, y0 + dh - t, dw, t);
         // 竖：上下两段都亮时连成一条通高竖笔，0/8/1 才不会在腰上断开。
+        // 通高长度要看有没有下横：有下横时停在它顶部（笔画不重叠），
+        // 没有下横的 1/4/7 必须一路落到字底——否则 7 会比 2/0 矮整整一笔，
+        // 手机上字号一缩，看着就像最后一个数字被裁掉半截。
         const hasF = lit.indexOf('f') >= 0, hasE = lit.indexOf('e') >= 0;
         const hasB = lit.indexOf('b') >= 0, hasC = lit.indexOf('c') >= 0;
-        if (hasF && hasE) ctx.rect(x, y0 + t, t, dh - t * 2);
+        const vLen = flowStemLength(lit.indexOf('d') >= 0, dh, t);
+        if (hasF && hasE) ctx.rect(x, y0 + t, t, vLen);
         else {
             if (hasF) ctx.rect(x, y0 + t, t, upperH);
             if (hasE) ctx.rect(x, midBot, t, lowerH);
         }
-        if (hasB && hasC) ctx.rect(x + dw - t, y0 + t, t, dh - t * 2);
+        if (hasB && hasC) ctx.rect(x + dw - t, y0 + t, t, vLen);
         else {
             if (hasB) ctx.rect(x + dw - t, y0 + t, t, upperH);
             if (hasC) ctx.rect(x + dw - t, midBot, t, lowerH);
@@ -3066,6 +3082,7 @@ window.PUZZLE_LAYOUT_AXES = PUZZLE_LAYOUT_AXES;
 window.__buildPuzzleSlots = buildPuzzleSlots;
 window.__buildFlowRects = buildFlowRects;
 window.__flowColsOf = flowColsOf;
+window.__flowStemLength = flowStemLength;
 window.__collageRects = collageRectsOf;
 window.__collageTemplateList = collageTemplateList;
 window.__puzzleGeometry = puzzleGeometry;

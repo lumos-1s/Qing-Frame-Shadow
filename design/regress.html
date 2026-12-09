@@ -248,6 +248,11 @@ window.__QR = {
   async renderFrame(preset) {
     await buildFixture();
     if (!photoImg) return { error: '没有底图' };
+    // image 层（机身 PNG/SVG）是异步加载的：先等素材就绪再画，否则预览会丢机型。
+    if (window.AiLayers && window.AiLayers.preloadImages) {
+      const src = preset && (preset.aiLayers || preset.layers);
+      await new Promise((res) => window.AiLayers.preloadImages(src, res));
+    }
     const template = (preset && typeof preset === 'object') ? JSON.parse(JSON.stringify(preset)) : {};
     const app = {
       template,

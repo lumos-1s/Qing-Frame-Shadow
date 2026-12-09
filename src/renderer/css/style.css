@@ -2647,35 +2647,119 @@ button:disabled, input:disabled, select:disabled, textarea:disabled {
 }
 .tzoom, .ctl-num, input[type="number"] { font-variant-numeric: tabular-nums; letter-spacing: 0; }
 
-/* ═══ 启动页 ═══ */
-/* 桌面工具不需要一段「品牌动画」：小标记 + 一行状态，资源就绪即走。 */
+/* ═══ 启动页 ═══
+   定位：这是一款桌面图像工具，不需要一段 3 秒的品牌大片，但也不该是"白纸上
+   一个小灰点"。取法是「暗房开场」：整屏一块暗底、一枚真实的品牌图标浮在正中、
+   极轻的青绿光在背后呼吸，名字和金色英文名依次亮起，最后一条金线流动。
+   资源一就绪就淡出，主界面同时上浮 —— 全程不到 1 秒，但第一印象是它自己的。
+
+   **启动页固定暗调，不跟随明暗主题。** 这不是偷懒：
+   - 它是品牌时刻（只有 1 秒），工作区才需要跟着环境光走；
+   - logo.svg 本来就是深墨底 + 金框 + 青绿微光，天生属于暗场，
+     浅底上它还是一块深墨，调性对不上，光晕也容易变成脏灰绿；
+   - Photoshop / Lightroom / DaVinci 的启动画面同样不随主题变。
+   切换主题时若连开场也翻一遍，那一下闪烁反而更难受。 */
 #splash {
+    --sp-bg: #0B1110;
+    --sp-ink: #EDF0EA;
+    --sp-dim: #838B84;
+    --sp-gold: #D7B77D;        /* 品牌金本色（logo.svg 里的 DCBA79 一档） */
+    --sp-track: rgba(255, 255, 255, .09);
+    --sp-halo: rgba(90, 217, 180, .135);
+    --sp-rim: rgba(255, 255, 255, .07);
     position: fixed; inset: 0; z-index: 90000;
     display: flex; align-items: center; justify-content: center;
-    background: var(--bg);
-    transition: opacity .18s ease;
+    overflow: hidden;
+    background: var(--sp-bg);
+    transition: opacity .34s ease;
 }
-.splash-box { text-align: center; user-select: none; }
+/* 背后那团光：径向渐变、无边界，缓慢呼吸。用 closest-side 让它自然收在圆里，
+   不会出现一圈硬边——启动页上最忌讳的就是"看得出这是一块 div"。 */
+.splash-glow {
+    position: absolute; left: 50%; top: 42%;
+    width: 840px; height: 840px; margin: -420px 0 0 -420px;
+    background: radial-gradient(closest-side, var(--sp-halo), transparent 72%);
+    pointer-events: none;
+    animation: splash-breathe 4.2s ease-in-out infinite;
+}
+.splash-box { position: relative; text-align: center; user-select: none; }
 .splash-mark {
-    width: 40px; height: 40px; margin: 0 auto 14px; border-radius: var(--r-m);
-    display: flex; align-items: center; justify-content: center;
-    color: var(--text-2);
-    background: var(--surface);
-    border: 1px solid var(--border);
+    position: relative;
+    width: 96px; height: 96px; margin: 0 auto 22px;
+    display: grid; place-items: center;
 }
-.splash-mark svg { width: 22px; height: 22px; }
+.splash-mark img {
+    width: 64px; height: 64px; display: block;
+    /* 深色底上图标本身也是深墨色，靠这层投影把它"托"出背景 */
+    filter: drop-shadow(0 14px 30px rgba(0, 0, 0, .40));
+    animation: splash-pop .62s cubic-bezier(.2, .9, .2, 1) both;
+}
+/* 图标自带的圆角矩形边界在深底上会消失，补一圈极淡的内描边把它框回来 */
+.splash-mark::after {
+    content: ''; position: absolute; inset: 16px; border-radius: 15px;
+    box-shadow: inset 0 0 0 1px var(--sp-rim);
+    pointer-events: none;
+}
 .splash-word {
-    font-size: var(--fs-15); font-weight: 600; letter-spacing: .12em; color: var(--text);
+    font-size: 19px; font-weight: 600;
+    /* letter-spacing 会在末尾多出一格，用等量 text-indent 抵掉，否则整行偏左 */
+    letter-spacing: .30em; text-indent: .30em;
+    color: var(--sp-ink);
+    animation: splash-rise .56s ease-out .06s both;
 }
-.splash-sub { font-size: var(--fs-9); letter-spacing: .18em; color: var(--text-3); margin-top: var(--sp-1); }
-.splash-progress { width: 120px; height: 2px; margin: 18px auto var(--sp-2); border-radius: 1px; background: var(--surface-2); overflow: hidden; }
-.splash-bar { height: 100%; width: 40%; background: var(--primary); animation: splash-slide 1s ease-in-out infinite; }
+.splash-sub {
+    margin-top: 8px; font-size: 9px; font-weight: 500;
+    letter-spacing: .46em; text-indent: .46em;
+    color: var(--sp-gold);
+    animation: splash-rise .56s ease-out .14s both;
+}
+.splash-progress {
+    width: 176px; height: 2px; margin: 28px auto 0;
+    border-radius: 2px; background: var(--sp-track); overflow: hidden;
+}
+/* 流光不是"进度条走 40%"，而是一段两端透明的金线循环扫过：
+   资源就绪是瞬时的，假装有进度反而会骗人，扫光只表示"还在动"。 */
+.splash-bar {
+    width: 46%; height: 100%; border-radius: 2px;
+    background: linear-gradient(90deg, transparent, var(--sp-gold), transparent);
+    animation: splash-slide 1.3s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+.splash-status {
+    margin-top: 16px; min-height: 15px;   /* 清空文案时不留一个塌掉的高度 */
+    font-size: 11px; letter-spacing: .05em; color: var(--sp-dim);
+    animation: splash-rise .56s ease-out .22s both;
+}
+.splash-foot {
+    position: absolute; left: 0; right: 0; bottom: 26px;
+    text-align: center; font-size: 10px; letter-spacing: .16em;
+    color: var(--sp-dim); opacity: .6;
+}
+@keyframes splash-pop {
+    from { opacity: 0; transform: scale(.86) translateY(8px); }
+    to { opacity: 1; transform: none; }
+}
+@keyframes splash-rise {
+    from { opacity: 0; transform: translateY(5px); }
+    to { opacity: 1; transform: none; }
+}
+@keyframes splash-breathe {
+    0%, 100% { opacity: .75; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.06); }
+}
 @keyframes splash-slide {
-    0% { transform: translateX(-110%); }
-    55%, 100% { transform: translateX(280%); }
+    0% { transform: translateX(-115%); }
+    55%, 100% { transform: translateX(285%); }
 }
-.splash-status { font-size: var(--fs-11); color: var(--text-3); }
 #splash.splash-hide { opacity: 0; pointer-events: none; }
+/* 交叉溶解：启动层淡出的同时主界面上浮，比"啪"地换一屏柔和得多 */
+#app.splash-in { animation: app-enter .48s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes app-enter {
+    from { opacity: 0; transform: translateY(7px) scale(.998); }
+    to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #splash, #splash *, #app.splash-in { animation: none !important; transition: none !important; }
+}
 /* 折叠时隐藏除标题外的一切子节点。
    原先只点名 .param-row/.hint-box/.pool-note，曲线组的 .curve-bar+canvas、
    混色器组的 #mixRows 都不在名单里 —— 标题能点、箭头会转，内容纹丝不动。 */

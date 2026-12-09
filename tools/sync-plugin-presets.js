@@ -40,7 +40,7 @@ const EXEMPT = {
         'photoFillColor', 'fillLayerPhotoBlur', 'overlayGroupRank', 'buildOverlayDrawList',
         'exifStateFor', 'drawStickerItem', 'drawLogoItem', 'drawOrderedUserElements',
         'collageTemplateOf', 'collageRectsOf', 'collageTemplateList', 'flowTextDigits',
-        'flowCanvasRatio', 'flowColsOf', 'buildFlowRects', 'drawFlowYearGlyph',
+        'flowCanvasRatio', 'flowColsOf', 'buildFlowRects', 'drawFlowYearGlyph', 'flowStemLength',
         'drawCollageBorder', 'puzzleProxyEdgeOf', 'srcPxW', 'srcPxH', 'puzzleProxyOf',
         'sw2', 'sh2', 'prewarmPuzzleProxies', '_pzBlurTmpOf'
     ],

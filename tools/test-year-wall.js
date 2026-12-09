@@ -78,7 +78,7 @@ app.whenReady().then(async () => {
                  rects: (A.template.puzzle.flowRects||[]).length,
                  hint: document.getElementById('wallHint').textContent };
     })()`);
-    check(setup.uiYear === setup.year && setup.disabled, 'UI 年份自动填当前年且只读', JSON.stringify(setup));
+    check(setup.uiYear === setup.year && !setup.disabled, 'UI 年份自动填当前年，输入框仍可直接编辑', JSON.stringify(setup));
     check(setup.rects === 12, '12 张（≥8）也能铺墙', String(setup.rects));
     check(/×\s*\d+\s*列/.test(setup.hint), '提示里带实际列数', setup.hint);
 
@@ -94,7 +94,7 @@ app.whenReady().then(async () => {
 
     const edited = await exec(`(() => {
         const A = window.App, pk = A.template.puzzle;
-        A.setWallAutoYear(false);
+        // 不先取消勾选，直接手填：这才是用户真实的动作路径
         A.setWallYear('1999');
         A.setWallPos('bottom');
         A.setWallOpacity(55);
@@ -106,10 +106,11 @@ app.whenReady().then(async () => {
         return { text:y.text, auto:y.auto, pos:y.pos, opacity:y.opacity, outline:y.outline,
                  from:y.from, to:y.to, colsMode:pk.colsMode,
                  uiYear:document.getElementById('tfWallYear').value,
-                 disabled:document.getElementById('tfWallYear').disabled };
+                 disabled:document.getElementById('tfWallYear').disabled,
+                 autoChecked:document.getElementById('chkWallAuto').checked };
     })()`);
-    check(edited.text === '1999' && edited.auto === 0 && !edited.disabled,
-        '取消跟随今年后可手填年份', JSON.stringify(edited));
+    check(edited.text === '1999' && edited.auto === 0 && !edited.disabled && !edited.autoChecked,
+        '直接手填年份即自动取消跟随（不必先点勾选框）', JSON.stringify(edited));
     check(edited.pos === 'bottom' && edited.opacity === 55 && edited.outline === 1,
         '位置 / 不透明度 / 只描边写入模板', JSON.stringify(edited));
     check(edited.from === '#123456' && edited.to === '#abcdef' && edited.colsMode === 'custom',
@@ -123,8 +124,17 @@ app.whenReady().then(async () => {
                  ui:document.getElementById('tfWallYear').value,
                  disabled:document.getElementById('tfWallYear').disabled };
     })()`);
-    check(restored.text === restored.year && restored.auto === 1 && restored.disabled,
-        '重新跟随今年恢复当前年', JSON.stringify(restored));
+    check(restored.text === restored.year && restored.auto === 1 && !restored.disabled,
+        '重新跟随今年恢复当前年，输入框依然可直接编辑', JSON.stringify(restored));
+
+    // 七段数字的 7 没有下横：竖笔必须落到字底，否则比 2/0 矮整整一笔画，
+    // 手机小屏上就成了"最后一个数字显示不全"。直接测引擎里那条长度公式。
+    const glyph = await exec(`(() => {
+        const f = window.__flowStemLength;
+        return f ? { withBar: f(true, 100, 20), noBar: f(false, 100, 20), full: 100 } : null;
+    })()`);
+    check(glyph && glyph.noBar === 80 && glyph.withBar === 60,
+        '7 这类无下横数字的竖笔落到字底（不再矮一截）', JSON.stringify(glyph));
 
     // 墙入口：点「年度照片墙」卡片应关墙并自动进拼图页签。
     // 此前只把 puzzle 写进模板、不切页签，用户回到画布页看到的还是单张图，表现就是"点了没反应"。

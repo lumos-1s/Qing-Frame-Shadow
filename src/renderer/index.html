@@ -8,21 +8,19 @@
     <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-    <!-- ═══ 启动页面 ═══ -->
+    <!-- ═══ 启动页面 ═══
+         用真实的品牌图标（logo.svg）开场，而不是手画的线框：
+         深墨底 + 金色相框 + 一点青绿微光，是这款软件唯一能被认出来的视觉资产。 -->
     <div id="splash" role="status" aria-live="polite">
+        <div class="splash-glow" aria-hidden="true"></div>
         <div class="splash-box">
-            <div class="splash-mark">
-                <svg width="30" height="30" viewBox="0 0 64 64" fill="none">
-                    <rect x="9" y="12" width="46" height="40" rx="5" stroke="currentColor" stroke-width="5"/>
-                    <line x1="36" y1="17" x2="36" y2="47" stroke="currentColor" stroke-width="3.5" opacity=".8"/>
-                    <line x1="36" y1="32" x2="51" y2="32" stroke="currentColor" stroke-width="3.5" opacity=".8"/>
-                </svg>
-            </div>
+            <div class="splash-mark"><img src="logo.svg" alt="" width="56" height="56" draggable="false"></div>
             <div class="splash-word">清框影</div>
             <div class="splash-sub">QINGFRAME</div>
             <div class="splash-progress"><div class="splash-bar"></div></div>
             <div id="splashStatus" class="splash-status">正在启动…</div>
         </div>
+        <div class="splash-foot"><span id="splashVer"></span></div>
     </div>
 
     <div id="app">
@@ -1318,7 +1316,7 @@
                         <div class="param-group" id="wallParamGroup" hidden>
                             <div class="pg-title collapsible">年度照片墙</div>
                             <div class="param-row chk-row"><label>跟随今年</label><input type="checkbox" id="chkWallAuto" class="ctl-chk" checked title="跨年后自动更新为当前年份；取消后可手填任意四位数字" /></div>
-                            <div class="param-row"><label>年份数字</label><input type="text" id="tfWallYear" class="ctl-tx" value="2026" maxlength="4" placeholder="四位数字" disabled /></div>
+                            <div class="param-row"><label>年份数字</label><input type="text" id="tfWallYear" class="ctl-tx" value="2026" maxlength="4" placeholder="四位数字" title="直接输入四位数字即可修改；输入后会自动取消「跟随今年」" /></div>
                             <div class="param-row"><label>数字占宽</label><input type="range" id="slWallSize" class="ctl-rng" min="50" max="85" step="1" value="80" /><span class="pval" id="lblWallSize">80%</span></div>
                             <div class="param-row"><label>位置</label><select id="selWallPos" class="ctl-sel"><option value="top">靠上</option><option value="middle" selected>居中</option><option value="bottom">靠下</option></select></div>
                             <div class="param-row"><label>不透明度</label><input type="range" id="slWallOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" /><span class="pval" id="lblWallOpacity">100%</span></div>

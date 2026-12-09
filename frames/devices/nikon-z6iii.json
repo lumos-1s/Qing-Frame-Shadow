@@ -1,0 +1,90 @@
+{
+ "templateName": "机型卡片 · NIKON Z6 III",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.072,
+   "text": "NIKON Z6 III",
+   "size": 0.022,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.22,
+   "maxW": 0.86,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.1,
+   "x2": 0.78,
+   "y2": 0.1,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2089,
+   "y": 0.252,
+   "w": 0.3832,
+   "h": 0.2149,
+   "radius": 0.003,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2089,
+   "y": 0.252,
+   "w": 0.3832,
+   "h": 0.2149,
+   "radius": 0.003,
+   "fill": "#000000",
+   "fillOpacity": 0.12
+  },
+  {
+   "type": "image",
+   "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI5MDAiIGhlaWdodD0iNjAwIiB2aWV3Qm94PSIwIDAgOTAwIDYwMCI+CiAgPGRlZnM+CiAgICA8bWFzayBpZD0iaG9sZSI+CiAgICAgIDxyZWN0IHdpZHRoPSI5MDAiIGhlaWdodD0iNjAwIiBmaWxsPSIjZmZmIi8+CiAgICAgIDxyZWN0IHg9Ijk2IiB5PSIxMDQiIHdpZHRoPSI0NjYiIGhlaWdodD0iMzkyIiByeD0iMTIiIGZpbGw9IiMwMDAiLz4KICAgIDwvbWFzaz4KICA8L2RlZnM+CiAgPHJlY3QgeD0iMzUyIiB5PSIwIiB3aWR0aD0iMTk2IiBoZWlnaHQ9IjQ2IiByeD0iMTAiIGZpbGw9IiMxNzFCMUEiLz4KICA8cmVjdCB4PSI0MDQiIHk9Ii04IiB3aWR0aD0iOTIiIGhlaWdodD0iMTUiIHJ4PSI0IiBmaWxsPSIjMTAxNDEzIi8+CiAgPHJlY3QgeD0iNDAiIHk9IjM4IiB3aWR0aD0iODIwIiBoZWlnaHQ9IjUyNCIgcng9IjMwIiBmaWxsPSIjMjYyQzI5IiBtYXNrPSJ1cmwoI2hvbGUpIi8+CiAgPHJlY3QgeD0iNDAiIHk9IjM4IiB3aWR0aD0iODIwIiBoZWlnaHQ9IjUyNCIgcng9IjMwIiBmaWxsPSJub25lIiBzdHJva2U9IiM0NTRENDgiIHN0cm9rZS13aWR0aD0iMiIgbWFzaz0idXJsKCNob2xlKSIvPgogIDxwYXRoIGQ9Ik00MCA5MiBoODIwIiBzdHJva2U9IiM0NTRENDgiIHN0cm9rZS13aWR0aD0iMiIgb3BhY2l0eT0iLjU1IiBtYXNrPSJ1cmwoI2hvbGUpIi8+CiAgPHJlY3QgeD0iOTYiIHk9IjEwNCIgd2lkdGg9IjQ2NiIgaGVpZ2h0PSIzOTIiIHJ4PSIxMiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMEEwRTBEIiBzdHJva2Utd2lkdGg9IjgiLz4KICA8ZyBmaWxsPSIjMzMzQTM2Ij4KICAgIDxyZWN0IHg9IjU5MCIgeT0iMTA4IiB3aWR0aD0iMTg2IiBoZWlnaHQ9IjExMiIgcng9IjEyIi8+CiAgICA8cmVjdCB4PSI1OTAiIHk9IjI0NCIgd2lkdGg9IjE4NiIgaGVpZ2h0PSI1NCIgcng9IjkiLz4KICAgIDxyZWN0IHg9IjU5MCIgeT0iMzEyIiB3aWR0aD0iMTg2IiBoZWlnaHQ9IjU0IiByeD0iOSIvPgogIDwvZz4KICA8ZyBmaWxsPSIjMUQyMjIwIj4KICAgIDxyZWN0IHg9IjYwNCIgeT0iMTIwIiB3aWR0aD0iMTU4IiBoZWlnaHQ9Ijg4IiByeD0iOCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjNEE1MzRFIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogICAgPGNpcmNsZSBjeD0iNjgzIiBjeT0iMTY0IiByPSIyNiIgZmlsbD0iIzIwMjUyMzAwIiBzdHJva2U9IiM0QTUzNEUiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgICA8cGF0aCBkPSJNNjU3IDE2NCBoNTIiIHN0cm9rZT0iIzRBNTM0RSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KICAgIDxwYXRoIGQ9Ik02ODMgMTM4IHY1MiIgc3Ryb2tlPSIjNEE1MzRFIiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDwvZz4KICA8Y2lyY2xlIGN4PSI2ODMiIGN5PSI0MjAiIHI9IjM0IiBmaWxsPSIjMkUzNTMxIiBzdHJva2U9IiM0QTUzNEUiIHN0cm9rZS13aWR0aD0iMiIvPgogIDxjaXJjbGUgY3g9IjY4MyIgY3k9IjQyMCIgcj0iMTUiIGZpbGw9IiMyMzI5MjciLz4KICA8ZyBmaWxsPSIjM0E0MjNEIj4KICAgIDxyZWN0IHg9IjYwMCIgeT0iNDgwIiB3aWR0aD0iNjYiIGhlaWdodD0iMTIiIHJ4PSI2Ii8+CiAgICA8cmVjdCB4PSI2ODQiIHk9IjQ4MCIgd2lkdGg9IjQyIiBoZWlnaHQ9IjEyIiByeD0iNiIvPgogICAgPHJlY3QgeD0iNjAwIiB5PSI1MTAiIHdpZHRoPSI0MiIgaGVpZ2h0PSIxMiIgcng9IjYiLz4KICA8L2c+CiAgPGcgc3Ryb2tlPSIjM0E0MjNEIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgb3BhY2l0eT0iLjgiPgogICAgPHBhdGggZD0iTTc5MCAxMjggdjc2IE04MDYgMTI4IHY3NiBNODIyIDEyOCB2NzYiLz4KICA8L2c+CiAgPHBhdGggZD0iTTYwIDYwIGgyNDAiIHN0cm9rZT0iIzRBNTM0RSIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIG9wYWNpdHk9Ii43Ii8+Cjwvc3ZnPgo=",
+   "x": 0.13,
+   "y": 0.195,
+   "w": 0.74,
+   "h": 0.3289
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.648,
+   "text": "f/4.5 · 1/160 s · ISO 100",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.676,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1
+  }
+ ]
+}

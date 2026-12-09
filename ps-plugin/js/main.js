@@ -7,7 +7,7 @@
     const cs = (typeof CSInterface === 'function') ? new CSInterface() : null;
     // 面板角落显示的版本号，和 package.json 的版本保持一致；排障时先看这一行，
     // 省掉「你重启 PS 了吗 / 装的是哪版」的来回确认。
-    const QF_VERSION = '0.1.32';
+    const QF_VERSION = '0.1.33';
     const cepFs = (typeof cep !== 'undefined' && cep.fs) ? cep.fs : null;
     const logEl = document.getElementById('log');
     const presetSel = document.getElementById('preset');

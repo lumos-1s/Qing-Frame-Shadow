@@ -933,8 +933,16 @@ window.App = Object.assign(window.App || {}, {
             const auto = year.auto !== 0;
             if ($('chkWallAuto')) $('chkWallAuto').checked = auto;
             if ($('tfWallYear')) {
-                $('tfWallYear').value = year.text || String(new Date().getFullYear());
-                $('tfWallYear').disabled = auto;
+                const el = $('tfWallYear');
+                const val = year.text || String(new Date().getFullYear());
+                // 输入框永远可编辑：以前 auto 时直接 disabled，用户想改年份却要先猜到
+                // "得先取消勾选"，界面上又不说，表现就是"数字不能手动修改"。
+                // 现在随手一敲就会在 setWallYear 里自动取消跟随，勾选框只是个自动填充开关。
+                // 只在值真的变了才写回，否则逐字输入时光标会被重置到末尾。
+                if (el.value !== val) el.value = val;
+                el.title = auto
+                    ? '当前跟随今年；直接输入任意四位数字会自动取消跟随'
+                    : '输入四位数字即可修改年份';
             }
             if ($('slWallSize')) {
                 const pct = Math.max(50, Math.min(85, Math.round((year.width || 0.8) * 100)));

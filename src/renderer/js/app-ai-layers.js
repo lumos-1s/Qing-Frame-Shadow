@@ -494,6 +494,17 @@
         }
     }
 
+    // 预加载 image 层（PNG / SVG 素材）。边框里的机身图是异步的，同步 render 会漏掉首帧，
+    // 表现就是「套用后卡片空白，动一下参数机身才出现」。渲染入口先 await 这里再画。
+    function preloadImages(layers, cb) {
+        const arr = (Array.isArray(layers) ? layers : []).filter((l) => l && l.type === 'image' && l.src);
+        let left = arr.length;
+        if (!left) { if (cb) cb(); return; }
+        arr.forEach((l) => {
+            loadImage(l.src, () => { left -= 1; if (left === 0 && cb) cb(); });
+        });
+    }
+
     function findPhotoIndex(layers) {
         const arr = Array.isArray(layers) ? layers : [];
         for (let i = 0; i < arr.length; i++) {
@@ -534,8 +545,19 @@
         };
     }
 
-    // 画布尺寸：让 photo 槽位的像素比例 = 照片比例（照片不被拉伸），
+    // 画布尺寸：默认让 photo 槽位的像素比例 = 照片比例（照片不被拉伸），
     // 再用 maxEdge / maxBase 限制预览/基准分辨率。
+    //
+    // opts.canvasRatio（"2:3"）是「海报型」边框的逃生口：相机卡片这类构图里照片只占
+    // 画面中间一小块屏幕，若还按槽位反推，画布会跟着照片长宽比乱跳——竖图就成了方卡。
+    // 给了固定比例就以它为准，槽位仍按自身 x/y/w/h 定位，照片 cover 进去。
+    function parseCanvasRatio(v) {
+        const m = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(String(v == null ? '' : v));
+        if (!m) return 0;
+        const a = Number(m[1]), b = Number(m[2]);
+        return (a > 0 && b > 0) ? a / b : 0;
+    }
+
     function computeFrameSize(photoW, photoH, layers, opts) {
         const arr = Array.isArray(layers) ? layers : [];
         const pi = findPhotoIndex(arr);
@@ -543,7 +565,13 @@
         const nw = Math.max(1, Number(photoW) || 1);
         const nh = Math.max(1, Number(photoH) || 1);
         let W = nw / slot.w;
-        let H = W * (slot.w / slot.h) * (nh / nw);
+        let H;
+        const ratio = parseCanvasRatio(opts && opts.canvasRatio);
+        if (ratio) {
+            H = W / ratio;
+        } else {
+            H = W * (slot.w / slot.h) * (nh / nw);
+        }
         if (!Number.isFinite(W) || W <= 0) W = 1000;
         if (!Number.isFinite(H) || H <= 0) H = W * (nh / nw);
         const rawCap = Number((opts && (opts.maxEdge || opts.maxBase)) || 0);
@@ -608,7 +636,7 @@
 
     return {
         TYPES, normalize, withAlpha, drawLayer, drawText, textLayout, render, loadImage,
-        findPhotoIndex, fallbackPhotoIndex, photoSlot, computeFrameSize, drawPhoto, renderToCanvas,
+        findPhotoIndex, fallbackPhotoIndex, photoSlot, computeFrameSize, drawPhoto, renderToCanvas, parseCanvasRatio, preloadImages,
         layerBounds, hitTest, layerCenter, moveLayer, setLayerCenter, scaleLayer
     };
 });

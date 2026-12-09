@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600" viewBox="0 0 900 600">
+  <defs>
+    <mask id="hole">
+      <rect width="900" height="600" fill="#fff"/>
+      <rect x="96" y="104" width="466" height="392" rx="12" fill="#000"/>
+    </mask>
+  </defs>
+  <rect x="352" y="0" width="196" height="46" rx="10" fill="#171B1A"/>
+  <rect x="404" y="-8" width="92" height="15" rx="4" fill="#101413"/>
+  <rect x="40" y="38" width="820" height="524" rx="30" fill="#262C29" mask="url(#hole)"/>
+  <rect x="40" y="38" width="820" height="524" rx="30" fill="none" stroke="#454D48" stroke-width="2" mask="url(#hole)"/>
+  <path d="M40 92 h820" stroke="#454D48" stroke-width="2" opacity=".55" mask="url(#hole)"/>
+  <rect x="96" y="104" width="466" height="392" rx="12" fill="none" stroke="#0A0E0D" stroke-width="8"/>
+  <g fill="#333A36">
+    <rect x="590" y="108" width="186" height="112" rx="12"/>
+    <rect x="590" y="244" width="186" height="54" rx="9"/>
+    <rect x="590" y="312" width="186" height="54" rx="9"/>
+  </g>
+  <g fill="#1D2220">
+    <rect x="604" y="120" width="158" height="88" rx="8" fill="none" stroke="#4A534E" stroke-width="1.5"/>
+    <circle cx="683" cy="164" r="26" fill="#20252300" stroke="#4A534E" stroke-width="1.5"/>
+    <path d="M657 164 h52" stroke="#4A534E" stroke-width="1.5"/>
+    <path d="M683 138 v52" stroke="#4A534E" stroke-width="1.5"/>
+  </g>
+  <circle cx="683" cy="420" r="34" fill="#2E3531" stroke="#4A534E" stroke-width="2"/>
+  <circle cx="683" cy="420" r="15" fill="#232927"/>
+  <g fill="#3A423D">
+    <rect x="600" y="480" width="66" height="12" rx="6"/>
+    <rect x="684" y="480" width="42" height="12" rx="6"/>
+    <rect x="600" y="510" width="42" height="12" rx="6"/>
+  </g>
+  <g stroke="#3A423D" stroke-width="3" stroke-linecap="round" opacity=".8">
+    <path d="M790 128 v76 M806 128 v76 M822 128 v76"/>
+  </g>
+  <path d="M60 60 h240" stroke="#4A534E" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+</svg>
