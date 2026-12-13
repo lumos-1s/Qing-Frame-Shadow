@@ -213,7 +213,7 @@ function _renderToCanvasInner(app, compare) {
     renderTemplateStyle(app);
 }
 
-function setupCanvas(app, canvasW, canvasH) {
+function setupCanvas(app, canvasW, canvasH, opts) {
     const canvas = app.dom.canvas;
     const displayMax = (typeof app.displayMax === 'number' && app.displayMax > 0) ? app.displayMax : 1800;
     // 高分屏(Windows 缩放等 DPR>1)下把后备缓冲区按 devicePixelRatio 放大,避免文字/照片被浏览器放大而发虚
@@ -242,11 +242,42 @@ function setupCanvas(app, canvasW, canvasH) {
     // 绝不能改成压 displayMax：那会连 CSS 尺寸一起变小，用户看到的是「一拖整幅画面缩一圈」。
     let scale = uiScale * dpr;
     const backingCap = (typeof app._backingCap === 'number' && app._backingCap > 0) ? app._backingCap : 0;
-    if (backingCap && scale * Math.max(canvasW, canvasH) > backingCap) {
-        scale = backingCap / Math.max(canvasW, canvasH);
+    // 调用方给的本帧上限（拼图预览用）：只影响这一次绘制的后备像素，不写回 app 状态，
+    // 所以导出(noSelection)永远不会被它降清。见 renderPuzzle 里的 PUZZLE_PREVIEW_EDGE。
+    const localCap = (opts && typeof opts.maxEdge === 'number' && opts.maxEdge > 0) ? opts.maxEdge : 0;
+    const effCap = (backingCap && localCap) ? Math.min(backingCap, localCap) : (backingCap || localCap);
+    if (effCap && scale * Math.max(canvasW, canvasH) > effCap) {
+        scale = effCap / Math.max(canvasW, canvasH);
     }
-    canvas.width = Math.max(1, Math.round(canvasW * scale));
-    canvas.height = Math.max(1, Math.round(canvasH * scale));
+    // 真实显示尺寸封顶：displayMax 是拿「基准坐标」定的，不代表窗口里真放得下。
+    // 4000px 照片 → displayMax 1800 → DPR 2 → 3600×2700 后备，而画布在窗口里
+    // 可能只占 1000px 宽 —— 等于每帧多算 9 倍像素。实测单图页每帧 23.3ms，
+    // 比拼图 72 格（27ms）还慢，却看不出任何画质收益（多出来的像素全被浏览器缩掉了）。
+    // 按 CSS 显示尺寸 × dpr 封顶，留 15% 余量给缩放动画，避免拖动 zoom 时边缘发虚。
+    // 导出（exportScale）与预设墙缩略图（noSelection）不走这条。
+    const exporting = (typeof app.exportScale === 'number' && app.exportScale > 0) || app.uiDprOverride === 1;
+    if (!exporting && !(opts && opts.noShrink) && canvas.style && canvas.style.width) {
+        const cssW = canvas.clientWidth || 0, cssH = canvas.clientHeight || 0;
+        const showMax = Math.max(cssW, cssH);
+        if (showMax > 1) {
+            // 显示尺寸乘 dpr 再留一点余量：正好等于显示像素时，窗口缩放/DPR 变化会立刻发虚
+            const wantMax = showMax * dpr * 1.15;
+            if (scale * Math.max(canvasW, canvasH) > wantMax) {
+                scale = wantMax / Math.max(canvasW, canvasH);
+            }
+        }
+    }
+    // 尺寸没变就别再赋一次 width/height —— 规范上这会重建整块后备缓冲（分配 + 清零），
+    // 1600×900 每帧白扔一次分配，拖动滑块时就是持续的内存抖动。
+    // 不重建时上一帧内容还在，所以下面照样 clearRect；顺带把可能被上个渲染路径改过的
+    // 状态手动复位的，效果等同重建（重建唯一的好处就是"状态归零"）。
+    const needW = Math.max(1, Math.round(canvasW * scale));
+    const needH = Math.max(1, Math.round(canvasH * scale));
+    const sameSize = canvas.width === needW && canvas.height === needH;
+    if (!sameSize) {
+        canvas.width = needW;
+        canvas.height = needH;
+    }
     // 逻辑显示尺寸(CSS 像素),供 applyZoomStyle 使用(与后备缓冲解耦,不会因 DPR 放得更大)
     canvas._logW = Math.max(1, Math.round(canvasW * displayScale));
     canvas._logH = Math.max(1, Math.round(canvasH * displayScale));
@@ -258,6 +289,22 @@ function setupCanvas(app, canvasW, canvasH) {
     app._canvasBaseH = canvasH;
     const ctx = canvas.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (sameSize) {
+        // 重建会把这些一起归零，不重建就得自己来，否则阴影/滤镜会从上一帧漏过来
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.filter = 'none';
+        ctx.shadowBlur = 0;
+        ctx.shadowColor = 'rgba(0,0,0,0)';
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.imageSmoothingEnabled = true;
+        ctx.lineWidth = 1;
+        ctx.lineCap = 'butt';
+        ctx.lineJoin = 'miter';
+        ctx.textAlign = 'start';
+        ctx.textBaseline = 'alphabetic';
+    }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
     ctx.scale(scale, scale);
@@ -356,9 +403,8 @@ function renderTemplateStyle(app) {
     const stripTop = image.el ? ((pm.marginTop || 0) + (pusableH - pih) / 2 + (pm.imgOffsetY || 0) + pih) * scl : ch;
     // Logo/贴纸/文字/装饰仅允许出现在“加边框后的成品图片”范围内:圆角卡片时剪辑到卡片轮廓
     const cardClip = beginCardClip(ctx, template, cw, ch);
-    drawDecoration(ctx, template.decorConfig || {}, cw, ch, image, template, stripTop, textScl);
+    drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl, stripTop });
     drawDraftText(ctx, template, cw, ch, textScl);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
     if (cardClip) ctx.restore();
 
     app.applyZoomStyle();
@@ -366,6 +412,58 @@ function renderTemplateStyle(app) {
 
 // 图层圆角:cornerConfig 供边框(图层/描边)独立于照片圆角自由调整
 // ── AI 自由图层样式 ──
+// 画布底效果（对齐 lumofolio「画布材质」）：在 AI 图层管线的白底之上、图层之下绘制。
+// template.canvasColor = '#RRGGBB'   画布颜色（umolofolio「画布颜色」色板）
+// template.canvasBg = { mode: 'solid'|'blur'|'texture'|'image', texture: <内置纹理名|dataUrl>,
+//                       src: <自定义背景图 dataUrl>, opacity: 0-100, scale: 10-300 }
+// 任何字段缺失 / mode 为 solid 时保持纯底色，旧工程与现有预设渲染逐像素不变。
+// 画布底是否接管底色（接管后机型首层那张铺满的米色 rect 要让位）
+function canvasBgActive(template) {
+    if (!template) return false;
+    const color = typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '';
+    const bg = template.canvasBg;
+    const mode = bg && bg.mode;
+    return !!color || !!(mode && mode !== 'solid');
+}
+
+function drawCanvasBackground(ctx, template, img, cw, ch) {
+    const bg = template && template.canvasBg;
+    const mode = bg && bg.mode;
+    if (!mode || mode === 'solid') return;
+    const alpha = clamp((bg.opacity != null ? bg.opacity : 100) / 100, 0, 1);
+    const scale = Math.max(0.1, (bg.scale != null ? bg.scale : 100) / 100);
+    ctx.save();
+    if (mode === 'image') {
+        // 自定义背景图：整张图 cover 铺满，不平铺（与「画布材质」区分）
+        const bmp = getElementBitmap(bg.src || bg.texture);
+        if (bmp && bmp.complete && bmp.naturalWidth && bmp.naturalHeight) {
+            const s = Math.max(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
+            const dw = bmp.naturalWidth * s, dh = bmp.naturalHeight * s;
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(bmp, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+        }
+    } else if (mode === 'blur') {
+        // 照片放大铺满 + 高斯模糊当底纸；外扩 3 倍半径避免角部采样到边缘透出底色
+        const radius = Math.max(1, Math.round((bg.opacity != null ? bg.opacity : 100) / 100 * 28 + 6));
+        const pad = Math.ceil(radius * 3);
+        ctx.filter = `blur(${radius}px)`;
+        if (img) ctx.drawImage(img, -pad, -pad, cw + pad * 2, ch + pad * 2);
+        ctx.filter = 'none';
+    } else if (mode === 'texture') {
+        const tex = getElementBitmap(bg.texture) || getTexture(bg.texture);
+        if (tex && tex.complete && tex.naturalWidth) {
+            const pattern = ctx.createPattern(tex, 'repeat');
+            if (pattern) {
+                pattern.setTransform(new DOMMatrix().scale(scale));
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = pattern;
+                ctx.fillRect(0, 0, cw, ch);
+            }
+        }
+    }
+    ctx.restore();
+}
+
 // layers 的顺序就是 z 序：photo 之前是背景，photo 之后是前景。
 // 画布尺寸按 photo 槽位比例与照片比例计算，照片 cover/contain 进槽位，不拉伸。
 function renderAiLayerStyle(app) {
@@ -380,31 +478,63 @@ function renderAiLayerStyle(app) {
     const nh = img.naturalHeight || img.height || 0;
     if (!nw || !nh) { renderPlaceholder(app, '#ffffff'); return; }
 
-    const size = window.AiLayers.computeFrameSize(nw, nh, layers, { maxBase: 6000 });
+    // 横向传播 canvasRatio：机型卡片这类海报要固定 2:3，而不是由照片槽反推
+    const size = window.AiLayers.computeFrameSize(nw, nh, layers, {
+        maxBase: 6000,
+        canvasRatio: template.canvasRatio
+    });
     const canvasW = size.W, canvasH = size.H;
     const slot = size.slot;
     const ctx = setupCanvas(app, canvasW, canvasH);
 
-    // 白底/自定义底：AI 的背景层可以完整覆盖它
-    ctx.fillStyle = typeof template.aiBackground === 'string' ? template.aiBackground : '#ffffff';
+    // 机型卡片是「自己带纸底的海报」，画布底纸（底色 / 背景模糊 / 画布材质）不参与：
+    // 一是机型模板的首层就是那张铺满的米色纸，底纸效果只会在屏幕洞边上透出来；
+    // 二是旧工程里遗留的 canvasBg.mode='blur'（已下线）会把整张卡片变成虚化的照片，
+    // 屏幕洞和照片一旦差几像素，缝里露出的就是虚化照片——用户看到的就是「屏幕边上一条脏带」。
+    const isDeviceCard = !!(template.device && template.device.id);
+    // 白底/自定义底：AI 的背景层可以完整覆盖它；画布颜色优先
+    const cColor = isDeviceCard ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
+    ctx.fillStyle = cColor || (typeof template.aiBackground === 'string' ? template.aiBackground : '#ffffff');
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    const pi = size.photoIndex >= 0 ? size.photoIndex : window.AiLayers.fallbackPhotoIndex(layers);
+    // 画布底效果（背景模糊 / 画布材质）：铺在底色之上、图层之下
+    if (!isDeviceCard) drawCanvasBackground(ctx, template, img, canvasW, canvasH);
+
+    // 一张卡片可能有多个照片槽：上下拼图就是「屏幕缩略图 + 下方原图」各一次。
+    // 所以不能只切一段，按图层顺序逐段渲染，遇到 photo 就画照片。
+    const photoIdxs = window.AiLayers.findPhotoIndexes
+        ? window.AiLayers.findPhotoIndexes(layers)
+        : [size.photoIndex >= 0 ? size.photoIndex : window.AiLayers.fallbackPhotoIndex(layers)];
     // 拖动 AI 图层时把该层从这一帧里摘掉，得到「不含被拖元素」的静态背景，
     // 交给 app-render 的拖拽快通道缓存（和用户元素的 _skipUserEl 同一思路）。
     const skip = app._skipAiLayer;
-    const bgLayers = layers.slice(0, pi).filter((l) => l !== skip);
-    const fgLayers = layers.slice(pi + 1).filter((l) => l !== skip);
-    window.AiLayers.render(ctx, bgLayers, canvasW, canvasH, () => {});
-
-    // 照片槽位（这是唯一绘制照片的地方）
-    window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, slot);
+    // 画布底 / 画布颜色接管底色时，跳过机型首层那张铺满的 rect，否则它会盖住效果。
+    // 机型卡片例外：纸底就是它的设计，不能被底纸效果换掉（见上面的 isDeviceCard）。
+    // 只在绘制段里过滤，不动 layers 数组，避免打乱 photoIdxs。
+    const skipBase = canvasBgActive(template) && !isDeviceCard;
+    const keep = (l) => l !== skip && !(
+        skipBase && l && l.type === 'rect' && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1
+    );
+    // 机身 PNG/SVG 首帧还没加载完：加载完要求重绘一次（AiLayers 内部只通知一次，不会成环）
+    const onAssetReady = () => { if (app.scheduleRender) app.scheduleRender(); };
+    let cursor = 0;
+    for (const pIdx of photoIdxs) {
+        const seg = layers.slice(cursor, pIdx).filter(keep);
+        window.AiLayers.render(ctx, seg, canvasW, canvasH, onAssetReady);
+        const pl = layers[pIdx];
+        if (pl !== skip) window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(pl));
+        cursor = pIdx + 1;
+    }
+    const tailLayers = layers.slice(cursor).filter(keep);
+    // 第一个照片槽仍是「主槽」：拖照片改取景、蒙版定位都认它（照片已在上面那段画过，别重画）
+    // 当前这一帧的 photo 槽（含可移动余量），拖照片改取景时要用
+    app._photoSlot = slot;
     app._photoRect = {
         x: slot.x * canvasW, y: slot.y * canvasH,
         w: slot.w * canvasW, h: slot.h * canvasH
     };
 
-    window.AiLayers.render(ctx, fgLayers, canvasW, canvasH, () => {});
+    window.AiLayers.render(ctx, tailLayers, canvasW, canvasH, onAssetReady);
 
     // 全局光影（模板可选；AI 模板默认没有）
     applyGlobalLight(ctx, template.lightEffect, canvasW, canvasH);
@@ -424,9 +554,8 @@ function renderAiLayerStyle(app) {
     const textScl = (app.dom.canvas._logW > 1) ? cw / app.dom.canvas._logW : 1;
     const stripTop = (slot.y + slot.h) * canvasH * scl;
     const cardClip = beginCardClip(ctx, template, cw, ch);
-    drawDecoration(ctx, template.decorConfig || {}, cw, ch, image, template, stripTop, textScl);
+    drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl, stripTop });
     drawDraftText(ctx, template, cw, ch, textScl);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
     if (cardClip) ctx.restore();
 
     app.applyZoomStyle();
@@ -463,8 +592,13 @@ function drawSingleLayer(ctx, layer, cw, ch, margin) {
 
     const corners = layerCornerRadii(layer, bw, bh);
     const fill = layer.fillConfig || {};
-    applyFill(ctx, fill, bx, by, bw, bh);
-    fillLayerRect(ctx, bx, by, bw, bh, corners);
+    if ((fill.fillType || 'solid') === 'blur') {
+        // 模糊底要画图，不能只设 fillStyle
+        fillLayerPhotoBlur(ctx, fill, bx, by, bw, bh, corners);
+    } else {
+        applyFill(ctx, fill, bx, by, bw, bh);
+        fillLayerRect(ctx, bx, by, bw, bh, corners);
+    }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
 
@@ -516,8 +650,57 @@ function applyFill(ctx, fill, x, y, w, h) {
     const type = fill.fillType || 'solid';
     if (type === 'gradient') { applyGradient(ctx, fill, x, y, w, h); return; }
     if (type === 'transparent') { ctx.fillStyle = 'rgba(0,0,0,0)'; return; }
+    // 照片配色：整张缩到 1×1 取平均色，当作能代表画面的底色
+    if (type === 'photo') {
+        const app = (typeof window !== 'undefined') ? window.App : null;
+        const img = app && app.image && app.image.el;
+        ctx.fillStyle = photoFillColor(img, rgba(parseColor(fill.fillHex, fill.fillOpacity)));
+        return;
+    }
     if (type === 'texture' && fill.textureSrc && setTextureFill(ctx, fill, x, y, w, h)) return;
     ctx.fillStyle = rgba(parseColor(fill.fillHex, fill.fillOpacity));
+}
+
+// 每张照片只算一次平均色（WeakMap 以图片元素为键，换照片自动失效）
+const PHOTO_FILL_CACHE = new WeakMap();
+function photoFillColor(img, fallback) {
+    if (!img || !img.naturalWidth) return fallback || '#ffffff';
+    if (PHOTO_FILL_CACHE.has(img)) return PHOTO_FILL_CACHE.get(img);
+    let col = fallback || '#ffffff';
+    try {
+        const c = document.createElement('canvas');
+        c.width = 1; c.height = 1;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img, 0, 0, 1, 1);
+        const d = g.getImageData(0, 0, 1, 1).data;
+        if (d[3] > 0) col = 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+    } catch (_) { /* 取不到色就退回给定底色 */ }
+    PHOTO_FILL_CACHE.set(img, col);
+    return col;
+}
+
+// 图片模糊：把照片放大后整块糊掉当底色。模糊后看不出等比变形，直接拉伸即可。
+function fillLayerPhotoBlur(ctx, fill, x, y, w, h, corners) {
+    const app = (typeof window !== 'undefined') ? window.App : null;
+    const img = app && app.image && app.image.el;
+    ctx.save();
+    const r = corners && (corners.tl || corners.tr || corners.bl || corners.br);
+    if (r) {
+        buildRoundedPath(ctx, x, y, w, h, corners.tl, corners.tr, corners.bl, corners.br);
+        ctx.clip();
+    }
+    if (img && img.naturalWidth > 0) {
+        const br = Math.max(1, Number(fill.blurRadius) || 40);
+        const pad = Math.ceil(br * 3);
+        const dim = clamp(Number(fill.blurDim == null ? 100 : fill.blurDim), 20, 100) / 100;
+        ctx.filter = 'blur(' + br + 'px)' + (dim < 1 ? ' brightness(' + dim + ')' : '');
+        ctx.drawImage(img, x - pad, y - pad, w + pad * 2, h + pad * 2);
+        ctx.filter = 'none';
+    } else {
+        ctx.fillStyle = rgba(parseColor(fill.fillHex, fill.fillOpacity));
+        ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
 }
 
 function applyGradient(ctx, fill, x, y, w, h) {
@@ -1338,75 +1521,194 @@ function stripExifSrc(manual, image) {
         aperture: pick('aperture', 'aperture'),
         iso: pick('iso', 'iso'),
         shutter: pick('shutter', 'shutter'),
+        // 位置/拍摄时间：手动(含从别的照片导入)> 自动识别。只在有值时出现，
+        // 不改变没有这些字段的预设的默认外观。
+        location: pick('location', 'location'),
+        captureTime: pick('captureTime', 'dateTime'),
     };
 }
 
 // 装饰总入??原版 drawDecoration:文字/贴纸/四角括号/EXIF 底条)
-function drawDecoration(ctx, decor, cw, ch, image, template, stripTop, scl) {
-    if (!decor) return;
+// ── 统一叠层顺序 ──────────────────────────────────────────────
+// layerOrder 是「从上到下」的稳定 ID 列表（文字 / 贴纸 / Logo 共用）。
+// 引擎绘制时反过来：列表末尾 = 最底层，列表开头 = 最上层。
+// 没有 layerOrder 的旧模板仍按原来的分组顺序画，保证 91 套预设观感不变。
+function overlayGroupRank(kind) {
+    return kind === 'text' ? 0 : kind === 'sticker' ? 1 : 2;
+}
+function buildOverlayDrawList(template, opts) {
+    opts = opts || {};
+    const decor = (template && template.decorConfig) || {};
+    const items = [];
+    const push = (kind, obj, index) => {
+        if (!obj || typeof obj !== 'object') return;
+        items.push({
+            kind, obj, index,
+            lid: obj._lid || (kind + ':' + index)
+        });
+    };
+    (decor.textLines || []).forEach((o, i) => {
+        if (opts.onlyFreeText && o && o.align !== 'free') return;
+        push('text', o, i);
+    });
+    (decor.stickers || []).forEach((o, i) => push('sticker', o, i));
+    ((template && template.logoElements) || []).forEach((o, i) => push('logo', o, i));
 
-    const exifOn = (decor.exifAutoText || 0) === 1;
+    const order = (template && Array.isArray(template.layerOrder)) ? template.layerOrder : null;
+    if (order && order.length) {
+        const rank = new Map();
+        order.forEach((lid, i) => { if (!rank.has(lid)) rank.set(lid, i); });
+        items.forEach((it) => { it.rank = rank.has(it.lid) ? rank.get(it.lid) : -1; });
+        // 从上到下排；缺 ID 的新图层按「最上层」处理
+        items.sort((a, b) => (a.rank - b.rank) || (a.index - b.index));
+        items.reverse();
+        return items;
+    }
+    // 旧口径（从下到上）：文字数组顺序 → 贴纸 → EXIF 替换行 → Logo z 升序
+    // EXIF 行在原 drawDecoration 里是「贴纸之后、Logo 之前」画的；这里用 1.5 组
+    // 保持 91 套预设的默认叠放观感不变。
+    const exifLineIdx = (typeof opts.exifLineIdx === 'number') ? opts.exifLineIdx : -1;
+    const legacyRank = (it) => {
+        if (it.kind === 'text' && it.index === exifLineIdx) return 1.5;
+        return overlayGroupRank(it.kind);
+    };
+    items.sort((a, b) => {
+        const ga = legacyRank(a), gb = legacyRank(b);
+        if (ga !== gb) return ga - gb;
+        if (a.kind === 'logo') return (a.obj.z || 0) - (b.obj.z || 0) || a.index - b.index;
+        return a.index - b.index;
+    });
+    return items;
+}
+
+// EXIF 参数条的数据与替换目标。drawDecoration 和新顺序绘制共用这一份，
+// 避免「原地换字」和「底部参数条」两条路径算出不同内容。
+function exifStateFor(decor, image, template) {
+    const on = !!(decor && (decor.exifAutoText || 0) === 1);
+    if (!on) return { on: false, lineIdx: -1, parts: [] };
     const tpl = template || {};
     const manual = (tpl.manualExif && typeof tpl.manualExif === 'object') ? tpl.manualExif : {};
-    // 手动(含相机库填入)> 自动识别,逐字段合并 —— 见 stripExifSrc 注释
     const src = stripExifSrc(manual, image);
-    const exifParts = [
+    const parts = [
         src.brand && src.model ? `${src.brand} ${src.model}` : (src.brand || src.model || ''),
         (src.shutter != null ? src.shutter : ''), (src.aperture != null ? src.aperture : ''),
         (src.iso != null ? src.iso : ''), (src.focal != null ? src.focal : ''),
+        (src.captureTime || ''), (src.location || ''),
     ].map(String).filter(Boolean);
-    const lines = decor.textLines || [];
-    const exifLineIdx = exifOn ? lines.findIndex(l => l.text && (l.align === 'bottom' || l.align === 'exif')) : -1;
-    // 画布内编辑时，文字由 textarea 覆盖层显示；这里跳过同一元素，避免两层字形
-    // 因为字体度量/缩放取整差 1px 而出现重影。
-    const app = (typeof window !== 'undefined') ? window.App : null;
-    const editingText = (app && app._textEditor) ? app._textEditor.el : null;
-    // 拖动/旋转/缩放中的元素也要跳过：背景缓存里不能烤进它，否则快速通道
-    // 会在旧字上再画一遍新字，旋转时看起来就是重影 + 拖尾。
-    const skip = app ? app._skipUserEl : null;
+    const lines = (decor && decor.textLines) || [];
+    const lineIdx = lines.findIndex(l => l && l.text && (l.align === 'bottom' || l.align === 'exif'));
+    return { on, lineIdx, parts };
+}
 
-    for (let i = 0; i < lines.length; i++) {
-        const textLine = lines[i];
-        if (!textLine.text) continue;
-        if (i === exifLineIdx) continue;
-        if (textLine === editingText || textLine === skip) continue;
-        drawTextLine(ctx, textLine, cw, ch, false, 0, 0, scl);
-    }
-    for (const sticker of (decor.stickers || [])) {
-        if (!sticker.src || sticker === skip) continue;
-        const tex = getElementBitmap(sticker.src);
-        if (!tex || !tex.complete || !tex.naturalWidth) continue;
-        const sw = tex.naturalWidth * (sticker.scale || 1);
-        const sh = tex.naturalHeight * (sticker.scale || 1);
-        ctx.save();
-        ctx.translate(sticker.x || 0, sticker.y || 0);
-        if (sticker.rotation) ctx.rotate(sticker.rotation * Math.PI / 180);
-        ctx.globalAlpha = clamp((sticker.opacity == null ? 100 : sticker.opacity) / 100, 0, 1);
-        ctx.drawImage(tex, -sw / 2, -sh / 2, sw, sh);
-        ctx.restore();
-    }
-    if ((decor.cornerDecorEnable || 0) === 1) {
-        drawCornerDecor(ctx, decor.cornerDecorType || 'line', decor.cornerDecorSize || 30, cw, ch);
-    }
-    // 勾选「EXIF 参数条」时：
-    //   · 底部已经有文字行 → **原地换字**，字体/字号/颜色/字距全部沿用那一行。
-    //     换的只是内容：预设里的「Kodak Portra 400 · 35mm」变成照片真实的相机参数。
-    //     以前这里不分青红皂白画一条大字条：14px 的落款会被一行 40px+ 的字顶掉，
-    //     2000px 宽的成片上直接铺满整个底边，版式就坏了。
-    //   · 底部没有文字行 → 才在留白里画参数条（drawExifStrip）。
-    if (exifOn) {
-        const srcLine = exifLineIdx >= 0 ? lines[exifLineIdx] : null;
-        if (srcLine) {
-            if (srcLine !== editingText && srcLine !== skip) {
-                // 没有可用的相机参数时把原字照常画回去 —— 勾上了却什么都没有，比不勾更糟
-                const text = exifParts.length ? exifParts.join(' · ') : srcLine.text;
-                drawTextLine(ctx, Object.assign({}, srcLine, { text }), cw, ch, false, 0, 0, scl);
-            }
-        } else {
-            const text = exifParts.length ? exifParts.join(' · ') : '';
-            if (text) drawExifStrip(ctx, text, stripTop, cw, ch);
+function drawStickerItem(ctx, sticker) {
+    if (!sticker || !sticker.src || sticker.visible === false) return;
+    const tex = getElementBitmap(sticker.src);
+    if (!tex || !tex.complete || !tex.naturalWidth) return;
+    const sw = tex.naturalWidth * (sticker.scale || 1);
+    const sh = tex.naturalHeight * (sticker.scale || 1);
+    ctx.save();
+    ctx.translate(sticker.x || 0, sticker.y || 0);
+    if (sticker.rotation) ctx.rotate(sticker.rotation * Math.PI / 180);
+    ctx.globalAlpha = clamp((sticker.opacity == null ? 100 : sticker.opacity) / 100, 0, 1);
+    ctx.drawImage(tex, -sw / 2, -sh / 2, sw, sh);
+    ctx.restore();
+}
+
+function drawLogoItem(ctx, el, cw, ch) {
+    if (!el || !el.dataUrl || el.visible === false) return;
+    const img = getElementBitmap(el.dataUrl);
+    if (!img || !img.complete || !img.naturalWidth) return;
+    // 按原图宽高比缩放(size为宽度,高度按比例)
+    const ratio = img.naturalHeight / img.naturalWidth || 1;
+    // 放大上限:宽、高都不超过画布。手势期 canvas 会临时缩到 900px,
+    // 此时用 App 按手势前画布算出的上限，避免拖动过程中把 Logo 压小；
+    // 导出/正常预览没有手势，直接用当前真实画布做最终兜底。
+    const app = (typeof window !== 'undefined') ? window.App : null;
+    let maxSize = Math.min(cw, ch / ratio);
+    if (app && app._gesture && typeof app.logoMaxSize === 'function') maxSize = app.logoMaxSize(el);
+    if (!(maxSize > 0)) maxSize = Infinity;
+    const size = Math.max(2, Math.min(el.size || 60, maxSize));
+    const dw = size, dh = size * ratio;
+    let cx, cy;
+    if (el.rel && typeof el.rx === 'number' && typeof el.ry === 'number') {
+        // 相对比例以「显示画布 canvas.width/height」为分母(rx∈[0,1]):预览在可能
+        // canvas=_logW×dpr 的画布上按同一分数解析,导出(canvas=_logW)亦然,两处位置一致。
+        // 旧模板(rx 以基准画布为分母)由 app 侧 normalizeTemplate 的 migrateRelCanvasFrac
+        // 在渲染前一次性换算,这里直接按显示画布还原即可。
+        const cvEl = (typeof window !== 'undefined' && window.App && window.App.dom && window.App.dom.canvas) || null;
+        if (cvEl && cvEl.width > 1 && cvEl.height > 1) {
+            cx = el.rx * cvEl.width;
+            cy = el.ry * cvEl.height;
         }
     }
+    if (cx === undefined) {
+        if (typeof el.x === 'number' && typeof el.y === 'number') {
+            cx = el.x; cy = el.y;
+        } else {
+            const hAlign = el.x || 'right', vAlign = el.y || 'bottom';
+            const ox = el.offsetX || 20, oy = el.offsetY || 20;
+            // 与 app.js 的 logoPos 口径一致:此处 dw/dh 已是实际绘制尺寸,直接用
+            cx = hAlign === 'left' ? ox + dw / 2 : hAlign === 'center' ? cw / 2 : cw - ox - dw / 2;
+            cy = vAlign === 'top' ? oy + dh / 2 : vAlign === 'center' ? ch / 2 : ch - oy - dh / 2;
+        }
+    }
+    ctx.save();
+    ctx.globalAlpha = clamp((el.opacity == null ? 100 : el.opacity) / 100, 0, 1);
+    ctx.translate(cx, cy);
+    if (el.rotation) ctx.rotate(el.rotation * Math.PI / 180);
+    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    ctx.restore();
+}
+
+// 按 layerOrder 绘制文字 / 贴纸 / Logo。card 通道里 anchored 文字也在这里画，
+// 相框通道 onlyFreeText=true，避免和 engine-styles 已画的锚点文字重复。
+function drawOrderedUserElements(ctx, template, cw, ch, opts) {
+    opts = opts || {};
+    if (!template) return;
+    const app = (typeof window !== 'undefined') ? window.App : null;
+    const skip = app ? app._skipUserEl : null;
+    const editingText = (app && app._textEditor) ? app._textEditor.el : null;
+    const decor = template.decorConfig || {};
+    const exif = opts.exif ? exifStateFor(decor, app && app.image, template) : null;
+    const items = buildOverlayDrawList(template, Object.assign({}, opts, {
+        exifLineIdx: exif ? exif.lineIdx : -1
+    }));
+
+    // 四角括号 / EXIF 底条在旧管线里位于「贴纸之后、Logo 之前」。
+    // 按 layerOrder 画时，碰到第一个 Logo 就把它们补上，保持默认观感。
+    let extrasDrawn = false;
+    const drawExtras = () => {
+        if (extrasDrawn) return;
+        extrasDrawn = true;
+        if (opts.cornerDecor !== false && (decor.cornerDecorEnable || 0) === 1) {
+            drawCornerDecor(ctx, decor.cornerDecorType || 'line', decor.cornerDecorSize || 30, cw, ch);
+        }
+        if (exif && exif.on && exif.lineIdx < 0 && exif.parts.length) {
+            drawExifStrip(ctx, exif.parts.join(' · '), opts.stripTop, cw, ch);
+        }
+    };
+
+    for (const it of items) {
+        const o = it.obj;
+        if (!o || o === skip || o === editingText) continue;
+        if (o.visible === false) continue;
+        if (it.kind === 'logo') drawExtras();
+        if (it.kind === 'text') {
+            if (!o.text) continue;
+            let line = o;
+            if (exif && exif.on && it.index === exif.lineIdx && exif.parts.length) {
+                // 旧管线里四角括号在 EXIF 替换行之前画，补一次保持默认观感
+                drawExtras();
+                line = Object.assign({}, o, { text: exif.parts.join(' · ') });
+            }
+            drawTextLine(ctx, line, cw, ch, false, 0, 0, opts.scl);
+        } else if (it.kind === 'sticker') {
+            drawStickerItem(ctx, o);
+        } else if (it.kind === 'logo') {
+            drawLogoItem(ctx, o, cw, ch);
+        }
+    }
+    drawExtras();
 }
 
 // EXIF 参数文字:黑色、字号随底部留白(图片底边~卡片底边)自适应,垂直居中于留白条内
@@ -1556,9 +1858,8 @@ function renderCardStyle(app) {
     const cardScl = canvasW > 0 ? cw / canvasW : 1;
     // 同上：文字层按 _logW 口径换算（与 app-elements 的 textSpaceScale 一致）
     const textScl2 = (app.dom.canvas._logW > 1) ? cw / app.dom.canvas._logW : 1;
-    drawDecoration(ctx, template.decorConfig || {}, cw, ch, image, template, (drawY + drawH) * cardScl, textScl2);
+    drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl2, stripTop: (drawY + drawH) * cardScl });
     drawDraftText(ctx, template, cw, ch, textScl2);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
 
     app.applyZoomStyle();
 }
@@ -1575,96 +1876,16 @@ function drawBlurredBackground(ctx, img, cw, ch, margin) {
     ctx.restore();
 }
 
-// Logo 元素绘制(透明 PNG 叠在最上层;坐标为基准画布像素,拖拽/命中检测一致)
-// 拖动优化:app._skipUserEl 指向正在拖的元素时把它排除,使其余内容可作为静态背景缓存,
-// 拖动期间只需 blit 背景 + 重绘该元素(见 app.js 的 renderPreview)
-function _filterUserEls(elements) {
-    const skip = (typeof window !== 'undefined' && window.App) ? window.App._skipUserEl : null;
-    if (!skip || !elements || !elements.length) return elements;
-    return elements.filter(el => el !== skip);
-}
-
-function drawLogoElements(ctx, elements, cw, ch) {
-    elements = _filterUserEls(elements);
-    if (!elements || !elements.length) return;
-    const sorted = elements.slice().sort((a, b) => (a.z || 0) - (b.z || 0));
-    for (const el of sorted) {
-        if (!el || !el.dataUrl) continue;
-        const img = getElementBitmap(el.dataUrl);
-        if (!img || !img.complete || !img.naturalWidth) continue;
-        // 按原图宽高比缩放(size为宽度,高度按比例)
-        const ratio = img.naturalHeight / img.naturalWidth || 1;
-        // 放大上限:宽、高都不超过画布。手势期 canvas 会临时缩到 900px,
-        // 此时用 App 按手势前画布算出的上限，避免拖动过程中把 Logo 压小；
-        // 导出/正常预览没有手势，直接用当前真实画布做最终兜底。
-        const app = (typeof window !== 'undefined') ? window.App : null;
-        let maxSize = Math.min(cw, ch / ratio);
-        if (app && app._gesture && typeof app.logoMaxSize === 'function') maxSize = app.logoMaxSize(el);
-        if (!(maxSize > 0)) maxSize = Infinity;
-        const size = Math.max(2, Math.min(el.size || 60, maxSize));
-        const dw = size, dh = size * ratio;
-        let cx, cy;
-        if (el.rel && typeof el.rx === 'number' && typeof el.ry === 'number') {
-            // 相对比例以「显示画布 canvas.width/height」为分母(rx∈[0,1]):预览在可能
-            // canvas=_logW×dpr 的画布上按同一分数解析,导出(canvas=_logW)亦然,两处位置一致。
-            // 旧模板(rx 以基准画布为分母)由 app 侧 normalizeTemplate 的 migrateRelCanvasFrac
-            // 在渲染前一次性换算,这里直接按显示画布还原即可。
-            const cvEl = (typeof window !== 'undefined' && window.App && window.App.dom && window.App.dom.canvas) || null;
-            if (cvEl && cvEl.width > 1 && cvEl.height > 1) {
-                cx = el.rx * cvEl.width;
-                cy = el.ry * cvEl.height;
-            }
-        }
-        if (cx === undefined) {
-            if (typeof el.x === 'number' && typeof el.y === 'number') {
-                cx = el.x; cy = el.y;
-            } else {
-                const hAlign = el.x || 'right', vAlign = el.y || 'bottom';
-                const ox = el.offsetX || 20, oy = el.offsetY || 20;
-                // 与 app.js 的 logoPos 口径一致:此处 dw/dh 已是实际绘制尺寸,直接用
-                cx = hAlign === 'left' ? ox + dw / 2 : hAlign === 'center' ? cw / 2 : cw - ox - dw / 2;
-                cy = vAlign === 'top' ? oy + dh / 2 : vAlign === 'center' ? ch / 2 : ch - oy - dh / 2;
-            }
-        }
-        ctx.save();
-        ctx.globalAlpha = clamp((el.opacity == null ? 100 : el.opacity) / 100, 0, 1);
-        ctx.translate(cx, cy);
-        if (el.rotation) ctx.rotate(el.rotation * Math.PI / 180);
-        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
-        ctx.restore();
-    }
-}
-
 // 用户叠层元素:自由文字 + 贴纸 + Logo(用于相框风格??避免与样式内绘制重复)
 /* exported drawUserElements */ function drawUserElements(ctx, template, cw, ch) {
     if (!template) return;
-    const decor = template.decorConfig || {};
-    const app = (typeof window !== 'undefined') ? window.App : null;
-    const skip = app ? app._skipUserEl : null;
-    // 相框风格（engine-styles）走的是这条通道，不是 drawDecoration。
-    // 画布内编辑时也必须跳过同一段文字，否则半透明 textarea 下面还压着画布字形，
-    // 看起来就是打字有重影（用户实测；只在默认模板通道里修过，相框预设没覆盖到）。
-    const editingText = (app && app._textEditor) ? app._textEditor.el : null;
-    for (const textLine of (decor.textLines || [])) {
-        if (textLine === skip || textLine === editingText) continue;
-        if (textLine.text && textLine.align === 'free') drawTextLine(ctx, textLine, cw, ch, false, 0, 0);
-    }
-    for (const sticker of (decor.stickers || [])) {
-        if (sticker === skip) continue;
-        if (!sticker.src) continue;
-        const tex = getElementBitmap(sticker.src);
-        if (!tex || !tex.complete || !tex.naturalWidth) continue;
-        const sw = tex.naturalWidth * (sticker.scale || 1);
-        const sh = tex.naturalHeight * (sticker.scale || 1);
-        ctx.save();
-        ctx.translate(sticker.x || 0, sticker.y || 0);
-        if (sticker.rotation) ctx.rotate(sticker.rotation * Math.PI / 180);
-        ctx.globalAlpha = clamp((sticker.opacity == null ? 100 : sticker.opacity) / 100, 0, 1);
-        ctx.drawImage(tex, -sw / 2, -sh / 2, sw, sh);
-        ctx.restore();
-    }
+    // 相框风格通道：只补自由文字/贴纸/Logo，锚点文字已由 engine-styles 绘制。
+    drawOrderedUserElements(ctx, template, cw, ch, {
+        onlyFreeText: true,
+        exif: false,
+        cornerDecor: false
+    });
     drawDraftText(ctx, template, cw, ch);
-    drawLogoElements(ctx, template.logoElements || [], cw, ch);
 }
 
 function renderPlaceholder(app) {
@@ -1681,16 +1902,186 @@ function renderPlaceholder(app) {
 }
 
 // ── 拼图渲染(拼图页签,独立管线;长边 4000 导出??app.displayMax)──
-function puzzleSlotCountOf(layout) {
+function puzzleSlotCountOf(layout, pk) {
+    if (layout === 'collage') return collageRectsOf(pk).length;
+    if (layout === 'flow') {
+        const actual = Array.isArray(pk && pk.flowRects) ? pk.flowRects.length : 0;
+        const n = Math.round(Number(actual || (pk && pk.flowCount)) || 0);
+        return Math.max(1, Math.min(120, n));
+    }
     const n = { single: 1, as2: 2, h2: 2, v2: 2, h3: 3, v3: 3, as4: 4, grid4: 4, h4: 4, v4: 4, grid6: 6, grid9: 9 };
     return n[layout] || 1;
+}
+
+// 不规则拼贴墙：固定模板坐标，换图不换版式。坐标是 0..1 归一化矩形，
+// 全部由递归二分切分生成后固化，保证无缝铺满、块大小参差且不出现细碎条。
+const COLLAGE_TEMPLATES = [
+  { id: 'c12_627', count: 12, label: '12块 · A', rects: [
+    [0.000000, 0.000000, 0.267025, 0.248724],
+    [0.000000, 0.248724, 0.138415, 0.457792],
+    [0.138415, 0.248724, 0.128610, 0.457792],
+    [0.000000, 0.706516, 0.267025, 0.293484],
+    [0.267025, 0.000000, 0.222860, 0.329131],
+    [0.267025, 0.329131, 0.222860, 0.277700],
+    [0.267025, 0.606831, 0.222860, 0.393169],
+    [0.489885, 0.000000, 0.334144, 0.327714],
+    [0.489885, 0.327714, 0.334144, 0.300401],
+    [0.824029, 0.000000, 0.175971, 0.628115],
+    [0.489885, 0.628115, 0.279077, 0.371885],
+    [0.768962, 0.628115, 0.231038, 0.371885]
+  ] },
+  { id: 'c12_1006', count: 12, label: '12块 · B', rects: [
+    [0.000000, 0.000000, 0.238145, 0.332739],
+    [0.238145, 0.000000, 0.286345, 0.332739],
+    [0.000000, 0.332739, 0.246784, 0.391337],
+    [0.246784, 0.332739, 0.277706, 0.391337],
+    [0.000000, 0.724076, 0.281447, 0.275924],
+    [0.281447, 0.724076, 0.243043, 0.275924],
+    [0.524490, 0.000000, 0.325839, 0.287275],
+    [0.524490, 0.287275, 0.325839, 0.257021],
+    [0.524490, 0.544296, 0.176256, 0.455704],
+    [0.700746, 0.544296, 0.149583, 0.455704],
+    [0.850329, 0.000000, 0.149671, 0.462176],
+    [0.850329, 0.462176, 0.149671, 0.537824]
+  ] },
+  { id: 'c15_302', count: 15, label: '15块 · A', rects: [
+    [0.000000, 0.000000, 0.143807, 0.487488],
+    [0.143807, 0.000000, 0.113941, 0.487488],
+    [0.257748, 0.000000, 0.293843, 0.229181],
+    [0.257748, 0.229181, 0.293843, 0.258307],
+    [0.000000, 0.487488, 0.289270, 0.231636],
+    [0.000000, 0.719124, 0.289270, 0.280876],
+    [0.289270, 0.487488, 0.102134, 0.512512],
+    [0.391404, 0.487488, 0.160187, 0.512512],
+    [0.551591, 0.000000, 0.262972, 0.267386],
+    [0.551591, 0.267386, 0.262972, 0.376657],
+    [0.814563, 0.000000, 0.185437, 0.356734],
+    [0.814563, 0.356734, 0.185437, 0.287309],
+    [0.551591, 0.644043, 0.166337, 0.355957],
+    [0.717928, 0.644043, 0.115749, 0.355957],
+    [0.833677, 0.644043, 0.166323, 0.355957]
+  ] },
+  { id: 'c15_929', count: 15, label: '15块 · B', rects: [
+    [0.000000, 0.000000, 0.128458, 0.544305],
+    [0.128458, 0.000000, 0.147551, 0.544305],
+    [0.000000, 0.544305, 0.276009, 0.196981],
+    [0.000000, 0.741285, 0.276009, 0.258715],
+    [0.276009, 0.000000, 0.331758, 0.253099],
+    [0.276009, 0.253099, 0.331758, 0.285099],
+    [0.276009, 0.538197, 0.160486, 0.461803],
+    [0.436495, 0.538197, 0.171271, 0.461803],
+    [0.607767, 0.000000, 0.210797, 0.351454],
+    [0.818564, 0.000000, 0.181436, 0.351454],
+    [0.607767, 0.351454, 0.176842, 0.295206],
+    [0.784609, 0.351454, 0.215391, 0.295206],
+    [0.607767, 0.646660, 0.115782, 0.353340],
+    [0.723549, 0.646660, 0.120891, 0.353340],
+    [0.844440, 0.646660, 0.155560, 0.353340]
+  ] },
+  { id: 'c18_976', count: 18, label: '18块 · A', rects: [
+    [0.000000, 0.000000, 0.183342, 0.324872],
+    [0.000000, 0.324872, 0.183342, 0.291262],
+    [0.183342, 0.000000, 0.200001, 0.194373],
+    [0.383343, 0.000000, 0.154833, 0.194373],
+    [0.183342, 0.194373, 0.098238, 0.421761],
+    [0.281581, 0.194373, 0.111794, 0.421761],
+    [0.393374, 0.194373, 0.144802, 0.421761],
+    [0.000000, 0.616134, 0.169675, 0.383866],
+    [0.169675, 0.616134, 0.228128, 0.221417],
+    [0.169675, 0.837551, 0.228128, 0.162449],
+    [0.397802, 0.616134, 0.140374, 0.383866],
+    [0.538176, 0.000000, 0.274731, 0.271642],
+    [0.538176, 0.271642, 0.274731, 0.214233],
+    [0.538176, 0.485875, 0.134681, 0.514125],
+    [0.672857, 0.485875, 0.140050, 0.514125],
+    [0.812907, 0.000000, 0.187093, 0.322473],
+    [0.812907, 0.322473, 0.187093, 0.356036],
+    [0.812907, 0.678509, 0.187093, 0.321491]
+  ] },
+  { id: 'c18_2924', count: 18, label: '18块 · B', rects: [
+    [0.000000, 0.000000, 0.193754, 0.410442],
+    [0.193754, 0.000000, 0.185401, 0.410442],
+    [0.379155, 0.000000, 0.194019, 0.410442],
+    [0.000000, 0.410442, 0.135623, 0.407254],
+    [0.135623, 0.410442, 0.112621, 0.407254],
+    [0.000000, 0.817697, 0.248243, 0.182303],
+    [0.248243, 0.410442, 0.202770, 0.258773],
+    [0.248243, 0.669215, 0.202770, 0.330785],
+    [0.451014, 0.410442, 0.122160, 0.589558],
+    [0.573174, 0.000000, 0.108109, 0.376234],
+    [0.681283, 0.000000, 0.108382, 0.376234],
+    [0.789664, 0.000000, 0.210336, 0.185976],
+    [0.789664, 0.185976, 0.210336, 0.190258],
+    [0.573174, 0.376234, 0.248827, 0.163315],
+    [0.573174, 0.539549, 0.248827, 0.180842],
+    [0.822001, 0.376234, 0.177999, 0.344158],
+    [0.573174, 0.720392, 0.192112, 0.279608],
+    [0.765286, 0.720392, 0.234714, 0.279608]
+  ] },
+  { id: 'c20_2349', count: 20, label: '20块 · A', rects: [
+    [0.000000, 0.000000, 0.133973, 0.398761],
+    [0.133973, 0.000000, 0.261895, 0.182217],
+    [0.133973, 0.182217, 0.261895, 0.216544],
+    [0.000000, 0.398761, 0.186969, 0.231192],
+    [0.186969, 0.398761, 0.208899, 0.231192],
+    [0.000000, 0.629953, 0.104571, 0.370047],
+    [0.104571, 0.629953, 0.091010, 0.370047],
+    [0.195581, 0.629953, 0.200287, 0.203468],
+    [0.195581, 0.833421, 0.200287, 0.166579],
+    [0.395868, 0.000000, 0.152091, 0.292902],
+    [0.547959, 0.000000, 0.190064, 0.292902],
+    [0.395868, 0.292902, 0.166316, 0.267804],
+    [0.562184, 0.292902, 0.175839, 0.267804],
+    [0.738023, 0.000000, 0.153604, 0.303976],
+    [0.738023, 0.303976, 0.153604, 0.256730],
+    [0.891626, 0.000000, 0.108374, 0.560706],
+    [0.395868, 0.560706, 0.127899, 0.439294],
+    [0.523766, 0.560706, 0.331242, 0.229393],
+    [0.523766, 0.790099, 0.331242, 0.209901],
+    [0.855008, 0.560706, 0.144992, 0.439294]
+  ] },
+  { id: 'c20_611', count: 20, label: '20块 · B', rects: [
+    [0.000000, 0.000000, 0.154407, 0.239769],
+    [0.000000, 0.239769, 0.154407, 0.243940],
+    [0.154407, 0.000000, 0.111434, 0.483709],
+    [0.000000, 0.483709, 0.167606, 0.267352],
+    [0.000000, 0.751061, 0.167606, 0.248939],
+    [0.167606, 0.483709, 0.098235, 0.516291],
+    [0.265841, 0.000000, 0.225891, 0.211285],
+    [0.265841, 0.211285, 0.225891, 0.177366],
+    [0.265841, 0.388651, 0.225891, 0.205536],
+    [0.265841, 0.594187, 0.104617, 0.405813],
+    [0.370458, 0.594187, 0.121274, 0.405813],
+    [0.491732, 0.000000, 0.213912, 0.320954],
+    [0.491732, 0.320954, 0.213912, 0.260897],
+    [0.491732, 0.581851, 0.103691, 0.418149],
+    [0.595423, 0.581851, 0.110221, 0.418149],
+    [0.705644, 0.000000, 0.125175, 0.350584],
+    [0.830818, 0.000000, 0.169182, 0.350584],
+    [0.705644, 0.350584, 0.294356, 0.175070],
+    [0.705644, 0.525655, 0.294356, 0.259505],
+    [0.705644, 0.785159, 0.294356, 0.214841]
+  ] },
+];
+const COLLAGE_DEFAULT = 'c18_976';
+function collageTemplateOf(pk) {
+    const id = pk && pk.collageTemplate;
+    return COLLAGE_TEMPLATES.find((t) => t.id === id)
+        || COLLAGE_TEMPLATES.find((t) => t.id === COLLAGE_DEFAULT)
+        || COLLAGE_TEMPLATES[0];
+}
+function collageRectsOf(pk) {
+    return collageTemplateOf(pk).rects.map((r) => r.slice());
+}
+function collageTemplateList() {
+    return COLLAGE_TEMPLATES.map((t) => ({ id: t.id, count: t.count, label: t.label }));
 }
 
 // ── 拼图布局引擎(对应 Java PuzzlrRenderer.buildSlots)──
 // 11 布局:0=单张 1=h2 2=v2 3=as2 4=h3 5=v3 6=grid4 7=as4 8=h4 9=v4 10=grid6 11=grid9
 const PUZZLE_LAYOUT_TYPES = {
     single: 0, h2: 1, v2: 2, as2: 3, h3: 4, v3: 5,
-    grid4: 6, as4: 7, h4: 8, v4: 9, grid6: 10, grid9: 11,
+    grid4: 6, as4: 7, h4: 8, v4: 9, grid6: 10, grid9: 11, flow: 12, collage: 13,
 };
 // 每布局的可拖分割轴定义(相对 0-1):axes: {v:[..], h:[..]}
 const PUZZLE_LAYOUT_AXES = {
@@ -1706,6 +2097,8 @@ const PUZZLE_LAYOUT_AXES = {
     v4:     { v: [], h: [0.25, 0.5, 0.75] },                   // 3 横轴
     grid6:  { v: [0.333, 0.667], h: [0.5] },                   // 2 竖 + 1 横
     grid9:  { v: [0.333, 0.667], h: [0.333, 0.667] },          // 2 竖 + 2 横
+    flow:   { v: [], h: [] },                                    // 流式照片墙：坐标来自 flowRects，不用分割轴
+    collage:{ v: [], h: [] },                                    // 拼贴墙：坐标来自固定模板，不用分割轴
 };
 // 画布建议宽高比(基准 S=1):[w,h]
 function puzzleLayoutSize(layout, S, gap) {
@@ -1721,13 +2114,32 @@ function puzzleLayoutSize(layout, S, gap) {
         case 'v4': return [S, 4 * S + 3 * gap];
         case 'grid6': return [3 * S + 2 * gap, 2 * S + gap];
         case 'grid9': return [3 * S + 2 * gap, 3 * S + 2 * gap];
+        case 'flow': return [16 * S / 9, S];
+        case 'collage': return [16 * S / 9, S];
 default: return [S, S];
     }
 }
 
 // 由(布局, 轴位置)实时计算每格相对坐标 [x,y,w,h](0-1)。
 // axes: {v:[0-1], h:[0-1]} 已钳制;补齐端点;列/行从轴位置切分。
-function buildPuzzleSlots(layoutType, axes) {
+function buildPuzzleSlots(layoutType, axes, pk) {
+    if (layoutType === 'collage') return collageRectsOf(pk);
+    if (layoutType === 'flow') {
+        const src = (pk && Array.isArray(pk.flowRects)) ? pk.flowRects : [];
+        const out = [];
+        for (const r of src.slice(0, 120)) {
+            const q = [
+                clamp(Number(r && r[0]) || 0, 0, 1),
+                clamp(Number(r && r[1]) || 0, 0, 1),
+                clamp(Number(r && r[2]) || 0, 0, 1),
+                clamp(Number(r && r[3]) || 0, 0, 1)
+            ];
+            // 格子标记要一路带到渲染与命中，供拼图/照片墙共用。
+            if (r && typeof r[4] === 'string' && r[4]) q.push(r[4]);
+            if (q[2] > 0 && q[3] > 0) out.push(q);
+        }
+        return out;
+    }
     const def = PUZZLE_LAYOUT_AXES[layoutType] || PUZZLE_LAYOUT_AXES.single;
     const v = (axes && axes.v) || def.v || [];
     const h = (axes && axes.h) || def.h || [];
@@ -1753,6 +2165,192 @@ function buildPuzzleSlots(layoutType, axes) {
         for (const r of rows) rects.push([0, r[0], 1, r[1] - r[0]]);
     }
     return rects;
+}
+
+// 参考图口径：巨大 2026 是厚笔画的渐变数字块，不是覆盖文字，也不是七段小照片格。
+// 笔画本身填粉黄渐变；数字内部的镂空（0 的洞、2/6 的开口）留空，透出下面的照片墙。
+// 七个笔画用七段坐标拼成，四角是方的，接近截图里的电子表/粗体方块字。
+const FLOW_DIGIT_SEGMENTS = {
+    '0': 'abcdef',
+    '1': 'bc',
+    '2': 'abged',
+    '3': 'abgcd',
+    '4': 'fgbc',
+    '5': 'afgcd',
+    '6': 'afgecd',
+    '7': 'abc',
+    '8': 'abcdefg',
+    '9': 'abcdfg',
+};
+const FLOW_DIGIT_ASPECT = 0.78; // 单字宽 / 数字总高
+const FLOW_DIGIT_GAP = 0.62;    // 字间距 / 数字总高
+const FLOW_DIGIT_STROKE = 0.2;  // 笔画厚 / 数字总高
+
+// 通高竖笔的长度：有下横的数字停在它顶部，没有下横的 1/4/7 要落到字底。
+// 抽成函数是为了让"7 不再矮一截"这条能被单测锁住，而不是靠肉眼盯截图。
+function flowStemLength(hasBottomBar, dh, t) {
+    return hasBottomBar ? dh - t * 2 : dh - t;
+}
+
+function flowTextDigits(pk) {
+    const cfg = (pk && pk.flowYear) || {};
+    // 跟随今年：草稿 / .qfs 里存下来的旧年份也能在跨年时自动更新。
+    const src = cfg.auto === 1 ? String(new Date().getFullYear()) : (cfg.text || '');
+    const raw = String(src).replace(/\D/g, '').slice(0, 4);
+    return (raw || String(new Date().getFullYear())).padStart(4, '0');
+}
+
+function flowCanvasRatio(pk) {
+    const v = String((pk && pk.canvasRatio) || '16:9');
+    const m = /^(\d+)\s*:\s*(\d+)$/.exec(v);
+    return (m && Number(m[2]) > 0) ? Number(m[1]) / Number(m[2]) : 16 / 9;
+}
+
+// 实际列数：默认按照片数自适应（想摆 10 列但只有 20 张时其实只铺 7 列），
+// colsMode='custom' 时按滑块值来，但也不超过照片数，避免留出空列。
+function flowColsOf(p, count) {
+    const wantCols = clamp(Math.round(Number(p && p.flowCols) || 10), 4, 12);
+    const fitCols = Math.max(1, Math.round(Math.sqrt(Math.max(1, count) * flowCanvasRatio(p) / 0.8)));
+    const cols = (p && p.colsMode === 'custom') ? wantCols : Math.min(wantCols, fitCols);
+    return clamp(cols, 1, Math.min(12, Math.max(1, count)));
+}
+
+// 背景照片墙：错落的竖向瀑布流。每列宽度略有差异，列内按照片宽高比分配高度，
+// 列与列的横向接缝错开，形成参考图里那种大小不一、参差但有秩序的拼贴。
+// 只吃 items 里的照片，一张只出现一次；count = min(目标数量, 实际照片数)。
+function buildFlowRects(pk, items) {
+    const p = pk || {};
+    const list = (Array.isArray(items) ? items : []).map((it) => {
+        const el = it && it.el;
+        const w = Number(it && (it.w || (el && el.naturalWidth))) || 1;
+        const h = Number(it && (it.h || (el && el.naturalHeight))) || 1;
+        return h > 0 ? w / h : 1;
+    }).filter((ar) => Number.isFinite(ar) && ar > 0);
+    if (!list.length) return [];
+    const target = clamp(Math.round(Number(p.flowCount) || 72), 1, 120);
+    const count = Math.min(target, list.length);
+    const cols = flowColsOf(p, count);
+
+    const rawW = [];
+    let rawSum = 0;
+    for (let i = 0; i < cols; i++) {
+        const w = 0.82 + ((i * 37) % 35) / 100;
+        rawW.push(w); rawSum += w;
+    }
+    const colW = rawW.map((w) => w / rawSum);
+
+    const exact = colW.map((w) => count * w);
+    const alloc = exact.map((v) => Math.max(1, Math.floor(v)));
+    let left = count - alloc.reduce((a, b) => a + b, 0);
+    const order = exact.map((v, i) => ({ i, frac: v - Math.floor(v) }))
+        .sort((a, b) => b.frac - a.frac);
+    let k = 0;
+    while (left > 0 && order.length) { alloc[order[k % order.length].i]++; left--; k++; }
+    while (left < 0) {
+        const i = alloc.indexOf(Math.max.apply(null, alloc));
+        if (alloc[i] <= 1) break;
+        alloc[i]--; left++;
+    }
+
+    const rects = [];
+    let idx = 0, x = 0;
+    for (let c = 0; c < cols; c++) {
+        const take = Math.min(alloc[c], count - idx);
+        if (take <= 0) { x += colW[c]; continue; }
+        const cw = c === cols - 1 ? Math.max(0.001, 1 - x) : colW[c];
+        const arr = list.slice(idx, idx + take);
+        idx += take;
+        const ideal = arr.map((ar) => cw / clamp(ar, 0.25, 4));
+        const sum = ideal.reduce((a, b) => a + b, 0) || 1;
+        let y = 0;
+        for (let j = 0; j < arr.length; j++) {
+            const h = j === arr.length - 1 ? Math.max(0.001, 1 - y) : ideal[j] / sum;
+            rects.push([x, y, cw, h]);
+            y += h;
+        }
+        x += cw;
+    }
+    return rects;
+}
+
+// 巨大渐变 2026：按七段坐标拼出四个厚笔画数字，一次性 fill，避免块与块之间出现接缝。
+// 只填笔画，不填字腔，所以 0 的洞、2/6 的开口都是照片。
+function drawFlowYearGlyph(ctx, pk, W, H) {
+    const cfg = (pk && pk.flowYear) || {};
+    if (cfg.enabled === 0) return;
+    const digits = flowTextDigits(pk);
+    const span = clamp(Number(cfg.width) || 0.8, 0.5, 0.85);
+    const totalW = W * span;
+    const unit = 4 * FLOW_DIGIT_ASPECT + 3 * FLOW_DIGIT_GAP;
+    const dh = totalW / unit;
+    const dw = dh * FLOW_DIGIT_ASPECT;
+    const gap = dh * FLOW_DIGIT_GAP;
+    const t = dh * FLOW_DIGIT_STROKE;
+    const x0 = (W - totalW) / 2;
+    const pos = cfg.pos || 'middle';
+    const rawY = pos === 'top' ? H * 0.10 : pos === 'bottom' ? H * 0.78 - dh : (H - dh) / 2;
+    const y0 = clamp(rawY, 0, Math.max(0, H - dh));
+    const midTop = y0 + (dh - t) / 2;
+    const midBot = y0 + (dh + t) / 2;
+    const upperH = Math.max(1, midTop - (y0 + t));
+    const lowerH = Math.max(1, (y0 + dh - t) - midBot);
+
+    ctx.save();
+    ctx.beginPath();
+    for (let d = 0; d < 4; d++) {
+        const lit = FLOW_DIGIT_SEGMENTS[digits[d]] || FLOW_DIGIT_SEGMENTS['8'];
+        const x = x0 + d * (dw + gap);
+        // 横：上、中、下
+        if (lit.indexOf('a') >= 0) ctx.rect(x, y0, dw, t);
+        if (lit.indexOf('g') >= 0) ctx.rect(x, midTop, dw, t);
+        if (lit.indexOf('d') >= 0) ctx.rect(x, y0 + dh - t, dw, t);
+        // 竖：上下两段都亮时连成一条通高竖笔，0/8/1 才不会在腰上断开。
+        // 通高长度要看有没有下横：有下横时停在它顶部（笔画不重叠），
+        // 没有下横的 1/4/7 必须一路落到字底——否则 7 会比 2/0 矮整整一笔，
+        // 手机上字号一缩，看着就像最后一个数字被裁掉半截。
+        const hasF = lit.indexOf('f') >= 0, hasE = lit.indexOf('e') >= 0;
+        const hasB = lit.indexOf('b') >= 0, hasC = lit.indexOf('c') >= 0;
+        const vLen = flowStemLength(lit.indexOf('d') >= 0, dh, t);
+        if (hasF && hasE) ctx.rect(x, y0 + t, t, vLen);
+        else {
+            if (hasF) ctx.rect(x, y0 + t, t, upperH);
+            if (hasE) ctx.rect(x, midBot, t, lowerH);
+        }
+        if (hasB && hasC) ctx.rect(x + dw - t, y0 + t, t, vLen);
+        else {
+            if (hasB) ctx.rect(x + dw - t, y0 + t, t, upperH);
+            if (hasC) ctx.rect(x + dw - t, midBot, t, lowerH);
+        }
+    }
+    const grad = ctx.createLinearGradient(0, y0, 0, y0 + dh);
+    grad.addColorStop(0, cfg.from || '#ff7898');
+    grad.addColorStop(1, cfg.to || '#ffc94f');
+    ctx.globalAlpha = clamp(Number(cfg.opacity == null ? 100 : cfg.opacity), 0, 100) / 100;
+    if (cfg.outline === 1) {
+        // 只描边：字腔和笔画内部都透出照片，只留一圈渐变轮廓。
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = Math.max(1, t * 0.28);
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+    } else {
+        ctx.fillStyle = grad;
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+// 拼贴墙外边框：只给 collage 用，0 表示完全贴边；宽度按短边比例，不另起导出设置。
+function drawCollageBorder(ctx, pk, W, H) {
+    const pct = clamp(Number(pk && pk.collageBorder) || 0, 0, 40);
+    if (pct <= 0) return;
+    const b = Math.max(0.5, Math.min(W, H) * pct / 1000);
+    ctx.save();
+    ctx.fillStyle = rgba(parseColor((pk && pk.borderColor) || '000000', 100));
+    ctx.fillRect(0, 0, W, b);
+    ctx.fillRect(0, H - b, W, b);
+    ctx.fillRect(0, b, b, H - b * 2);
+    ctx.fillRect(W - b, b, b, H - b * 2);
+    ctx.restore();
 }
 
 // 钳制轴位:只保留当前布局定义的那几条轴(切换布局后不残留旧轴),
@@ -1856,7 +2454,8 @@ function puzzleGeometry(pk, W, H, unit) {
     const layout = p.layout || 'single';
     const axes = clampPuzzleAxes(layout, p.axisVals);
     const U = (typeof unit === 'number' && unit > 0) ? unit : Math.min(Wn, Hn);
-    const gapPx = Math.max(0, (p.gap == null ? 6 : p.gap) * (U / 1000) * 0.5);
+    const gapVal = layout === 'collage' ? (p.collageGap == null ? 0 : p.collageGap) : p.gap;
+    const gapPx = Math.max(0, (gapVal == null ? 6 : gapVal) * (U / 1000) * 0.5);
     const shiftX = gapPx / Wn, shiftY = gapPx / Hn;
     const bandFrac = puzzleCapBandFrac(p, Wn, Hn);
     const baseFrac = Math.min(0.6, Math.max(Hn / 1000, gapPx * 2) / Hn);
@@ -1864,15 +2463,16 @@ function puzzleGeometry(pk, W, H, unit) {
     // 最低留 35%：字幕带再高也不能把拼图压没
     const yScale = Math.max(0.35, 1 - extraFrac);
     const EPS = 1e-6;
-    let raw = buildPuzzleSlots(layout, axes);
-    if (yScale < 1 - EPS) raw = raw.map(r => [r[0], r[1] * yScale, r[2], r[3] * yScale]);
+    let raw = buildPuzzleSlots(layout, axes, p);
+    const withTag = (base, r) => { if (typeof r[4] === 'string' && r[4]) base.push(r[4]); return base; };
+    if (yScale < 1 - EPS) raw = raw.map(r => withTag([r[0], r[1] * yScale, r[2], r[3] * yScale], r));
     const rects = raw.map(r => {
         let x0 = r[0], y0 = r[1], x1 = r[0] + r[2], y1 = r[1] + r[3];
         if (x0 <= EPS) x0 += shiftX;
         if (x1 >= 1 - EPS) x1 -= shiftX;
         if (y0 <= EPS) y0 += shiftY;
         if (y1 >= yScale - EPS) y1 -= shiftY;
-        return [x0, y0, x1 - x0, y1 - y0];
+        return withTag([x0, y0, x1 - x0, y1 - y0], r);
     });
     return { rects, raw, bandFrac, yScale, gapPx, gapUnit: U, axes };
 }
@@ -2032,10 +2632,149 @@ function drawEmptyPuzzleSlot(ctx, x, y, w, h, idx) {
     ctx.restore();
 }
 
+/* 拼图预览降采样。
+   一帧要铺几十格，每格都把 4000px 原图重采样到 200px 左右的目标矩形。
+   代理尺寸必须贴近「目标显示像素」，不要贪大 —— 这是踩过的坑：
+   实测 72 格铺到 1600×900 的首帧（强制光栅化）：
+
+     代理 1024 → 4402ms      ← 上一版就是这么设的，等于把界面冻住 4 秒
+     代理 512  → 89.5ms
+     代理 384  → 32.8ms
+     代理 256  → 20.2ms
+     原图 4000 → 9.2ms       ← 反而最快（<img> 自带预生成的降采样层级）
+
+   原因不在像素总量，在缩放比：1024→200 是 5 倍下采样，落到 Skia 的高质量重采样
+   路径上，72 张一次性爆发；而 <img> 原图走的是浏览器预烘焙的金字塔层级。
+   所以代理边长按槽位数分档，最大 512；纯 canvas 源（调色烘焙）没有金字塔，
+   才真正需要代理。
+   导出(noSelection)仍走原图，成品分辨率不受影响。
+   代理只做等比缩小，宽高比不变 —— puzzleFit 用的是比例，绘制矩形完全一致。 */
+const PUZZLE_PROXY_MAX = 512;
+// 分档：格子越多，单格在屏幕上越小，代理也该越小。上限 512 是 Skia 高质量
+// 下采样的拐点，超过它单张成本会跳一个数量级。
+function puzzleProxyEdgeOf(n) {
+    if (n <= 4) return 512;
+    if (n <= 9) return 448;
+    if (n <= 16) return 384;
+    if (n <= 32) return 320;
+    return 256;
+}
+// 拼图预览的后备缓冲长边上限。displayMax=1800 在 DPR 2 的屏上会开出 3556×2000 的
+// 后备像素，而窗口里能看到的往往只有 1000–1400 宽 —— 等于每帧多算 3 倍以上的像素。
+// 压到 1600 长边：填充率降 4 倍，STYLE 尺寸(_logW)不变，看到的是画面尺寸一样、略软一点。
+// 导出/预设墙缩略图走 noSelection=true，不经过这个上限。
+const PUZZLE_PREVIEW_EDGE = 1600;
+// 缓存按 (源对象, 边长) 两级：同一张图在不同版式下需要的代理尺寸不同，
+// 只按源对象存会让换版式时反复重建。
+const _puzzleProxyCache = (typeof WeakMap === 'function') ? new WeakMap() : null;
+
+// 代理可能是 <img>/canvas（有 naturalWidth）或 ImageBitmap（只有 width）。
+// 拼图各处算 cover 比例都读这两个，统一走这里。
+function srcPxW(s) { return (s && (s.naturalWidth || s.width)) || 1; }
+function srcPxH(s) { return (s && (s.naturalHeight || s.height)) || 1; }
+
+function puzzleProxyOf(src, edge) {
+    if (!src || !_puzzleProxyCache) return src;
+    const target = Math.min(PUZZLE_PROXY_MAX, Math.max(128, Math.round(edge || PUZZLE_PROXY_MAX)));
+    const sw = sw2(src), sh = sh2(src);
+    if (!sw || !sh) return src;
+    // 原图本来就不大于目标：直接用，省一次绘制也省一份内存。
+    if (Math.max(sw, sh) <= target) return src;
+    // 一律建小代理，<img> 也不例外。
+    // 曾经的「<img> 直通」结论来自一个只换 8 个源对象的探针：同一个对象被 9 个格子
+    // 复用时，Chrome 会缓存它的缩放结果，于是「原图直绘 9.2ms」看起来最快。
+    // 照片墙是 72 张**各不相同**的图，没有任何复用 —— 直绘实测 1566ms 一帧。
+    const key = target + '|' + (src._qfsGradeKey || '') + '|' + sw + 'x' + sh + '|' + (src.src || '');
+    let slot = _puzzleProxyCache.get(src);
+    if (!slot) { slot = new Map(); _puzzleProxyCache.set(src, slot); }
+    const hit = slot.get(target);
+    if (hit && hit.key === key) return hit.bmp || hit.el || src;
+    try {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(sw * target / Math.max(sw, sh)));
+        c.height = Math.max(1, Math.round(sh * target / Math.max(sw, sh)));
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = true;
+        // 降到 'low'：反正最终还要再缩到格子大小，两次滤波叠加肉眼看不出，
+        // 但 'medium' 在大比例下采样上要贵好几倍（首帧实测差 3 倍）。
+        g.imageSmoothingQuality = 'low';
+        g.drawImage(src, 0, 0, c.width, c.height);
+        const rec = { el: c, bmp: null, key };
+        slot.set(target, rec);
+        // 异步把它升级成 ImageBitmap —— 这是拼图首帧能不能瞬间出画面的关键。
+        // canvas 作为 drawImage 的源，每个**不同对象**首次使用都要拍一次快照：
+        // 实测 72 个不同 canvas 铺满一帧 1186ms，而同一个 canvas 画 72 次是 0ms、
+        // 72 个 ImageBitmap 也是 0ms。ImageBitmap 本身就是纹理，没有这次快照。
+        // 升级在后台完成，下一次重绘自动走快路径。
+        if (typeof createImageBitmap === 'function') {
+            createImageBitmap(c).then((bmp) => {
+                if (rec.key === key) rec.bmp = bmp;
+            }).catch(() => { /* 老环境没有/失败就用 canvas */ });
+        }
+        return c;
+    } catch (_) {
+        return src;
+    }
+}
+
+function sw2(s) { return (s && (s.naturalWidth || s.width)) || 0; }
+function sh2(s) { return (s && (s.naturalHeight || s.height)) || 0; }
+
+// 预热：在用户还没看到拼图之前，把这次版式要用到的代理直接建出来。
+// 关键是**直接用 createImageBitmap(原图, {resizeWidth})**，不要先建 canvas 再转 ——
+// 后者会强制光栅化那张 canvas（实测 72 张 1423ms 的同步块），前功尽弃。
+// createImageBitmap 的缩放走浏览器内部线程，主线程全程可响应；
+// 建好的 ImageBitmap 是现成纹理，绘制 0ms。
+async function prewarmPuzzleProxies(app) {
+    if (!app || typeof createImageBitmap !== 'function') return 0;
+    const pk = (app.template && app.template.puzzle) || {};
+    if (!pk.enabled) return 0;
+    const n = puzzleSlotCountOf(pk.layout || 'single', pk);
+    const edge = puzzleProxyEdgeOf(n);
+    const srcs = (app.images && app.images.length) ? app.images : (app.image ? [app.image] : []);
+    const seen = new Set();
+    const list = [];
+    for (const im of srcs) {
+        if (!im) continue;
+        const src = (typeof photoSrc === 'function') ? photoSrc(im) : im.el;
+        if (!src || seen.has(src)) continue;
+        seen.add(src);
+        const sw = sw2(src), sh = sh2(src);
+        if (!sw || !sh || Math.max(sw, sh) <= edge) continue;   // 本来就够小，直接用原图
+        list.push({ src, sw, sh });
+    }
+    // 分批发起：即使 createImageBitmap 自带一点同步开销（实测 72 张连着发起会出现
+    // 一个 800ms 的长任务），每批之间让出主线程后，界面每一段都能响应。
+    const BATCH = 8;
+    for (let i = 0; i < list.length; i += BATCH) {
+        const batch = list.slice(i, i + BATCH);
+        await Promise.all(batch.map(({ src, sw, sh }) => {
+            const tw = Math.max(1, Math.round(sw * edge / Math.max(sw, sh)));
+            const th = Math.max(1, Math.round(sh * edge / Math.max(sw, sh)));
+            const key = edge + '|' + (src._qfsGradeKey || '') + '|' + sw + 'x' + sh + '|' + (src.src || '');
+            return createImageBitmap(src, { resizeWidth: tw, resizeHeight: th, resizeQuality: 'low' })
+                .then((bmp) => {
+                    let slot = _puzzleProxyCache.get(src);
+                    if (!slot) { slot = new Map(); _puzzleProxyCache.set(src, slot); }
+                    const rec = slot.get(edge);
+                    if (rec) { if (rec.key === key) rec.bmp = bmp; }
+                    else slot.set(edge, { el: null, bmp, key });
+                    return 1;
+                })
+                .catch(() => null);
+        }));
+        if (i + BATCH < list.length) await new Promise((r) => setTimeout(r, 0));
+    }
+    return list.length;
+}
+
+
 function renderPuzzle(app, compare, noSelection) {
     const pk = (app.template && app.template.puzzle) || {};
     const layout = pk.layout || 'single';
-    const n = puzzleSlotCountOf(layout);
+    const n = puzzleSlotCountOf(layout, pk);
+    // 代理边长只由槽位数决定（不受手势/画布尺寸影响），保证同一版式下缓存键稳定
+    const proxyEdge = puzzleProxyEdgeOf(n);
     const srcs = (app.images && app.images.length) ? app.images : (app.image ? [app.image] : []);
     // 槽位配置:兼容数组/对象计数两种存储;逐格解析实际使用的照片
     const slotsRaw = pk.slots;
@@ -2062,7 +2801,7 @@ function renderPuzzle(app, compare, noSelection) {
             if (W / H !== R) H = Math.max(20, Math.round(W / R));
         }
     }
-    const ctx = setupCanvas(app, W, H);
+    const ctx = setupCanvas(app, W, H, { maxEdge: noSelection ? 0 : PUZZLE_PREVIEW_EDGE, noShrink: !!noSelection });
 
     const Wn = W || 1, Hn = H || 1;
     // 几何统一走 puzzleGeometry：格子矩形、底部字幕带让位、贴边内缩都在那里算一份，
@@ -2082,7 +2821,7 @@ function renderPuzzle(app, compare, noSelection) {
     const capFs = Math.max(Wn, Hn) / 4000;
 
     if (pk.bgMode === 1 && used[0]) {
-        drawDetailBlurBackground(ctx, used, rawSlots, Wn, Hn);
+        drawDetailBlurBackground(ctx, used, rawSlots, Wn, Hn, proxyEdge);
     } else {
         ctx.fillStyle = rgba(border);
         ctx.fillRect(0, 0, Wn, Hn);
@@ -2098,7 +2837,11 @@ function renderPuzzle(app, compare, noSelection) {
         });
     }
 
-    const rectPx = slots0.map(r => [px(r[0]), py(r[1]), pw(r[2]), ph(r[3])]);
+    const rectPx = slots0.map(r => {
+        const q = [px(r[0]), py(r[1]), pw(r[2]), ph(r[3])];
+        if (typeof r[4] === 'string' && r[4]) q.push(r[4]);
+        return q;
+    });
 
     // 间隙字幕:行内全宽通栏带;h 间隙按"行"计数(行数 = 横轴数 + 1,最后一条为底部字幕带),v 间隙按竖轴
     const gcs = pk.gapCaptions;
@@ -2126,10 +2869,15 @@ function renderPuzzle(app, compare, noSelection) {
         ctx.setLineDash([]);
         ctx.restore();
     };
-    rectPx.forEach((r, i) => {
-        const sc = slots[i] || {};
-        const im = used[i] || null;
+    // 拖动中的快速路径：手指/鼠标在滑块上时，用户看的是「格子跟着动」，
+    // 不是圆角和投影。每格省掉一次圆角路径 + 一次阴影合成，72 格就是 72 次。
+    // 松手后 endGesture 会重画一帧全质量画面，所以不会留下"直角/没阴影"的观感。
+    const fastDrag = !noSelection && app._gesture === true;
+    // 照片墙的每一格都是照片：数字下面也一样，可单独缩放位移。
+    rectPx.forEach((r, idx) => {
         const rx = r[0], ry = r[1], rw = r[2], rh = r[3];
+        const sc = slots[idx] || {};
+        const im = used[idx] || null;
         if (!im || !photoSrc(im)) {
             // 导出(noSelection)不画灰块：以前灰块会原样进成品，只有打开文件才发现
             // 9 宫格多出几个色块。空格直接留底色（模糊底模式则露出虚化背景），
@@ -2138,9 +2886,9 @@ function renderPuzzle(app, compare, noSelection) {
             ctx.fillStyle = 'rgba(224,224,224,1)';
             ctx.fillRect(rx, ry, rw, rh);
             // 预览里给空格一个明确入口
-            drawEmptyPuzzleSlot(ctx, rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2), i + 1);
+            drawEmptyPuzzleSlot(ctx, rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2), idx + 1);
             // 空格也画选中框:点它往往是为了把照片放进这一格
-            if (app._activePuzzleSlot === i) drawSlotSel(rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2));
+            if (app._activePuzzleSlot === idx) drawSlotSel(rx + gapPx, ry + gapPx, Math.max(1, rw - gapPx * 2), Math.max(1, rh - gapPx * 2));
             return;
         }
         ctx.save();
@@ -2150,10 +2898,14 @@ function renderPuzzle(app, compare, noSelection) {
         // (旧写法拿像素 r[1] 去比 0-1 归一化轴位,恒真 —— gap>0 时每一行都被削掉 gth。)
         const chh = Math.max(1, rh - gapPx * 2);
         // 格子圆角(用户可调,默认3%)
-        const cornerPct = (pk.cornerRadius == null ? 3 : pk.cornerRadius) / 100;
-        const cr = Math.max(0, Math.min(cw, chh) * cornerPct);
+        const cornerVal = layout === 'collage'
+            ? (pk.collageCorner == null ? 0 : pk.collageCorner)
+            : (pk.cornerRadius == null ? 3 : pk.cornerRadius);
+        const cornerPct = cornerVal / 100;
+        // 拖动中圆角按 0 处理：省掉每格一条圆角路径，也省掉 Skia 建圆角 clip mask 的开销
+        const cr = fastDrag ? 0 : Math.max(0, Math.min(cw, chh) * cornerPct);
         // 格子阴影(模糊模式下在clip之前画,只画投影不填色)
-        if (pk.bgMode === 1) {
+        if (pk.bgMode === 1 && !fastDrag) {
             ctx.save();
             ctx.shadowColor = 'rgba(0,0,0,0.65)';
             ctx.shadowBlur = Math.max(20, Math.min(cw, chh) * 0.1);
@@ -2166,15 +2918,19 @@ function renderPuzzle(app, compare, noSelection) {
         }
         ctx.save();
         ctx.beginPath();
-        if (typeof ctx.roundRect === 'function') ctx.roundRect(cx, cy, cw, chh, cr);
+        // cr≈0（含拖动快速路径）时画矩形裁剪：Skia 的矩形 clip 比圆角 clip 便宜一个量级，
+        // 而 cover 模式下图片必然溢出格子，clip 这一步省不掉。
+        if (cr > 0.5 && typeof ctx.roundRect === 'function') ctx.roundRect(cx, cy, cw, chh, cr);
         else ctx.rect(cx, cy, cw, chh);
         ctx.clip();
         const fillMode = sc.fillMode || pk.slotFill || 'cover';
         const zoom = sc.zoom != null ? sc.zoom : (pk.zoom != null ? pk.zoom : 100);
         const offX = clamp(sc.offsetX != null ? sc.offsetX : (pk.offsetX || 0), -100, 100);
         const offY = clamp(sc.offsetY != null ? sc.offsetY : (pk.offsetY || 0), -100, 100);
-        const imSrc = photoSrc(im);
-        const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, imSrc.naturalWidth, imSrc.naturalHeight, fillMode, zoom, offX, offY);
+        // 预览吃代理（边长按槽位数分档，见 puzzleProxyEdgeOf），导出吃原图：
+        // 这是 66ms/帧 降到可用区间的主要一步。代理定太大反而更慢（1024 会冻 4 秒）。
+        const imSrc = noSelection ? photoSrc(im) : puzzleProxyOf(photoSrc(im), proxyEdge);
+        const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, srcPxW(imSrc), srcPxH(imSrc), fillMode, zoom, offX, offY);
         // 格子内图片旋转(0/90/180/270)
         const rot = ((sc.rotate || 0) % 4 + 4) % 4;
         if (rot === 0) {
@@ -2185,20 +2941,27 @@ function renderPuzzle(app, compare, noSelection) {
             ctx.rotate(rot * Math.PI / 2);
             const rw = (rot % 2 === 1) ? chh : cw;
             const rh = (rot % 2 === 1) ? cw : chh;
-            const rscale = Math.max(rw / (imSrc.naturalWidth || 1), rh / (imSrc.naturalHeight || 1));
-            const rdw = (imSrc.naturalWidth || 1) * rscale;
-            const rdh = (imSrc.naturalHeight || 1) * rscale;
+            const rscale = Math.max(rw / srcPxW(imSrc), rh / srcPxH(imSrc));
+            const rdw = srcPxW(imSrc) * rscale;
+            const rdh = srcPxH(imSrc) * rscale;
             ctx.drawImage(imSrc, -rdw / 2, -rdh / 2, rdw, rdh);
             ctx.restore();
         }
         ctx.restore();
         // 格子画面字幕:叠印在该格图片上,宽度随格子自适应(门牌号 S<i>);
         // vAlign 可选 bottom/middle/top，direction='vertical' 时竖排
-        const scap = (pk.captions && pk.captions[i]);
+        const scap = (pk.captions && pk.captions[idx]);
         if (scap && (scap.line1 || scap.line2)) drawPuzzleCaption(ctx, scap, { x: cx, y: cy, w: cw, h: chh }, scap.vAlign || 'bottom', capFs);
         // 选中格高亮(空格在分支里已画)
-        if (app._activePuzzleSlot === i) drawSlotSel(cx, cy, cw, chh);
+        if (app._activePuzzleSlot === idx) drawSlotSel(cx, cy, cw, chh);
+        // 收掉本格开头那次 save。以前每格都漏一次：72 格一帧就多 71 层 save，
+        // 调用方拿到的是带缩放的画布，随后画的选中框/参考线全被再缩一次。
+        ctx.restore();
     });
+
+    if (layout === 'collage') drawCollageBorder(ctx, pk, Wn, Hn);
+    // 巨大渐变的 2026 盖在照片墙上方；只填笔画，字腔透出照片。
+    if (layout === 'flow') drawFlowYearGlyph(ctx, pk, Wn, Hn);
 
     if (gcs) {
         for (const key in gcs) {
@@ -2236,11 +2999,13 @@ function renderPuzzle(app, compare, noSelection) {
     const pick = app._puzzlePick;
     if (pick && photoSrc(pick)) {
         ctx.save();
-        const pickSrc = photoSrc(pick);
-        if (pick.mode === 'target' && rectPx[pick.target]) {
-            const r = rectPx[pick.target];
+        const pickSrc = noSelection ? photoSrc(pick) : puzzleProxyOf(photoSrc(pick), proxyEdge);
+        const piw = srcPxW(pickSrc) || pick.iw, pih = srcPxH(pickSrc) || pick.ih;
+        const targetRect = rectPx[pick.target] || null;
+        if (pick.mode === 'target' && targetRect) {
+            const r = targetRect;
             const cx = r[0] + gapPx, cy = r[1] + gapPx, cw = Math.max(1, r[2] - gapPx * 2), chh = Math.max(1, r[3] - gapPx * 2);
-            const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, pick.iw, pick.ih, pk.slotFill || 'cover', 100, 0, 0);
+            const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, piw, pih, pk.slotFill || 'cover', 100, 0, 0);
             ctx.globalAlpha = 0.45;
             ctx.drawImage(pickSrc, fit.dx, fit.dy, fit.dw, fit.dh);
             ctx.globalAlpha = 0.9;
@@ -2254,7 +3019,7 @@ function renderPuzzle(app, compare, noSelection) {
             ctx.setLineDash([]);
         } else {
             const w0 = pick.w0 || 1, h0 = pick.h0 || 1;
-            const fit = puzzleFit({ x: 0, y: 0, w: w0, h: h0 }, pick.iw, pick.ih, 'cover', 100, 0, 0);
+            const fit = puzzleFit({ x: 0, y: 0, w: w0, h: h0 }, piw, pih, 'cover', 100, 0, 0);
             ctx.globalAlpha = 0.8;
             ctx.drawImage(pickSrc, pick.x - fit.dw / 2, pick.y - fit.dh / 2, fit.dw, fit.dh);
         }
@@ -2280,46 +3045,109 @@ function renderPuzzle(app, compare, noSelection) {
         }
     }
 
+    // 覆盖层：照片墙画完再叠，和单图边框的 AI 图层同一套格式。
+    if (Array.isArray(pk.overlays) && pk.overlays.length && typeof window !== 'undefined' && window.AiLayers) {
+        try {
+            window.AiLayers.render(ctx, pk.overlays, Wn, Hn, null,
+                (l) => !!(l && l.type && l.type !== 'photo'));
+        } catch (e) {
+            if (typeof console !== 'undefined' && console.warn) console.warn('[puzzle] overlay render failed', e);
+        }
+    }
+
     ctx.restore();
+
+    // 用户元素（Logo / 文字转图片 / 贴纸 / 自由文字）与单图、相框管线同口径叠在成片上。
+    // 拼图此前只画格子与内置字幕，用户加的 Logo 数据还在模板里，但预览和导出都看不到。
+    // 元素叠层（与单图管线一样）用后备像素坐标，这里明确切回单位变换，
+    // 不依赖上面每格 save/restore 的收尾是否完全——位置和尺寸都不能被再缩一次。
+    const ocw = app.dom.canvas.width, och = app.dom.canvas.height;
+    const textScl = (app.dom.canvas._logW > 1) ? ocw / app.dom.canvas._logW : 1;
+    ctx.save();
+    try {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        drawOrderedUserElements(ctx, app.template, ocw, och, {
+            onlyFreeText: true, exif: false, cornerDecor: false, scl: textScl
+        });
+        drawDraftText(ctx, app.template, ocw, och, textScl);
+    } finally {
+        ctx.restore();
+    }
+
     if (typeof window !== 'undefined') window.__lastPuzzleGeom = { Wn, Hn, gapPx, layout, axes, bandFrac: geo.bandFrac, yScale };
     app.applyZoomStyle();
 }
 
 // 重虚化照片底:多格照片按格子位置无缝铺满再强模糊
-function drawDetailBlurBackground(ctx, used, rawSlots, Wn, Hn) {
+// 模糊照片底：整幅压暗 + 强模糊的底图，用户根本看不清细节，但它是「每帧重算」的
+// 重灾区 —— 旧实现每帧拿 72 张原图重画到 1/4 中间画布，再新建一块 canvas 做 blur。
+// 实测 72 格 / 1600×900 每帧 49.7ms（其中 30ms 在这层）。
+// 两条改动：① 走拼图代理，不再读原图像素；② 结果按「版式 + 间距 + 图签名」缓存，
+// 只有真的变了才重算。拖其它滑块时背景直接复用，不再每帧付一次模糊。
+let _pzBlurTmp = null;
+let _pzBlurCache = null; // { key, el }
+
+function _pzBlurTmpOf(w, h) {
+    let c = _pzBlurTmp;
+    if (!c) { c = _pzBlurTmp = document.createElement('canvas'); }
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    return c;
+}
+
+function drawDetailBlurBackground(ctx, used, rawSlots, Wn, Hn, proxyEdge) {
     const avail = used.filter(x => x && photoSrc(x));
     if (!avail.length) { ctx.fillStyle = '#eeeeee'; ctx.fillRect(0, 0, Wn, Hn); return; }
-    // 用 1/4 输出尺寸的中间画布绘制照片,再以强模糊上采样,得到柔和可辨的模糊照片底
+    // 1/4 输出尺寸足够：反正要被 blur 抹掉，没必要按原尺寸重采样
     const tw = Math.max(1, Math.round(Wn / 4));
     const th = Math.max(1, Math.round(Hn / 4));
-    const tmp = document.createElement('canvas');
-    tmp.width = tw; tmp.height = th;
+    const key = tw + 'x' + th + '|' + avail.map(x => (x.name || '') + ':' + (photoSrc(x) && photoSrc(x)._qfsGradeKey || '')).join(',')
+        + '|' + rawSlots.map(r => (r[0].toFixed(3) + ',' + r[1].toFixed(3) + ',' + r[2].toFixed(3) + ',' + r[3].toFixed(3))).join(';');
+    if (_pzBlurCache && _pzBlurCache.key === key) {
+        ctx.drawImage(_pzBlurCache.el, 0, 0, Wn, Hn);
+        ctx.fillStyle = 'rgba(0,0,0,0.12)';
+        ctx.fillRect(0, 0, Wn, Hn);
+        return;
+    }
+    const tmp = _pzBlurTmpOf(tw, th);
     const tctx = tmp.getContext('2d');
+    tctx.setTransform(1, 0, 0, 1, 0, 0);
+    tctx.clearRect(0, 0, tw, th);
     // 按原始格子位置(无间隙)把每张照片 cover 填满对应格子
     rawSlots.forEach((r, i) => {
         const im = avail[i % avail.length];
         if (!im) return;
         const dx = r[0] * tw, dy = r[1] * th, dw = r[2] * tw, dh = r[3] * th;
-        const imSrc2 = photoSrc(im);
-        const iw = imSrc2.naturalWidth, ih = imSrc2.naturalHeight;
+        const imSrc2 = puzzleProxyOf(photoSrc(im), proxyEdge);
+        const iw = srcPxW(imSrc2), ih = srcPxH(imSrc2);
+        if (!iw || !ih) return;
         const scale = Math.max(dw / iw, dh / ih);
         const cw = iw * scale, ch = ih * scale;
         tctx.drawImage(imSrc2, dx + (dw - cw) / 2, dy + (dh - ch) / 2, cw, ch);
     });
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'medium';
+    // 单独烘一块模糊结果，缓存起来；下次直接 drawImage，不再付 blur 的钱
+    let out = _pzBlurCache && _pzBlurCache.el;
+    if (!out) out = document.createElement('canvas');
+    if (out.width !== Wn || out.height !== Hn) { out.width = Wn; out.height = Hn; }
+    const octx = out.getContext('2d');
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.clearRect(0, 0, Wn, Hn);
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'low';
     // 模糊半径按画布长边比例,1800px 约 48px,600px 约 16px
     const blurPx = Math.max(8, Math.round(Math.min(Wn, Hn) / 36));
-    ctx.filter = 'blur(' + blurPx + 'px)';
-    ctx.drawImage(tmp, 0, 0, Wn, Hn);
-    ctx.restore();
+    octx.filter = 'blur(' + blurPx + 'px)';
+    octx.drawImage(tmp, 0, 0, Wn, Hn);
+    octx.filter = 'none';
+    _pzBlurCache = { key, el: out };
+    ctx.drawImage(out, 0, 0, Wn, Hn);
     // 微微压暗,避免背景照片与格内图片争抢视觉焦点
     ctx.fillStyle = 'rgba(0,0,0,0.12)';
     ctx.fillRect(0, 0, Wn, Hn);
 }
 
 window.__renderPuzzle = renderPuzzle;
+window.__puzzleProxyOf = puzzleProxyOf;
+window.__puzzleProxyEdgeOf = puzzleProxyEdgeOf;
 window.__render = renderToCanvas;
 // 供 app.js 的「拖动叠加层」复用,保证拖拽中的画法与整帧渲染像素一致
 window.getElementBitmap = getElementBitmap;
@@ -2327,14 +3155,22 @@ window.drawTextLine = drawTextLine;
 // 文字几何:命中框/选中框/面板要用同一份度量(见 textLineMetrics 注释)
 window.textLineMetrics = textLineMetrics;
 window.textLineDir = textLineDir;
-window.drawLogoElements = drawLogoElements;
 window.PUZZLE_LAYOUT_TYPES = PUZZLE_LAYOUT_TYPES;
 window.PUZZLE_LAYOUT_AXES = PUZZLE_LAYOUT_AXES;
 window.__buildPuzzleSlots = buildPuzzleSlots;
+window.__buildFlowRects = buildFlowRects;
+window.__flowColsOf = flowColsOf;
+window.__flowStemLength = flowStemLength;
+window.__collageRects = collageRectsOf;
+window.__collageTemplateList = collageTemplateList;
 window.__puzzleGeometry = puzzleGeometry;
 window.__puzzleCapBandFrac = puzzleCapBandFrac;
 window.__clampPuzzleAxes = clampPuzzleAxes;
 window.__puzzleFit = puzzleFit;
+// 拼图代理预热（见 prewarmPuzzleProxies 的注释）：进拼图页前先跑一遍，
+// 把 72 个代理升级成 ImageBitmap，首帧才不会因为「每个 canvas 源首次都要
+// 拍快照」而同步冻住 1 秒多。
+window.__prewarmPuzzleProxies = prewarmPuzzleProxies;
 // photoSrc 显式导出：engine-styles.js 的相框/卡片管线（44 个预设）靠 window.photoSrc
 // 取「调色过就取烘焙画布、否则取原图」。以前能用是因为经典脚本的顶层函数会自动挂到
 // window —— 但哪天把 engine.js 包进 IIFE 或改成 ES module，这行就会静默失效：
