@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     env:
       # 未配置 Developer ID 时明确关闭自动发现/自动签名,产物为 unsigned DMG/ZIP
