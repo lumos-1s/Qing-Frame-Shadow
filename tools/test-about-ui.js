@@ -54,8 +54,11 @@ ipcMain.handle('copy-text', (_e, text) => {
     return { ok: true };
 });
 ipcMain.handle('save-diagnostics', () => ({ ok: true, path: path.join(process.env.TEMP || '.', 'qf-diag.txt') }));
-ipcMain.handle('check-for-updates', () => ({ ok: true }));
-ipcMain.handle('start-update-download', () => ({ ok: true }));
+let updateCheckCalls = 0;
+let updateDownloadCalls = 0;
+let updateDownloadReply = { ok: true };
+ipcMain.handle('check-for-updates', () => { updateCheckCalls++; return { ok: true }; });
+ipcMain.handle('start-update-download', () => { updateDownloadCalls++; return updateDownloadReply; });
 ipcMain.handle('quit-and-install', () => ({ ok: true }));
 for (const c of ['open-image', 'open-images', 'open-sticker-image', 'import-template', 'open-qfs', 'save-template', 'load-template', 'delete-template', 'rename-template', 'export-template', 'export-qfs', 'save-user', 'logout-user', 'read-exif', 'save-image-base64', 'save-images-batch', 'pick-export-location', 'write-export-files']) {
     ipcMain.handle(c, () => (c.startsWith('open') ? { canceled: true } : { ok: true }));
@@ -161,6 +164,56 @@ app.whenReady().then(async () => {
     await exec(`window.App._onUpdaterEvent({ type: 'error', message: '网络异常' })`);
     s = await exec(`({ text: document.getElementById('aboutUpdateStatus').textContent, action: document.getElementById('aboutUpdateAction').textContent })`);
     check(s.text.includes('网络异常') && s.action === '重试下载', 'error 内联状态/重试', JSON.stringify(s));
+
+    // 横幅「重试」路径回归：启动检查失败（没有 _updateInfo）后点重试，不能直接调下载
+    //（主进程 electron-updater 会抛 Please check update first，渲染层未 catch 就弹异步错误）。
+    await exec(`(() => {
+        window.__unhandled = 0;
+        window.addEventListener('unhandledrejection', () => { window.__unhandled++; });
+        window.App._aboutInfo = { packaged: true, portable: false };
+        window.App._updater = { state: 'error' };
+        window.App._updateInfo = null;
+        window.App._onUpdaterEvent({ type: 'error', message: '网络异常' });
+        return true;
+    })()`);
+    updateCheckCalls = 0; updateDownloadCalls = 0;
+    await exec(`window.App.updateAction()`);
+    await new Promise(r => setTimeout(r, 150));
+    let u = await exec(`({ unhandled: window.__unhandled, state: window.App._updater && window.App._updater.state })`);
+    check(updateDownloadCalls === 0 && updateCheckCalls === 1,
+        '失败后点重试先重新检查，不直接调下载', `check=${updateCheckCalls} download=${updateDownloadCalls}`);
+    check(u.unhandled === 0, '重试不产生未捕获的异步错误', JSON.stringify(u));
+
+    // 下载返回失败（含主进程兜住的 Please check update first）时，横幅给「下载更新失败」且无未捕获错误
+    updateCheckCalls = 0; updateDownloadCalls = 0;
+    updateDownloadReply = { ok: false, message: '网络断了' };
+    await exec(`(() => { window.App._onUpdaterEvent({ type: 'available', version: '0.1.34' }); window.App.updateAction(); return true; })()`);
+    await new Promise(r => setTimeout(r, 150));
+    u = await exec(`({ unhandled: window.__unhandled, text: document.getElementById('updateBannerText').textContent,
+        display: document.getElementById('updateBanner').style.display, state: window.App._updater && window.App._updater.state })`);
+    check(updateDownloadCalls === 1 && u.text.includes('下载更新失败：网络断了') && !/remote method|Please check/i.test(u.text),
+        '下载失败时横幅显示「下载更新失败」，不透出 IPC 原始英文报错', JSON.stringify(u));
+    check(u.unhandled === 0, '下载失败不弹未捕获异步错误', JSON.stringify(u));
+
+    // 重试时确认已是最新：收掉横幅、提示已是最新，不残留错误
+    updateDownloadReply = { ok: false, latest: true, message: '当前已是最新版本，无需下载' };
+    await exec(`(() => { window.App._onUpdaterEvent({ type: 'available', version: '0.1.34' }); window.App.updateAction(); return true; })()`);
+    await new Promise(r => setTimeout(r, 150));
+    u = await exec(`({ unhandled: window.__unhandled, display: document.getElementById('updateBanner').style.display,
+        info: window.App._updateInfo, state: window.App._updater && window.App._updater.state })`);
+    check(u.display === 'none' && u.info === null && u.unhandled === 0,
+        '补检查发现已是最新时收掉错误横幅', JSON.stringify(u));
+    check(await exec(`document.getElementById('aboutUpdateStatus').textContent`).then(t => t.includes('发现新版本') || t.includes('已是最新')),
+        '关于页状态同步更新');
+
+    // 关于页「立即更新」遇到 latest 也应是「已是最新版本」而非报错
+    await exec(`(() => { window.App._updateInfo = { version: '0.1.34' }; return window.App.aboutStartDownload(); })()`);
+    await new Promise(r => setTimeout(r, 150));
+    const aboutLatest = await exec(`({ text: document.getElementById('aboutUpdateStatus').textContent,
+        action: document.getElementById('aboutUpdateAction').textContent, info: window.App._updateInfo })`);
+    check(aboutLatest.text.includes('已是最新版本') && aboutLatest.action === '' && aboutLatest.info === null,
+        '关于页下载遇 latest 显示已是最新版本', JSON.stringify(aboutLatest));
+    updateDownloadReply = { ok: true };
     await exec(`(() => { window.App._aboutInfo = { packaged: true, portable: true }; window.App.syncAboutUpdateState(); })()`);
     s = await exec(`({ text: document.getElementById('aboutUpdateStatus').textContent, action: document.getElementById('aboutUpdateAction').textContent, mode: document.getElementById('aboutUpdateAction').dataset.mode })`);
     check(s.text.includes('便携版') && s.action === '前往 Releases' && s.mode === 'releases', 'portable 手动下载提示', JSON.stringify(s));

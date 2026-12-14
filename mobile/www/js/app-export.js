@@ -1255,7 +1255,7 @@ window.App = Object.assign(window.App || {}, {
             this._setAboutUpdateStatus('更新已下载，重启生效', 'ok');
             this._setAboutUpdateAction('立即重启', 'install');
         } else if (ev.type === 'error') {
-            this._setAboutUpdateStatus('更新失败：' + (ev.message || '网络异常'), 'error');
+            this._setAboutUpdateStatus((ev.stage === 'download' ? '下载失败：' : '更新失败：') + (ev.message || '网络异常'), 'error');
             this._setAboutUpdateAction(this._updateInfo ? '重试下载' : '重试检查', this._updateInfo ? 'download' : 'check');
         }
     },
@@ -1320,9 +1320,18 @@ window.App = Object.assign(window.App || {}, {
         this._setAboutUpdateAction('');
         this._setAboutUpdateStatus('正在准备下载更新…');
         const r = await api.startUpdateDownload().catch((e) => ({ ok: false, message: (e && e.message) || '下载失败' }));
-        if (r && r.ok === false) {
-            this._setAboutUpdateStatus('下载更新失败：' + ((r && r.message) || '网络异常'), 'error');
-            this._setAboutUpdateAction('重试下载', 'download');
+        if (r && r.alreadyRunning) {
+            this._setAboutUpdateStatus('更新正在下载中…');
+            this._setAboutUpdateAction('');
+        } else if (r && r.ok === false) {
+            if (r.latest) {
+                this._updateInfo = null;
+                this._setAboutUpdateStatus('已是最新版本', 'ok');
+                this._setAboutUpdateAction('');
+            } else {
+                this._setAboutUpdateStatus('下载更新失败：' + ((r && r.message) || '网络异常'), 'error');
+                this._setAboutUpdateAction(this._updateInfo ? '重试下载' : '重试检查', this._updateInfo ? 'download' : 'check');
+            }
         } else if (this._aboutUpdateSeen !== 'downloaded') {
             // 正常情况下 downloaded 事件会先到;这里兜底,避免一直停在"准备下载"。
             this._setAboutUpdateStatus('更新已下载，重启生效', 'ok');
@@ -1452,7 +1461,10 @@ window.App = Object.assign(window.App || {}, {
             showSlow(true);
             b.style.display = 'flex';
         } else if (ev.type === 'not-available') {
+            this._updateInfo = null;
             if (this._checking) { this.setStatus('已是最新版本'); this._checking = false; }
+            // 之前失败留下的横幅（重试后确认已是最新）一并收掉
+            if (b) b.style.display = 'none';
             showSlow(false);
         } else if (ev.type === 'progress') {
             const p = Math.max(0, Math.min(100, Math.round((ev.percent || 0) * 10) / 10));
@@ -1469,7 +1481,7 @@ window.App = Object.assign(window.App || {}, {
             showSlow(false);
             b.style.display = 'flex';
         } else if (ev.type === 'error') {
-            t.textContent = '检查更新失败：' + (ev.message || '网络异常');
+            t.textContent = (ev.stage === 'download' ? '下载更新失败：' : '检查更新失败：') + (ev.message || '网络异常');
             if (barWrap) barWrap.style.display = 'none';
             if (act) { act.textContent = '重试'; act.disabled = false; }
             showSlow(true);
@@ -1493,9 +1505,25 @@ window.App = Object.assign(window.App || {}, {
         const api = window.qingframe;
         if (!api) return;
         if (st === 'downloaded') { if (api.quitAndInstall) api.quitAndInstall(); return; }
-        // available / error / idle → 开始下载(或重试);主进程 downloadUpdate 会推送 progress 事件
-        if (api.startUpdateDownload) api.startUpdateDownload();
-        else this.checkUpdates(true);
+        if (st === 'progress') return; // 下载中，按钮已禁用，别重复触发
+        // 手上还没有「检查到的新版」（启动检查失败/超时，或只点过检查）时先重新检查，
+        // 直接走下载会被主进程拒绝；检查到新版后 available 事件会把按钮变成「立即更新」。
+        if (!this._updateInfo) { this.checkUpdates(false); return; }
+        // available / error(下载失败) → 开始下载(或重试);主进程 downloadUpdate 会推送 progress 事件
+        if (api.startUpdateDownload) {
+            api.startUpdateDownload().then((r) => {
+                if (!r || r.ok !== false) return;
+                if (r.latest) {
+                    this._updateInfo = null;
+                    this._onUpdaterEvent({ type: 'not-available' });
+                    this.setStatus('已是最新版本');
+                    return;
+                }
+                this._onUpdaterEvent({ type: 'error', message: r.message || '下载失败', stage: 'download' });
+            }).catch((e) => {
+                this._onUpdaterEvent({ type: 'error', message: (e && e.message) || '下载失败', stage: 'download' });
+            });
+        } else this.checkUpdates(true);
     },
     hideUpdateBanner() {
         const b = document.getElementById('updateBanner');

@@ -1,6 +1,6 @@
 {
   "name": "qingframe-web",
-  "version": "0.1.34",
+  "version": "0.1.35",
   "description": "本地照片加框工具：艺术边框、光影、文字 Logo、模板与多图拼贴（Electron + Canvas 2D）",
   "main": "src/main/index.js",
   "scripts": {
@@ -165,7 +165,7 @@
     "test": "npm run check && npm run test:gui && npm run test:visual",
     "check": "node tools/run-script-chain.js check:chain",
     "test:chainrunner": "node tools/test-script-chain.js",
-    "check:chain": "npm run test:chainrunner && npm run lint && npm run mobile:check && npm run plugin:check && npm run check:bundles && npm run check:psversion && npm run test:ps:host && npm run frames:check && npm run check:contrast && npm run validate:presets && npm run check:readme && npm run check:brandlang && npm run check:caps && npm run check:marks && npm run test:frame && npm run test:ailayers && npm run test:photobrief && npm run test:framelint && npm run test:recipes && npm run test:aichannel && npm run test:aiimage && npm run test:zinecompiler && npm run test:zineimage && npm run test:colorspace && npm run test:localagent && npm run test:acp && npm run test:updatemirror && npm run test:mainio && npm run test:exifwrite && npm run test:focaleq && npm run test:syncadapt && npm run test:sharecode && npm run test:icons && npm run test:engine && npm run test:devicelayouts && npm run test:deviceux && npm run test:exportres && npm run test:devicematte && npm run test:device && npm run test:exportdir && npm run test:updatepolicy && npm run test:gradepresetstore && npm run test:rawview && npm run test:canvassyncnode && npm run test:styleparams && npm run test:desktoppolish && npm run test:stability && npm run test:colorqa",
+    "check:chain": "npm run test:chainrunner && npm run lint && npm run mobile:check && npm run plugin:check && npm run check:bundles && npm run check:psversion && npm run test:ps:host && npm run frames:check && npm run check:contrast && npm run validate:presets && npm run check:readme && npm run check:brandlang && npm run check:caps && npm run check:marks && npm run test:frame && npm run test:ailayers && npm run test:photobrief && npm run test:framelint && npm run test:recipes && npm run test:aichannel && npm run test:aiimage && npm run test:zinecompiler && npm run test:zineimage && npm run test:colorspace && npm run test:localagent && npm run test:acp && npm run test:updatemirror && npm run test:mainio && npm run test:exifwrite && npm run test:focaleq && npm run test:syncadapt && npm run test:sharecode && npm run test:icons && npm run test:engine && npm run test:devicelayouts && npm run test:deviceux && npm run test:exportres && npm run test:devicematte && npm run test:device && npm run test:exportdir && npm run test:updatepolicy && npm run test:updateflow && npm run test:gradepresetstore && npm run test:rawview && npm run test:canvassyncnode && npm run test:styleparams && npm run test:desktoppolish && npm run test:stability && npm run test:colorqa",
     "app:dir": "electron-builder --win --dir",
     "verify:dist": "node tools/verify-dist.js",
     "verify:pkg": "node tools/verify-dist.js --installers",
@@ -219,6 +219,7 @@
     "test:laststate": "node tools/run-electron.js tools/test-last-state.js",
     "test:drafttab": "node tools/run-electron.js tools/test-draft-tab.js",
     "test:updatepolicy": "node tools/test-update-policy.js",
+    "test:updateflow": "node tools/test-update-flow.js",
     "test:glasssize": "node tools/run-electron.js tools/test-liquid-glass-size.js",
     "test:applecard": "node tools/run-electron.js tools/test-apple-card.js",
     "test:applezoom": "node tools/run-electron.js tools/test-apple-zoom.js",

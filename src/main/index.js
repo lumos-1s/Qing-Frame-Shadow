@@ -10,6 +10,7 @@ const { buildAppMenuTemplate } = require('./app-menu');
 const { safeLeafName, safeExportName, autoExportTarget, EXPORT_EXTS } = require('./export-path');
 const { normalizeMirror, mirrorUrlFor, downloadVerified, releaseAssetUrl } = require('./update-mirror');
 const { normalizeAutoCheck, shouldAutoCheck } = require('./update-policy');
+const { friendlyUpdateError, createUpdateFlow } = require('./update-flow');
 const { importLogoPack } = require('./logo-pack');
 const gradePresetStore = require('./grade-preset-store');
 const { attachLayouts, VARIANTS } = require('./device-stack');
@@ -529,14 +530,6 @@ app.whenReady().then(() => {
             (e) => { clearTimeout(timer); reject(e); }
         );
     });
-    // 原始 feed 报错(JSON 解析栈)对用户不可读,推给 UI 时换成一句网络提示;日志仍保留原文
-    const friendlyUpdaterError = (msg) => {
-        const m = String(msg || '');
-        if (m.includes('Cannot parse releases feed') || m.includes('Unable to find latest version') || m.includes('ERR_UPDATER_INVALID_RELEASE_FEED')) {
-            return '无法连接 GitHub 更新源。请检查系统代理后重试，或到 GitHub Releases 手动下载新版';
-        }
-        return m || '网络异常';
-    };
     // 差量留种:把刚下载的安装包复制为缓存 installer.exe(体积相同则跳过,避免每次下载都复制 75MB)
     const seedCachedInstaller = () => {
         try {
@@ -556,6 +549,14 @@ app.whenReady().then(() => {
     // 清单来自 GitHub（含 sha512）；镜像只替换下载地址。两者都要留到最后才用。
     let lastUpdateInfo = null;
     let mirrorInstallerPath = '';
+    // 「检查到新版 → 才允许下载」的时序守卫见 update-flow.js：electron-updater 的 downloadUpdate
+    // 要求先成功 checkForUpdates 过一次，否则抛 "Please check update first"。
+    const updateFlow = createUpdateFlow({
+        check: () => updater.checkForUpdates(),
+        timeout: withTimeout,
+        timeoutMs: CHECK_TIMEOUT_MS,
+        timeoutLabel: '检查更新'
+    });
     if (app.isPackaged) {
         // portable 单文件版/未打包开发版不生成 app-update.yml,electron-updater 读取时会抛
         // ENOENT 导致启动后弹"检查更新失败";没有该文件就直接跳过自动更新。
@@ -574,12 +575,22 @@ app.whenReady().then(() => {
             autoUpdater.on('update-available', (info) => {
                 lastUpdateInfo = info || null;
                 mirrorInstallerPath = '';
+                updateFlow.markAvailable();
                 pushUpdater('available', { version: info && info.version, releaseNotes: info && (info.releaseNotes || info.releaseNotesString) });
             });
-            autoUpdater.on('update-not-available', () => pushUpdater('not-available'));
+            autoUpdater.on('update-not-available', () => { updateFlow.markNotAvailable(); pushUpdater('not-available'); });
             autoUpdater.on('download-progress', (p) => pushUpdater('progress', { percent: p && p.percent, speed: p && p.bytesPerSecond }));
             autoUpdater.on('update-downloaded', () => pushUpdater('downloaded'));
-            autoUpdater.on('error', (err) => { console.warn('[updater]', err && err.message); pushUpdater('error', { message: friendlyUpdaterError(err && err.message) }); });
+            autoUpdater.on('error', (err) => {
+                const raw = String(err && err.message || '');
+                console.warn('[updater]', raw);
+                // 未检查就下载是内部状态问题，由调用方返回明确提示，不再当成「检查失败」推到横幅
+                if (/please check update first/i.test(raw)) return;
+                pushUpdater('error', {
+                    message: friendlyUpdateError(raw),
+                    stage: updateFlow.inFlight ? 'download' : 'check'
+                });
+            });
             // 启动后延迟静默检查,避免拖慢首屏;国内网络慢,加超时兜底(失败静默,不打扰首屏)
             // 「自动检查更新」设置:off=从不自动查(仍可手动点),daily=一天最多一次,startup=每次启动
             const prefs0 = loadState().prefs || {};
@@ -587,6 +598,7 @@ app.whenReady().then(() => {
                 console.log('[updater] 按设置跳过本次启动检查:', normalizeAutoCheck(prefs0.autoCheck));
             } else {
                 setTimeout(() => {
+                    updateFlow.beginCheck();
                     withTimeout(autoUpdater.checkForUpdates(), CHECK_TIMEOUT_MS, '检查更新')
                         .then(() => saveState({ prefs: { updateCheckedAt: Date.now() } }))
                         .catch(() => {});
@@ -600,21 +612,21 @@ app.whenReady().then(() => {
     handleIpc('check-for-updates', async () => {
         if (!updater) return { ok: false, message: '当前版本不支持在线自动更新,请到 GitHub Releases 下载新版' };
         try {
+            updateFlow.beginCheck();
             await withTimeout(updater.checkForUpdates(), CHECK_TIMEOUT_MS, '检查更新');
             // 手动查过也算「今天查过了」：daily 档下重启不会再查一次
             try { saveState({ prefs: { updateCheckedAt: Date.now() } }); } catch (_) { /* ignore */ }
             return { ok: true };
         } catch (e) {
-            const msg = friendlyUpdaterError(e && e.message);
+            const msg = friendlyUpdateError(e && e.message);
             // 手动点"检查更新"时,超时/失败也要让更新横幅可见并带"重试"按钮
             try {
                 const w = BrowserWindow.getAllWindows()[0];
-                if (w && !w.isDestroyed()) w.webContents.send('updater:event', { type: 'error', message: msg });
+                if (w && !w.isDestroyed()) w.webContents.send('updater:event', { type: 'error', message: msg, stage: 'check' });
             } catch (_) { /* ignore */ }
             return { ok: false, message: msg };
         }
     });
-    let updateDownloadInFlight = false; // 防连点:测速+下载+自动重试全程只允许一个在飞
 
     // 走镜像下载：地址换成镜像，校验仍用 GitHub 清单里的 sha512。
     // 任何一步失败都抛错，由调用方回退到 electron-updater 的默认通道（GitHub 直连）。
@@ -635,13 +647,20 @@ app.whenReady().then(() => {
         });
         mirrorInstallerPath = dest;
         console.log('[updater] 镜像下载完成并通过校验:', dest);
+        // 镜像通道不经 electron-updater，不会自动 emit update-downloaded；
+        // 不补这一发，横幅会一直停在「正在下载更新 100%」且按钮禁着，用户看不到「立即重启」。
+        push('downloaded', { viaMirror: true });
     };
 
     handleIpc('start-update-download', async () => {
         if (!updater) return { ok: false, message: '当前版本不支持在线自动更新,请到 GitHub Releases 下载新版' };
-        if (updateDownloadInFlight) return { ok: false, message: '更新下载已在进行中' };
-        updateDownloadInFlight = true;
+        if (!updateFlow.tryBeginDownload()) return { ok: true, alreadyRunning: true }; // 连点：第一发已在跑，不弹错
         try {
+            // 手上还没有「检查到的新版」时先补一次检查：启动自动检查失败/超时、或用户只点过
+            // 检查（还没成功）都会走到这里，直接 downloadUpdate 会被 electron-updater
+            // 以 "Please check update first" 拒绝。
+            const ready = await updateFlow.ensureReady();
+            if (!ready.ok) return ready;
             // 先让横幅进入"下载中"状态
             try {
                 const w = BrowserWindow.getAllWindows()[0];
@@ -664,19 +683,41 @@ app.whenReady().then(() => {
             await updater.downloadUpdate();
             seedCachedInstaller();
             return { ok: true };
+        } catch (e) {
+            // 任何下载异常都折成 {ok:false, message} 返回，不让 IPC 裸抛到渲染层弹「异步错误」
+            console.warn('[updater] 下载失败:', e && e.message);
+            return updateFlow.fail(e);
         } finally {
-            updateDownloadInFlight = false;
+            updateFlow.endDownload();
         }
     });
     handleIpc('quit-and-install', () => {
         // 镜像通道下载的安装包不经 electron-updater，自己静默装（/S）再退出
-        if (mirrorInstallerPath && fs.existsSync(mirrorInstallerPath)) {
+        if (mirrorInstallerPath) {
+            let spawned = false;
             try {
+                if (!fs.existsSync(mirrorInstallerPath)) throw new Error('安装包已被清理');
                 const { spawn } = require('child_process');
                 spawn(mirrorInstallerPath, ['/S'], { detached: true, stdio: 'ignore' }).unref();
+                spawned = true;
+            } catch (e) { console.warn('[updater] 静默安装失败:', e && e.message); }
+            if (spawned) {
                 setTimeout(() => app.quit(), 200);
                 return { ok: true, viaMirror: true };
-            } catch (e) { console.warn('[updater] 静默安装失败，改用内置安装器:', e && e.message); }
+            }
+            // 安装包被清理或启动失败：内置安装器此刻并没有可装的包，
+            // 直接 quitAndInstall 只会「点了没反应」。把 UI 退回 available 让用户重新下载。
+            mirrorInstallerPath = '';
+            console.warn('[updater] 镜像安装包不可用，退回重新下载');
+            try {
+                const w = BrowserWindow.getAllWindows()[0];
+                if (w && !w.isDestroyed()) w.webContents.send('updater:event', {
+                    type: 'available',
+                    version: lastUpdateInfo && lastUpdateInfo.version,
+                    releaseNotes: lastUpdateInfo && (lastUpdateInfo.releaseNotes || lastUpdateInfo.releaseNotesString)
+                });
+            } catch (_) { /* ignore */ }
+            return { ok: false, message: '更新安装包不可用，请重新下载更新' };
         }
         if (updater) { try { updater.quitAndInstall(); } catch (e) { console.warn('[updater] quitAndInstall:', e && e.message); } }
         return { ok: true };
