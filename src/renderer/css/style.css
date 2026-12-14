@@ -59,6 +59,15 @@
     --pool-border: #3a3f48;    /* 图片池边框 */
     --primary-ink: #0c1914;    /* primary 按钮深色文字 */
     --danger: #B44444;         /* 危险按钮 */
+    /* 语义状态色：机型角标 / 坏卡 / 体检对话框一直在用这几个变量，但从未定义
+       （等于全部回退成继承色，危险态不显红）。这里补齐，文字色用深一档的 *-text，
+       底色用对应语义色的低透明版，深浅两套主题各自跟随。 */
+    --status-info: var(--primary-text);
+    --status-info-surface: var(--primary-soft);
+    --status-danger: var(--rose-text);
+    --status-danger-surface: rgba(180,68,68,.12);
+    --status-success: var(--primary-text);
+    --status-success-surface: var(--primary-soft);
     /* 间距刻度(4px 基准,2026-10-25) */
     /* 字体缩放系数:字号阶梯(--fs-*)与间距刻度(--sp-*)都乘它,
        于是字号、内边距、行高(随字号)一起缩放,不会出现「字变大了、按钮却没变宽」。
@@ -1095,6 +1104,9 @@ html.dark .import-progress { background: rgba(30,32,40,.94); }
     box-shadow: none;
 }
 .param-group:first-child { border-top: 0; }
+/* 「画布底纸」只在机型卡片下存在（普通照片没有那层纸，见 app-device-panel.js）。
+   显隐由 hidden 属性控制；这一条只是防止别处给 .param-group 加 display 后把它顶出来。 */
+#grpCanvasBg[hidden] { display: none; }
 .pg-title {
     font-size: var(--fs-13); font-weight: 700; color: var(--text);
     padding: calc(12px * var(--font-scale) * var(--density)) var(--sp-1) calc(var(--sp-1-5) * var(--density));
@@ -1744,6 +1756,14 @@ html.dark .sig-chip { background: var(--surface-2); }
     position: absolute; left: 0; top: 0;
     z-index: 3; pointer-events: none; border-radius: 2px;
 }
+/* 切图引导层：几何同蒙版/溢出层（按画布视觉矩形写 left/top/width/height），
+   只画切分线与「被裁掉」的那一侧。纯覆盖层：不吃点击、不进导出、不改画布像素。
+   z-index 取 5：高于溢出层，低于蒙版（两者不会同时出现）。 */
+.grid-guide {
+    position: absolute; left: 0; top: 0;
+    z-index: 5; pointer-events: none; border-radius: 2px;
+}
+.grid-guide[hidden] { display: none; }
 /* 警示开着时左下角给一行读数：只涂颜色时「一格红都没有」分不清是真没溢出
    还是没开，有百分比就能确认这个键按到了。 */
 .clip-badge {
@@ -2510,6 +2530,72 @@ html.dark .icon-pool .icon-cell {
     font-weight: 600; color: var(--text-2);
 }
 .settings-hint-em { margin-top: calc(2px * var(--font-scale)); }
+
+/* ── 打赏：两张收款码并排，点开放大 ──
+   收款码图自带品牌底色（微信绿 / 支付宝蓝），这里只给容器一圈细边框，
+   不再叠自定义卡片花纹，免得「卡里还有卡」；二维码清晰度优先。 */
+.donate-lead-title { font-size: var(--fs-14); font-weight: 600; color: var(--text); }
+.donate-lead-desc { margin-top: calc(4px * var(--font-scale)); font-size: var(--fs-12); line-height: 1.7; color: var(--text-2); }
+.donate-qrs {
+    display: flex; align-items: flex-start; gap: calc(16px * var(--font-scale));
+    margin-top: calc(14px * var(--font-scale));
+}
+.donate-qr {
+    flex: 1 1 0; min-width: 0; display: block; text-align: center;
+    padding: 0; border: none; background: transparent; font: inherit; color: inherit;
+    cursor: zoom-in;
+}
+.donate-qr-frame {
+    position: relative; display: block; padding: calc(7px * var(--font-scale));
+    border-radius: var(--r-m); border: 1px solid var(--border); background: var(--surface-2);
+    /* 两张收款码统一成 2:3（微信原图 0.734，已按边缘色延展补到 2:3；支付宝原图就是 2:3），
+       这样两张卡等高、说明文字齐平，且都不裁到码点。 */
+    aspect-ratio: 2 / 3; overflow: hidden;
+    transition: border-color .15s, transform .15s, box-shadow .15s;
+}
+.donate-qr-frame img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: calc(var(--r-s) - 1px); background: #fff; }
+.donate-qr:hover .donate-qr-frame { border-color: var(--primary); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+.donate-qr:focus-visible { outline: none; }
+.donate-qr:focus-visible .donate-qr-frame { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+/* 「点击放大」只在悬停 / 键盘聚焦时浮出：平时不占版面，也不挡着扫码 */
+.donate-qr-zoom {
+    position: absolute; right: calc(13px * var(--font-scale)); bottom: calc(13px * var(--font-scale));
+    padding: calc(2px * var(--font-scale)) calc(7px * var(--font-scale)); border-radius: 999px;
+    background: rgba(0,0,0,.58); color: #fff; font-size: var(--fs-10); line-height: 1.6;
+    opacity: 0; transition: opacity .15s; pointer-events: none;
+}
+.donate-qr:hover .donate-qr-zoom, .donate-qr:focus-visible .donate-qr-zoom { opacity: 1; }
+.donate-qr-cap { display: block; margin-top: calc(7px * var(--font-scale)); font-size: var(--fs-11); color: var(--text-3); }
+.donate-tip { text-align: center; }
+.donate-author { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-2); }
+.donate-author-name { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.donate-author-note { font-size: var(--fs-11); color: var(--text-3); }
+.donate-links { display: flex; flex-wrap: wrap; gap: calc(7px * var(--font-scale)); }
+
+/* 放大层：盖住整个窗口（含设置弹层），只留二维码与关闭 */
+.donate-zoom {
+    position: fixed; inset: 0; z-index: 10020;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: calc(12px * var(--font-scale)); padding: calc(28px * var(--font-scale));
+    background: rgba(8,10,9,.87); backdrop-filter: blur(6px);
+    animation: fadeIn .12s ease;
+}
+.donate-zoom[hidden] { display: none; }
+.donate-zoom img {
+    max-width: min(560px, 82vw); max-height: 72vh; width: auto; height: auto;
+    border-radius: var(--r-m); background: #fff; box-shadow: 0 24px 60px rgba(0,0,0,.55);
+}
+.donate-zoom-cap { font-size: var(--fs-12); color: #F2F4F1; letter-spacing: .02em; }
+.donate-zoom-close {
+    position: absolute; top: calc(18px * var(--font-scale)); right: calc(22px * var(--font-scale));
+    width: calc(34px * var(--font-scale)); height: calc(34px * var(--font-scale));
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid rgba(255,255,255,.28); border-radius: 50%;
+    background: rgba(255,255,255,.08); color: #fff; font-size: calc(20px * var(--font-scale)); line-height: 1;
+    cursor: pointer;
+}
+.donate-zoom-close:hover { background: rgba(255,255,255,.18); }
+.donate-zoom-close:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 /* 镜像预设下拉：复用 .inline-select 保证与其它下拉同款，这里只管宽度 ——
    按内容收缩，剩下的宽度都留给地址输入框，避免长地址被挤没。 */
 .mirror-select { flex: 0 1 auto; min-width: calc(104px * var(--font-scale)); }
@@ -4659,3 +4745,292 @@ input.pw-zoom-range:hover::-webkit-slider-thumb { background: #f2ddab; }
     font: inherit; font-size: var(--fs-11); text-align: center; cursor: pointer;
 }
 .snap-menu button:hover { border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
+
+/* ═══ 机型卡片（左栏「机型」页签 + 添加弹窗） ═══ */
+.device-side-actions { display: flex; align-items: center; gap: 8px; padding: 0 2px; flex: 0 0 auto; }
+.device-side-actions .side-action { flex: 0 0 auto; }
+.device-side-actions .tpl-count { margin-left: auto; }
+/* 按照片信息自动套用：一行小开关，挤在按钮行和提示之间。 */
+.device-auto-exif {
+    display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+    padding: 2px 2px 6px; font-size: var(--fs-10); line-height: 1.4;
+    color: var(--text-2); cursor: pointer; user-select: none;
+}
+.device-auto-exif input {
+    width: 13px; height: 13px; margin: 0; flex: 0 0 auto;
+    accent-color: var(--primary); cursor: pointer;
+}
+.device-auto-exif:hover { color: var(--text); }
+/* 机型页签里只有这张网格滚：搜索框、品牌/分类 chips、按钮、提示都钉在顶部。
+   .side-body 自己不设 overflow（见 382 行），少了这里的 overflow-y，机型一多
+   就溢出到侧栏外面被裁掉，滚轮完全没反应。:empty 时不占位，空态提示才贴得住。 */
+.device-grid {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; align-content: start;
+    align-items: stretch; overscroll-behavior: contain;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px; padding: 2px 1px 10px;
+}
+.device-grid:empty { flex: 0 0 auto; }
+.device-card {
+    display: block; width: 100%; text-align: center; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 7px 5px 6px; transition: border-color .16s ease, background .16s ease;
+}
+.device-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
+.device-card.on { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.device-card img { width: 100%; height: 54px; object-fit: contain; display: block; }
+.device-ph { height: 54px; border-radius: 6px; background: var(--surface-2); }
+.device-card span {
+    display: block; margin-top: 5px; font-size: 10px; line-height: 1.3; color: var(--text-3);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.side-hint-text { font-size: 11px; color: var(--text-3); line-height: 1.7; padding: 6px 2px; }
+
+.device-add-card { width: min(940px, 94vw); max-width: 940px; }
+.da-main { display: flex; gap: 14px; padding: 14px; }
+.da-stage {
+    flex: 1; min-width: 0; min-height: 420px; display: grid; place-items: center;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px;
+}
+.da-stage canvas { max-width: 100%; max-height: 60vh; cursor: crosshair; border-radius: 4px; touch-action: none; }
+.da-side { width: 268px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.da-side .ctl-tx { height: 32px; flex: 0 0 auto; }
+.da-side .side-action { flex: 0 0 auto; height: 32px; }
+.da-hint { margin: 0; font-size: 12px; line-height: 1.75; color: var(--text-2); }
+.da-hint b { color: var(--primary-text); font-weight: 600; }
+.da-row { display: flex; gap: 8px; }
+.da-row button { flex: 1; }
+.da-stat { margin: 0; font-size: 11px; color: var(--text-3); }
+.da-tip { margin: 0; font-size: 11px; line-height: 1.7; color: var(--text-3); opacity: .8; }
+
+/* 照片取景：只在当前模板有 photo 槽时出现 */
+.device-focus {
+    margin-top: 10px; padding: 10px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 6px;
+}
+.df-title { font-size: 11px; color: var(--text-3); letter-spacing: .04em; }
+.df-row { display: flex; align-items: center; gap: 8px; }
+.df-row label { width: 34px; flex: 0 0 auto; font-size: 11px; color: var(--text-2); }
+.df-row input[type="range"] { flex: 1; min-width: 0; }
+.device-focus .side-action { height: 26px; font-size: 11px; }
+
+/* 机型卡片上的角标：推荐 / 删除 */
+.device-card { position: relative; }
+.device-rec {
+    position: absolute; top: 4px; left: 4px; font-style: normal;
+    font-size: 9px; line-height: 1; padding: 3px 5px; border-radius: 6px;
+    background: var(--status-info-surface); color: var(--status-info);
+}
+.device-del {
+    position: absolute; top: 3px; right: 3px; width: 17px; height: 17px;
+    display: none; align-items: center; justify-content: center;
+    font-style: normal; font-size: 13px; line-height: 1; border-radius: 50%;
+    background: var(--status-danger-surface); color: var(--status-danger); cursor: pointer;
+}
+
+/* 机型库顶部：照片 EXIF 能对上的机型单独列一块。
+   网格里二十多张卡时，「推荐」小角标在缩略图上很难被看见，而按照片认机型
+   正是大多数人进来的第一件事——给它自己的位置，抬头带上 EXIF 里的厂商型号原文。 */
+.device-exif-rec {
+    display: flex; flex-direction: column; gap: 7px;
+    margin-bottom: 10px; padding: 8px 9px 9px;
+    border-radius: 10px;
+    background: var(--status-info-surface);
+    border: 1px solid var(--status-info);
+}
+.der-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.der-title {
+    flex: 0 0 auto; font-size: 11px; font-weight: 600; letter-spacing: .03em;
+    color: var(--status-info);
+}
+.der-exif {
+    min-width: 0; font-size: 10px; color: var(--text-2);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.der-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.der-item {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 8px 4px 4px; min-height: 30px;
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface); color: var(--text);
+    font-size: 11px; cursor: pointer; text-align: left;
+}
+.der-item:hover { border-color: var(--status-info); }
+.der-item.on { border-color: var(--status-info); box-shadow: inset 0 0 0 1px var(--status-info); }
+.der-item img { width: 22px; height: 22px; border-radius: 5px; object-fit: contain; flex: 0 0 auto; }
+.der-ph { width: 22px; height: 22px; border-radius: 5px; background: var(--surface-2); flex: 0 0 auto; }
+.der-name { display: inline-flex; align-items: center; gap: 4px; }
+.der-tip { font-size: 10px; color: var(--text-3); }
+
+/* 同机身组：后背一模一样的型号（尼康 D7000/D7100/D7200）合成一张卡，
+   型号用一排小 chip 切换。不这么做的话，用户要在三张一模一样的小图里猜。 */
+/* 同机身组的卡片多一行型号 chip，比邻居高；拉齐到行高才不显得参差。
+   只作用在机型网格里，添加弹窗里的卡片不受影响。 */
+.device-grid > .device-card { height: 100%; box-sizing: border-box; }
+.device-variants {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 2px;
+    /* 负 margin 借掉卡片左右内边距：三个 chip 合计 97px，卡片内容区只有 93px，差 4px 就换行 */
+    margin: 4px -4px 0; padding-top: 4px; border-top: 1px dashed var(--border);
+}
+/* 型号 chip 要能一行放下三个（D7000 / D7100 / D7200），否则卡片比邻居高一截 */
+.device-variant {
+    font-style: normal; font-size: 8.5px; line-height: 1.5; padding: 0 2px;
+    border-radius: 999px; border: 1px solid var(--border); color: var(--text-3);
+    cursor: pointer; white-space: nowrap; transition: color .14s ease, border-color .14s ease;
+}
+.device-variant:hover { color: var(--text); border-color: var(--border-strong); }
+/* 选中态用 --primary-text 而不是 --primary：后者是填充色，当文字色对比度不够 */
+.device-variant.on { color: var(--primary-text); border-color: var(--primary); }
+.device-card:hover .device-del { display: flex; }
+.device-del:hover { filter: brightness(1.15); }
+
+/* 自建机型卡片上的「转内置」按钮 */.device-up {
+    position: absolute; top: 3px; right: 23px; width: 17px; height: 17px;
+    display: none; align-items: center; justify-content: center;
+    font-style: normal; font-size: 12px; line-height: 1; border-radius: 50%;
+    background: var(--status-success-surface); color: var(--status-success); cursor: pointer;
+}
+.device-card:hover .device-up { display: flex; }
+.device-up:hover { filter: brightness(1.15); }
+
+/* 机型归类：品牌筛选条 + 分组标题 + 配色标签 */
+/* 筛选条和提示固定在网格上方，不参与弹性压缩——它们一被压扁，机型页签就只剩滚动区。 */
+/* 机型页签的两道漏斗（品牌 / 分类）：只放名字不放计数，chips 收窄一号，
+   让 12 款机型的筛选行尽量少占行数，把高度留给下面的卡片网格。 */
+.device-brands { display: flex; flex-wrap: wrap; gap: 3px; padding: 0 2px 3px; flex: 0 0 auto; }
+.device-brand {
+    font-size: 10px; line-height: 1; padding: 3px 7px; border-radius: 999px;
+    border: 0.5px solid var(--border); background: transparent;
+    color: var(--text-3); cursor: pointer;
+}
+.device-brand:hover { color: var(--text-2); border-color: var(--border-strong); }
+.device-brand.on { background: var(--secondary); color: var(--secondary-foreground); border-color: var(--secondary); }
+/* A1：分类筛选行与品牌行之间留一点呼吸，选中态换个色相以示两道不同的漏斗 */
+.device-categories { margin-top: 0; padding-top: 4px; border-top: 0.5px dashed var(--border); }
+.device-categories .device-brand.on { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+/* 画布颜色色板（对齐 lumofolio「画布颜色」）：9 格色块，选中描边 + 内圈白线 */
+.canvas-swatches { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 6px; }
+.canvas-swatch {
+    width: 24px; height: 24px; padding: 0; border-radius: 6px; cursor: pointer;
+    border: 0.5px solid var(--border-strong);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, .55);
+    transition: transform .12s ease, box-shadow .12s ease;
+}
+.canvas-swatch:hover { transform: translateY(-1px); }
+.canvas-swatch.on {
+    box-shadow: inset 0 0 0 2px #fff, 0 0 0 1.5px var(--primary);
+    border-color: var(--primary);
+}
+.device-card span em.device-tone {
+    font-style: normal; margin-left: 4px; font-size: 9px; padding: 1px 4px;
+    border-radius: 4px; background: var(--surface-2); color: var(--text-2);
+}
+
+/* 坏机型卡：素材丢了给个醒目的虚线框，跟正常卡区分开，别让人以为是卡没刷出来 */
+.device-card.broken { border-style: dashed; border-color: var(--status-danger); opacity: .78; }
+.device-card.broken:hover { border-color: var(--status-danger); background: var(--status-danger-surface); }
+.device-ph.is-broken {
+    display: flex; align-items: center; justify-content: center;
+    color: var(--status-danger); font-size: 11px;
+    background: var(--status-danger-surface);
+}
+
+/* 机型库体检入口：列表底部一行小字按钮，只在真有问题时出现 */
+.device-issues { padding: 8px 2px 2px; text-align: center; }
+.device-issues-btn {
+    font-size: 11px; line-height: 1; padding: 6px 12px; border-radius: 999px;
+    border: 0.5px solid var(--status-danger); background: var(--status-danger-surface);
+    color: var(--status-danger); cursor: pointer;
+}
+.device-issues-btn.warn {
+    border-color: var(--border); background: var(--surface-2); color: var(--text-2);
+}
+.device-issues-btn:hover { filter: brightness(1.08); }
+
+/* 机型库体检对话框 */
+.device-fix-card { width: min(560px, 94vw); max-width: 560px; }
+.df-tip { padding: 12px calc(18px * var(--font-scale)) 2px; font-size: 11px; line-height: 1.7; color: var(--text-3); }
+.device-fix-body {
+    padding: 8px calc(18px * var(--font-scale)) calc(18px * var(--font-scale));
+    max-height: 58vh; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 6px;
+}
+.df-ok { padding: 20px 4px; text-align: center; font-size: 12px; color: var(--text-3); }
+.device-fix-body .df-row {
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface-2);
+}
+.df-info { flex: 1; min-width: 0; }
+.df-name { font-size: 12px; color: var(--text); font-weight: 600; }
+.df-why { font-size: 10px; color: var(--text-3); margin-top: 2px; line-height: 1.5; }
+.df-acts { display: flex; flex-direction: column; gap: 5px; flex: 0 0 auto; }
+.df-btn {
+    font-size: 11px; line-height: 1; padding: 6px 10px; border-radius: 6px;
+    border: 0.5px solid var(--border); background: var(--surface); color: var(--text-2);
+    cursor: pointer; white-space: nowrap;
+}
+.df-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.df-btn.danger { border-color: var(--status-danger); color: var(--status-danger); }
+
+/* 应用内确认框：不用 window.confirm（Electron 里可能静默返回 false，删不掉）
+   也顺手解决了原生弹窗没法选中文字、没法看换行的问题 */
+.device-confirm-card { width: min(420px, 92vw); }
+.dc-text { margin: 0; font-size: 13px; line-height: 1.75; color: var(--text-2); white-space: pre-line; }
+.dc-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 16px; }
+.dc-actions .side-action { flex: 0 0 auto; min-width: 76px; height: 30px; }
+
+/* 版式开关：经典 / 上下拼，同一台机器的两种输出 */
+.device-layout {
+    display: flex; align-items: center; gap: 4px; padding: 0 2px 6px;
+}
+/* 上下拼的排版开关：缩进一格，读起来是「版式 → 上下拼 → 排版」的下级选择 */
+.device-stack-style { padding-left: 20px; }
+.device-stack-style[hidden] { display: none; }
+/* 文案行开关：和排版同级缩进，五个小胶囊一行排得下，窄栏自动换行 */
+.device-rows { padding-left: 20px; flex-wrap: wrap; row-gap: 4px; }
+.device-rows[hidden] { display: none; }
+/* 日期 / 地点：两行小输入，跟文案开关同级缩进；日期留空 = 跟随照片 */
+.device-caption { padding-left: 20px; }
+.device-caption[hidden] { display: none; }
+.device-caption .param-row { padding: 2px 0; border-bottom: 0; }
+.device-caption .param-row label { flex: 0 0 34px; font-size: 11px; }
+.device-caption .param-row input[type=text] { padding: 4px 7px; font-size: 11px; }
+.dc-auto {
+    flex: 0 0 auto; font-size: 10px; line-height: 1; padding: 4px 8px; border-radius: 999px;
+    border: 0.5px solid var(--border); background: transparent;
+    color: var(--text-3); cursor: pointer;
+}
+.dc-auto:hover { color: var(--text-2); border-color: var(--border-strong); }
+#deviceLayout[hidden] { display: none; }
+.dl-label { font-size: 10px; color: var(--text-3); margin-right: 2px; }
+.dl-btn {
+    font-size: 10px; line-height: 1; padding: 4px 9px; border-radius: 999px;
+    border: 0.5px solid var(--border); background: transparent;
+    color: var(--text-3); cursor: pointer;
+}
+.dl-btn:hover { color: var(--text-2); border-color: var(--border-strong); }
+.dl-btn.on { background: var(--secondary); color: var(--secondary-foreground); border-color: var(--secondary); }
+.dl-btn:disabled { opacity: .38; cursor: not-allowed; }
+.dl-btn:disabled:hover { color: var(--text-3); border-color: var(--border); }
+
+#canvasSubDevice .device-focus { margin-top: 8px; background: var(--bg-soft); }
+#canvasSubDevice .btn-row { margin-top: 8px; }
+#canvasSubDevice .hint-box { margin-top: 6px; }
+
+/* 机型卡片右键菜单：重框 / 转内置 / 删除都收在这里，卡片上不再挂小图标 */
+.device-menu {
+    position: fixed; z-index: 12000; min-width: 148px; padding: 4px;
+    display: flex; flex-direction: column; gap: 1px;
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 9px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .28);
+}
+.device-menu button {
+    display: block; width: 100%; text-align: left; border: 0; border-radius: 6px;
+    padding: 7px 9px; background: transparent; color: var(--text-2);
+    font: inherit; font-size: var(--fs-12); line-height: 1.35; cursor: pointer;
+}
+.device-menu button:hover { background: var(--surface-2); color: var(--text); }
+.device-menu button.danger { color: var(--status-danger); }
+.device-menu button.danger:hover { background: var(--status-danger-surface); }
+.device-menu .dm-sep { height: 1px; margin: 3px 2px; background: var(--border); }

@@ -1,0 +1,101 @@
+{
+ "templateName": "SONY A7C II",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "SONY",
+ "model": "A7C II",
+ "aliases": [
+  "A7C II",
+  "A7C2",
+  "ILCE-7CM2",
+  "ILCE7CM2"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.07,
+   "text": "sony A7C2",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.24,
+   "y1": 0.098,
+   "x2": 0.76,
+   "y2": 0.098,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2371,
+   "y": 0.3558,
+   "w": 0.3748,
+   "h": 0.1638,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2371,
+   "y": 0.3558,
+   "w": 0.3748,
+   "h": 0.1638,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.05
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/sony-a7c2.png",
+   "x": 0.1,
+   "y": 0.2568,
+   "w": 0.8,
+   "h": 0.2865
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.6052,
+   "text": "f/4.5 · 1/160 s · ISO 100",
+   "size": 0.014,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.6332,
+   "text": "2026.12",
+   "size": 0.012,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": ""
+  }
+ ]
+}

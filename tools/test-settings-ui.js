@@ -177,8 +177,8 @@ app.whenReady().then(async () => {
             generalActive: document.querySelector('#settingsModal .settings-tab[data-settings-tab="general"]').getAttribute('aria-selected')
         };
     })()`);
-    check(JSON.stringify(sTab1.tabs) === JSON.stringify(['常规', '更新', '关于']),
-        '设置分三页：常规 / 更新 / 关于', JSON.stringify(sTab1.tabs));
+    check(JSON.stringify(sTab1.tabs) === JSON.stringify(['常规', '更新', '打赏', '关于']),
+        '设置分四页：常规 / 更新 / 打赏 / 关于', JSON.stringify(sTab1.tabs));
     check(sTab1.visiblePanels.length === 1 && sTab1.visiblePanels[0] === 'general' && sTab1.generalActive === 'true',
         '默认只显示「常规」页，且页签 aria-selected 正确', JSON.stringify(sTab1));
 
@@ -208,6 +208,50 @@ app.whenReady().then(async () => {
         '重新打开设置停留在上次的页签', JSON.stringify(sTab3));
     await exec(`window.App.switchSettingsTab('general')`);
     await sleep(60);
+    await exec(`window.App.closeSettings()`);
+    await sleep(80);
+
+    // ── A3.6：打赏页 —— 两张收款码真的加载、点开放大、Esc 只关放大层 ──
+    await exec(`window.App.openSettings({ tab: 'donate' })`);
+    await sleep(700);
+    const sD1 = await exec(`(() => {
+        const panel = document.getElementById('settingsPanelDonate');
+        const imgs = panel ? [...panel.querySelectorAll('.donate-qr img')] : [];
+        return {
+            visible: !!(panel && panel.getClientRects().length),
+            loaded: imgs.map((i) => i.naturalWidth > 0),
+            caption: [...(panel ? panel.querySelectorAll('.donate-qr-cap') : [])].map((c) => c.textContent.trim())
+        };
+    })()`);
+    check(sD1.visible && sD1.loaded.length === 2 && sD1.loaded.every(Boolean),
+        '打赏页两张收款码都加载成功', JSON.stringify(sD1));
+    check(/微信/.test(sD1.caption[0] || '') && /支付宝/.test(sD1.caption[1] || ''),
+        '两张码分别标注微信 / 支付宝', JSON.stringify(sD1.caption));
+
+    await exec(`document.querySelector('#settingsPanelDonate .donate-qr').click()`);
+    await sleep(150);
+    const sD2 = await exec(`(() => {
+        const z = document.getElementById('donateZoom');
+        return {
+            open: !z.hidden,
+            src: (document.getElementById('donateZoomImg').getAttribute('src') || '').split('/').pop(),
+            focused: document.activeElement === document.getElementById('donateZoomClose')
+        };
+    })()`);
+    check(sD2.open && /^wechat\.png$/i.test(sD2.src) && sD2.focused,
+        '点二维码放大，并把焦点交给关闭按钮', JSON.stringify(sD2));
+
+    // 从聚焦的关闭按钮上派发 Esc，走真实冒泡路径：放大层先吃掉，设置不跟着关
+    const sD3 = await exec(`(() => {
+        document.getElementById('donateZoomClose').dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        return {
+            zoomHidden: document.getElementById('donateZoom').hidden,
+            settings: document.getElementById('settingsModal').style.display
+        };
+    })()`);
+    check(sD3.zoomHidden === true && sD3.settings === 'flex',
+        'Esc 只关放大层，设置本身还开着', JSON.stringify(sD3));
     await exec(`window.App.closeSettings()`);
     await sleep(80);
 

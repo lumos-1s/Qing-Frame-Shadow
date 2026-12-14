@@ -412,6 +412,58 @@ function renderTemplateStyle(app) {
 
 // 图层圆角:cornerConfig 供边框(图层/描边)独立于照片圆角自由调整
 // ── AI 自由图层样式 ──
+// 画布底效果（对齐 lumofolio「画布材质」）：在 AI 图层管线的白底之上、图层之下绘制。
+// template.canvasColor = '#RRGGBB'   画布颜色（umolofolio「画布颜色」色板）
+// template.canvasBg = { mode: 'solid'|'blur'|'texture'|'image', texture: <内置纹理名|dataUrl>,
+//                       src: <自定义背景图 dataUrl>, opacity: 0-100, scale: 10-300 }
+// 任何字段缺失 / mode 为 solid 时保持纯底色，旧工程与现有预设渲染逐像素不变。
+// 画布底是否接管底色（接管后机型首层那张铺满的米色 rect 要让位）
+function canvasBgActive(template) {
+    if (!template) return false;
+    const color = typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '';
+    const bg = template.canvasBg;
+    const mode = bg && bg.mode;
+    return !!color || !!(mode && mode !== 'solid');
+}
+
+function drawCanvasBackground(ctx, template, img, cw, ch) {
+    const bg = template && template.canvasBg;
+    const mode = bg && bg.mode;
+    if (!mode || mode === 'solid') return;
+    const alpha = clamp((bg.opacity != null ? bg.opacity : 100) / 100, 0, 1);
+    const scale = Math.max(0.1, (bg.scale != null ? bg.scale : 100) / 100);
+    ctx.save();
+    if (mode === 'image') {
+        // 自定义背景图：整张图 cover 铺满，不平铺（与「画布材质」区分）
+        const bmp = getElementBitmap(bg.src || bg.texture);
+        if (bmp && bmp.complete && bmp.naturalWidth && bmp.naturalHeight) {
+            const s = Math.max(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
+            const dw = bmp.naturalWidth * s, dh = bmp.naturalHeight * s;
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(bmp, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+        }
+    } else if (mode === 'blur') {
+        // 照片放大铺满 + 高斯模糊当底纸；外扩 3 倍半径避免角部采样到边缘透出底色
+        const radius = Math.max(1, Math.round((bg.opacity != null ? bg.opacity : 100) / 100 * 28 + 6));
+        const pad = Math.ceil(radius * 3);
+        ctx.filter = `blur(${radius}px)`;
+        if (img) ctx.drawImage(img, -pad, -pad, cw + pad * 2, ch + pad * 2);
+        ctx.filter = 'none';
+    } else if (mode === 'texture') {
+        const tex = getElementBitmap(bg.texture) || getTexture(bg.texture);
+        if (tex && tex.complete && tex.naturalWidth) {
+            const pattern = ctx.createPattern(tex, 'repeat');
+            if (pattern) {
+                pattern.setTransform(new DOMMatrix().scale(scale));
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = pattern;
+                ctx.fillRect(0, 0, cw, ch);
+            }
+        }
+    }
+    ctx.restore();
+}
+
 // layers 的顺序就是 z 序：photo 之前是背景，photo 之后是前景。
 // 画布尺寸按 photo 槽位比例与照片比例计算，照片 cover/contain 进槽位，不拉伸。
 function renderAiLayerStyle(app) {
@@ -427,36 +479,77 @@ function renderAiLayerStyle(app) {
     if (!nw || !nh) { renderPlaceholder(app, '#ffffff'); return; }
 
     // 横向传播 canvasRatio：机型卡片这类海报要固定 2:3，而不是由照片槽反推
+    // maxBase 是纸面的长边上限。照片只占画面一小块（机型卡片的屏幕洞约 15% 宽），
+    // 纸面多大照片就多大：预览按 6000 已经够看，导出却会把它变成"卡片里的缩略图"
+    // （4000px 原图在 6000px 纸面上只剩 868px）。导出通道放宽到 8192（约 67MP，
+    // 与"打印超大 8192px"档同量级、同一笔内存开销），照片像素直接多 36%。
+    const exportLike = app.uiDprOverride === 1 || (typeof app.exportScale === 'number' && app.exportScale > 0);
     const size = window.AiLayers.computeFrameSize(nw, nh, layers, {
-        maxBase: 6000,
+        maxBase: exportLike ? 8192 : 6000,
         canvasRatio: template.canvasRatio
     });
     const canvasW = size.W, canvasH = size.H;
     const slot = size.slot;
     const ctx = setupCanvas(app, canvasW, canvasH);
 
-    // 白底/自定义底：AI 的背景层可以完整覆盖它
-    ctx.fillStyle = typeof template.aiBackground === 'string' ? template.aiBackground : '#ffffff';
+    // 机型卡片只有一种底纸效果必须拒绝：旧工程里遗留的 canvasBg.mode='blur'（已下线）会把整张卡片
+    // 变成虚化的照片，屏幕洞和照片一旦差几像素，缝里露出的就是虚化照片——用户看到的是「屏幕边上一条脏带」。
+    // 底色 / 纸纹 / 底图照常生效：机型卡片首层那张铺满的米色 rect 就是它的「纸」，
+    // 右栏「画布底纸」正是给这张纸换色换纹的入口（默认无底色 + 纯色 → 米色纸照旧，逐像素不变）。
+    const isDeviceCard = !!(template.device && template.device.id);
+    const cardBgMode = (template.canvasBg && template.canvasBg.mode) || 'solid';
+    const skipPaper = isDeviceCard && cardBgMode === 'blur';
+    // 白底/自定义底：AI 的背景层可以完整覆盖它；画布颜色优先
+    const cColor = skipPaper ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
+    ctx.fillStyle = cColor || (typeof template.aiBackground === 'string' ? template.aiBackground : '#ffffff');
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    const pi = size.photoIndex >= 0 ? size.photoIndex : window.AiLayers.fallbackPhotoIndex(layers);
+    // 画布底效果（背景模糊 / 画布材质）：铺在底色之上、图层之下
+    if (!skipPaper) drawCanvasBackground(ctx, template, img, canvasW, canvasH);
+
+    // 一张卡片可能有多个照片槽：上下拼图就是「屏幕缩略图 + 下方原图」各一次。
+    // 所以不能只切一段，按图层顺序逐段渲染，遇到 photo 就画照片。
+    const photoIdxs = window.AiLayers.findPhotoIndexes
+        ? window.AiLayers.findPhotoIndexes(layers)
+        : [size.photoIndex >= 0 ? size.photoIndex : window.AiLayers.fallbackPhotoIndex(layers)];
     // 拖动 AI 图层时把该层从这一帧里摘掉，得到「不含被拖元素」的静态背景，
     // 交给 app-render 的拖拽快通道缓存（和用户元素的 _skipUserEl 同一思路）。
     const skip = app._skipAiLayer;
-    const bgLayers = layers.slice(0, pi).filter((l) => l !== skip);
-    const fgLayers = layers.slice(pi + 1).filter((l) => l !== skip);
+    // 画布底 / 画布颜色接管底色时，跳过首层那张铺满的 rect，否则它会盖住效果。
+    // 机型卡片同样要跳（那张 rect 就是米色纸）；只有 blur 模式仍按老样子整组不参与。
+    // 只在绘制段里过滤，不动 layers 数组，避免打乱 photoIdxs。
+    const skipBase = canvasBgActive(template) && !skipPaper;
+    const keep = (l) => l !== skip && !(
+        skipBase && l && l.type === 'rect' && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1
+    );
     // 机身 PNG/SVG 首帧还没加载完：加载完要求重绘一次（AiLayers 内部只通知一次，不会成环）
     const onAssetReady = () => { if (app.scheduleRender) app.scheduleRender(); };
-    window.AiLayers.render(ctx, bgLayers, canvasW, canvasH, onAssetReady);
+    let cursor = 0;
+    for (const pIdx of photoIdxs) {
+        const seg = layers.slice(cursor, pIdx).filter(keep);
+        window.AiLayers.render(ctx, seg, canvasW, canvasH, onAssetReady);
+        const pl = layers[pIdx];
+        if (pl !== skip) window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(pl));
+        cursor = pIdx + 1;
+    }
+    const tailLayers = layers.slice(cursor).filter(keep);
+    // 第一个照片槽仍是「主槽」：拖照片改取景、蒙版定位都认它（照片已在上面那段画过，别重画）
+    // 当前这一帧的 photo 槽（含可移动余量），拖照片改取景时要用
+    app._photoSlot = slot;
+    // 槽位带旋转时（左右拼的倒置机身），画布上看得见的是宽高互换的那一块
+    const slotRot = Math.abs(Math.round(Number(slot.rotate) || 0)) % 180 === 90;
+    if (slotRot) {
+        const scx = (slot.x + slot.w / 2) * canvasW, scy = (slot.y + slot.h / 2) * canvasH;
+        const rw = slot.h * canvasW, rh = slot.w * canvasH;
+        app._photoRect = { x: scx - rw / 2, y: scy - rh / 2, w: rw, h: rh };
+    } else {
+        app._photoRect = {
+            x: slot.x * canvasW, y: slot.y * canvasH,
+            w: slot.w * canvasW, h: slot.h * canvasH
+        };
+    }
 
-    // 照片槽位（这是唯一绘制照片的地方）
-    window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, slot);
-    app._photoRect = {
-        x: slot.x * canvasW, y: slot.y * canvasH,
-        w: slot.w * canvasW, h: slot.h * canvasH
-    };
-
-    window.AiLayers.render(ctx, fgLayers, canvasW, canvasH, onAssetReady);
+    window.AiLayers.render(ctx, tailLayers, canvasW, canvasH, onAssetReady);
 
     // 全局光影（模板可选；AI 模板默认没有）
     applyGlobalLight(ctx, template.lightEffect, canvasW, canvasH);

@@ -107,6 +107,14 @@ contextBridge.exposeInMainWorld('qingframe', {
     // 阴影的空间自适应系数（见 app-acr-shadows.js）
     loadAcrShadows: () => ipcRenderer.invoke('load-acr-shadows'),
     openStickerImage: () => ipcRenderer.invoke('open-sticker-image'),
+    listDevices: () => ipcRenderer.invoke('list-devices'),
+    saveDevice: (payload) => ipcRenderer.invoke('save-device', payload),
+    deleteDevice: (id) => ipcRenderer.invoke('delete-device', id),
+    restoreDevices: () => ipcRenderer.invoke('restore-devices'),
+    promoteDevice: (id) => ipcRenderer.invoke('promote-device', id),
+    // 机型库体检用：素材丢了时重新指定一张机身图（按原素材名写回）
+    relinkDevice: (payload) => ipcRenderer.invoke('relink-device', payload),
+    deleteDeviceOrphan: (payload) => ipcRenderer.invoke('delete-device-orphan', payload),
     getAppInfo: () => ipcRenderer.invoke('get-app-info'),
     // 给渲染层同步判断平台用;不需要异步 invoke 就能决定快捷键显示/行为
     platform: process.platform,

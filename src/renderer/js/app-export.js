@@ -217,7 +217,16 @@ window.App = Object.assign(window.App || {}, {
                     // 缓存里只有 1600px 的 low 版本，不补全分辨率烘焙就会把
                     // 降采样图放大导出（4K 照片出 1600px 的糊图）。
                     if (window.ensureFullGrade) window.ensureFullGrade(im);
-                    const targetPx = sizeOpt > 0 ? sizeOpt : Math.max(1, im.w || 1, im.h || 1);
+                    // 「原图尺寸」这一档的语义是**照片按原图像素 1:1**，成品长边 = 照片 + 外框/留白。
+                    // 以前拿原图长边当 displayMax：而所有管线的 scale 都是 min(1, displayMax/基准长边)，
+                    // 基准长边含边框（模板 margin / 相框留白 / 卡片纸面），显示比例就先被压到 <1，
+                    // 照片跟着缩一圈 —— 4000px 原图加 60px 白边，成品还是 4000，照片只剩 3883；
+                    // 机型卡片这种"照片只占画面一小块"的模板更狠（4000px 原图在成品里只有 579px 宽）。
+                    // 给一个远大于任何基准的封顶，scale 停在 1，各管线按自己的基准尺寸出图，
+                    // 照片既不缩小也不上采样（上采样交给尺寸档的 exportScale）。
+                    // 定值兜底 8192：极小原图（几百 px）配大纸面模板时，也能落到模板基准尺寸而不是更小。
+                    const targetPx = sizeOpt > 0 ? sizeOpt
+                        : Math.max(8192, Math.max(1, im.w || 1, im.h || 1) * 8);
                     this.displayMax = targetPx;
                     // 选了大尺寸选项时交出目标长边,由引擎上采样到该值(小图也能导出到所选尺寸)
                     // 拼图版式坐标固定在 1000 单位,不给 exportScale 就停在 1000~3000px;
@@ -489,24 +498,201 @@ window.App = Object.assign(window.App || {}, {
         return { x: read('slGridOffsetX'), y: read('slGridOffsetY') };
     },
 
-    updateGridOffsetLabels() {
-        const o = this.gridOffset();
-        const fmt = (v, pos, neg) => v > 0 ? pos + ' ' + v + '%' : v < 0 ? neg + ' ' + (-v) + '%' : '不偏移';
-        const x = document.getElementById('lblGridOffsetX');
-        const y = document.getElementById('lblGridOffsetY');
-        if (x) x.textContent = fmt(o.x, '右移', '左移');
-        if (y) y.textContent = fmt(o.y, '下移', '上移');
+    // 标签是滑块数值的唯一数据源：数字框（.pval-num）由 updateLabel 反推同步。
+    // 只写 textContent 的话数字框永远是空的 —— 切图那三行就是这么「数值消失」的。
+    setGridLabel(id, text) {
+        if (typeof this.updateLabel === 'function') { this.updateLabel(id, text); return; }
+        const el = document.getElementById(id);
+        if (el && el.textContent !== text) el.textContent = text;
     },
 
-    // 留白是绝对像素，同样的 12 在 1200px 与 4000px 图上差三倍；
-    // 标签补上相对渲染长边的百分比，让这个数字有尺度感。
+    updateGridOffsetLabels() {
+        const o = this.gridOffset();
+        // 文案定成「+40%」而不是「右移 40%」：数字框只取第一个数字，剩下的才当单位，
+        // 「右移 40%」会被拆成 [40] 右移 %（单位跑到数字后面）。方向由滑块位置和
+        // 画布上的切图引导层表达，数字只报「偏了多少」。
+        const fmt = (v) => (v > 0 ? '+' : '') + v + '%';
+        this.setGridLabel('lblGridOffsetX', fmt(o.x));
+        this.setGridLabel('lblGridOffsetY', fmt(o.y));
+    },
+
     updateGridPadLabel() {
         const el = document.getElementById('slGridPad');
-        const lbl = document.getElementById('lblGridPad');
-        if (!el || !lbl) return;
+        if (!el) return;
         const pad = parseInt(el.value, 10) || 0;
-        const pct = (pad * 2 / Math.max(1, this.gridRenderMax()) * 100).toFixed(1);
-        lbl.textContent = pad + 'px · ' + pct + '%';
+        // 只报像素：曾补过「12px · 0.8%」，但那个百分比随渲染长边变，还把数值位从
+        // 46px 撑到 58px，切图面板只有 283px 宽，滑块会被挤短一截。
+        this.setGridLabel('lblGridPad', pad + 'px');
+    },
+
+    /* ── 切图引导层：把「切分区域」和「被裁掉的一边」画到画布上 ──
+       起因：水平偏移拖到 +40% 时 _sliceGrid 从画布 40% 处开始切，左边整块不参与，
+       但界面上既看不到数值、画布上也没有任何边界，用户只能看到「切图少了一半」。
+       这层只做视觉标注：不吃点击、不进导出（导出读的是 previewCanvas 自己的像素）。 */
+    gridGuideVisible() {
+        const p = document.getElementById('panel-grid');
+        return !!(p && p.classList.contains('active'));
+    },
+
+    hideGridGuide() {
+        const g = document.getElementById('gridGuide');
+        if (g) g.hidden = true;
+    },
+
+    // 与 _sliceGrid 用同一套取舍规则算切分区域（0–1 相对画布），保证画出来的框
+    // 和真正切下去的区域一致：正值才偏移起点，宽度减去偏移的绝对值。
+    gridRegion() {
+        const off = this.gridOffset();
+        const ox = Math.max(-40, Math.min(40, off.x)) / 100;
+        const oy = Math.max(-40, Math.min(40, off.y)) / 100;
+        return {
+            ox, oy,
+            x0: ox > 0 ? ox : 0,
+            y0: oy > 0 ? oy : 0,
+            w: Math.max(0.0001, 1 - Math.abs(ox)),
+            h: Math.max(0.0001, 1 - Math.abs(oy))
+        };
+    },
+
+    updateGridGuide() {
+        const g = document.getElementById('gridGuide');
+        if (!g) return;
+        if (!this.gridGuideVisible()) { this.hideGridGuide(); return; }
+        const cv = this.dom && this.dom.canvas;
+        if (!cv) { this.hideGridGuide(); return; }
+        const cr = cv.getBoundingClientRect();
+        if (!(cr.width > 8 && cr.height > 8)) { this.hideGridGuide(); return; }
+
+        const { rows, cols } = this.gridSpec();
+        const R = this.gridRegion();
+        const off = !!(R.ox || R.oy);
+        // 1×1 且不偏移：画出来就是个贴着画布边缘的框，没有信息，不如不画
+        if (!off && rows <= 1 && cols <= 1) { this.hideGridGuide(); return; }
+
+        // 几何：与 app-clip.js 的 syncGeometry 同一套算法（画布视觉矩形 → 覆盖层盒）
+        const host = g.parentElement;
+        const hr = host ? host.getBoundingClientRect() : { left: 0, top: 0 };
+        const bl = (host && host.clientLeft) || 0;
+        const bt = (host && host.clientTop) || 0;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const bw = Math.max(1, Math.round(cr.width * dpr));
+        const bh = Math.max(1, Math.round(cr.height * dpr));
+        g.style.left = (cr.left - hr.left - bl) + 'px';
+        g.style.top = (cr.top - hr.top - bt) + 'px';
+        g.style.right = 'auto';
+        g.style.bottom = 'auto';
+        g.style.margin = '0';
+        g.style.width = cr.width + 'px';
+        g.style.height = cr.height + 'px';
+        g.style.transform = 'none';
+        g.hidden = false;
+        // 改 width/height 会清空画布，所以下面必须在设完尺寸之后再画
+        if (g.width !== bw || g.height !== bh) { g.width = bw; g.height = bh; }
+
+        const ctx = g.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, cr.width, cr.height);
+
+        const W = cr.width, H = cr.height;
+        const rx = R.x0 * W, ry = R.y0 * H;
+        const rw = R.w * W, rh = R.h * H;
+
+        // ① 被裁掉的区域：半透明黑 + 斜纹，一眼看出「这块不参与切图」
+        const dim = (x, y, w, h) => {
+            if (w < 0.5 || h < 0.5) return;
+            ctx.save();
+            ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+            // 压到近黑而不是「半透明灰」：深色主题下舞台本身就是深灰，
+            // 只加一层灰会跟背景糊成一片，分不出画布边界在哪。
+            ctx.fillStyle = 'rgba(4,6,5,.66)';
+            ctx.fillRect(x, y, w, h);
+            ctx.strokeStyle = 'rgba(0,0,0,.16)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let d = -h; d < w; d += 9) { ctx.moveTo(x + d, y + h); ctx.lineTo(x + d + h, y); }
+            ctx.stroke();
+            ctx.restore();
+        };
+        if (rx > 0.5) dim(0, 0, rx, H);                                       // 左
+        if (rx + rw < W - 0.5) dim(rx + rw, 0, W - rx - rw, H);                // 右
+        if (ry > 0.5) dim(rx, 0, rw, ry);                                      // 上（只占切分区横向段）
+        if (ry + rh < H - 0.5) dim(rx, ry + rh, rw, H - ry - rh);              // 下
+
+        // ② 切分线 + 区域外框
+        const css = getComputedStyle(document.documentElement);
+        const primary = (css.getPropertyValue('--primary') || '').trim() || '#2be8a8';
+        ctx.save();
+        ctx.strokeStyle = primary;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        for (let c = 1; c < cols; c++) {
+            const x = Math.round(rx + rw * c / cols) + .5;
+            ctx.moveTo(x, ry + 1); ctx.lineTo(x, ry + rh - 1);
+        }
+        for (let r = 1; r < rows; r++) {
+            const y = Math.round(ry + rh * r / rows) + .5;
+            ctx.moveTo(rx + 1, y); ctx.lineTo(rx + rw - 1, y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = .85;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(Math.round(rx) + .5, Math.round(ry) + .5, Math.round(rw) - 1, Math.round(rh) - 1);
+        ctx.globalAlpha = 1;
+        ctx.restore();
+
+        // ③ 把「裁掉了多少」写成一句话贴在切分区域内侧：滑块拖到哪，这里就报哪
+        if (!off) return;
+        const parts = [];
+        if (R.ox > 0) parts.push('左侧裁掉 ' + Math.round(R.ox * 100) + '%');
+        if (R.ox < 0) parts.push('右侧裁掉 ' + Math.round(-R.ox * 100) + '%');
+        if (R.oy > 0) parts.push('顶部裁掉 ' + Math.round(R.oy * 100) + '%');
+        if (R.oy < 0) parts.push('底部裁掉 ' + Math.round(-R.oy * 100) + '%');
+        const txt = parts.join(' · ') + ' 不参与切图';
+
+        // 字号跟着画布显示尺寸走：画布缩到 300px 时 12px 会盖掉半个画面，
+        // 但也不必小于 11px —— 否则这行提示在 2x 屏上也要凑近才读得出。
+        const fs = Math.max(11, Math.min(15, Math.round(Math.min(W, H) / 34)));
+        ctx.font = fs + 'px system-ui, -apple-system, "Microsoft YaHei", sans-serif';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(txt).width;
+        const padX = 8, padY = 5;
+        const boxW = Math.min(W - 12, tw + padX * 2);
+        const boxH = fs + padY * 2;
+        let bx2 = rx + 8, by2 = ry + 8;
+        // 贴边时把标签推回画布内，别被裁掉一半
+        bx2 = Math.max(6, Math.min(bx2, W - boxW - 6));
+        by2 = Math.max(6, Math.min(by2, H - boxH - 6));
+        ctx.save();
+        ctx.beginPath();
+        const rr = Math.min(6, boxH / 2);
+        const x0 = bx2, y0 = by2, x1 = bx2 + boxW, y1 = by2 + boxH;
+        ctx.moveTo(x0 + rr, y0);
+        ctx.arcTo(x1, y0, x1, y1, rr); ctx.arcTo(x1, y1, x0, y1, rr);
+        ctx.arcTo(x0, y1, x0, y0, rr); ctx.arcTo(x0, y0, x1, y0, rr);
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(8,10,9,.78)';
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.fillText(txt, x0 + padX, y0 + boxH / 2, boxW - padX * 2);
+        ctx.restore();
+    },
+
+    // 画布尺寸变化（窗口缩放、照片比例切换、换机型）时重画：只 observe 画布，
+    // 不 observe 引导层自己（引导层的 width/height 是它自己改的，会自激）。
+    _syncGridGuideObserver() {
+        if (typeof ResizeObserver !== 'function') return;
+        const cv = this.dom && this.dom.canvas;
+        if (!cv) return;
+        if (this._gridGuideCv === cv && this._gridGuideRO) return;
+        if (this._gridGuideRO) this._gridGuideRO.disconnect();
+        this._gridGuideCv = cv;
+        this._gridGuideRO = new ResizeObserver(() => {
+            if (this.gridGuideVisible()) this.updateGridGuide();
+        });
+        this._gridGuideRO.observe(cv);
     },
 
     // 分文件夹导出开关
@@ -864,7 +1050,12 @@ window.App = Object.assign(window.App || {}, {
     loadGridPrefs() {
         try {
             const raw = localStorage.getItem('qfs-grid-prefs');
-            if (!raw) return;
+            if (!raw) {
+                // 首次使用（没有记忆）：HTML 默认值已经对，但标签还空着 —— 数字框靠
+                // 标签反推，不补这一次，切图面板的三个数值位会一直是空白。
+                this.updateGridPadLabel(); this.updateGridOffsetLabels();
+                return;
+            }
             const p = JSON.parse(raw);
             const set = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.value = v; };
             const chk = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null) el.checked = !!v; };

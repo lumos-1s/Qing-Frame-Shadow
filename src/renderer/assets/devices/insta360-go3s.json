@@ -1,0 +1,111 @@
+{
+ "templateName": "INSTA360 GO 3S",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "INSTA360",
+ "model": "GO 3S",
+ "color": "black",
+ "group": "insta360-go3s",
+ "category": "Vlog",
+ "aliases": [
+  "GO 3S",
+  "GO3S",
+  "GO 3",
+  "影石 GO 3S",
+  "影石GO3S",
+  "Insta360 GO3S",
+  "影石拇指相机",
+  "拇指相机"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.045,
+   "text": "INSTA360 GO 3S",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.14,
+   "maxW": 0.88,
+   "maxLines": 1,
+   "bind": "device.name"
+  },
+  {
+   "type": "line",
+   "x1": 0.24,
+   "y1": 0.078,
+   "x2": 0.76,
+   "y2": 0.078,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.1986,
+   "y": 0.1667,
+   "w": 0.5933,
+   "h": 0.1983,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.1986,
+   "y": 0.1667,
+   "w": 0.5933,
+   "h": 0.1983,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/insta360-go3s.png",
+   "x": 0.11,
+   "y": 0.115,
+   "w": 0.78,
+   "h": 0.7056
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.8556,
+   "text": "f/2.8 · 1/120 s · ISO 100",
+   "size": 0.014,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec",
+   "placeholder": "f/2.8 · 1/120 s · ISO 100"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.8836,
+   "text": "2026.12",
+   "size": 0.012,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "",
+   "placeholder": "2026.12"
+  }
+ ]
+}

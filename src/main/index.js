@@ -12,6 +12,9 @@ const { normalizeMirror, mirrorUrlFor, downloadVerified, releaseAssetUrl } = req
 const { normalizeAutoCheck, shouldAutoCheck } = require('./update-policy');
 const { importLogoPack } = require('./logo-pack');
 const gradePresetStore = require('./grade-preset-store');
+const { attachLayouts, VARIANTS } = require('./device-stack');
+const { deleteDeviceFiles } = require('./device-files');
+const { normalizeDevice } = require('./device-brand');
 const localAgent = require('./local-agent');
 const aiProvider = require('./ai-provider');
 
@@ -246,6 +249,11 @@ if (!app.requestSingleInstanceLock()) {
     // AI 边框工作流：agent 与协作面板共享的作品目录（放 userData，打包后可读写，
     // 不像 shared/ 进 asar 只读）。qfs-frame.js 的 -o 也可以指向这里。
     const FRAMES_DIR = path.join(app.getPath('userData'), 'frames');
+    // 机型卡片库：内置素材随包（renderer/assets/devices），用户自建的落 userData。
+    // 一个机型 = 一份图层 JSON + 一张挖空屏幕的 PNG，跟 AI 边框同一套格式，
+    // 区别只是用 canvasRatio 固定了 2:3 海报比例。
+    const DEVICES_DIR = path.join(__dirname, '..', 'renderer', 'assets', 'devices');
+    const USER_DEVICES_DIR = path.join(app.getPath('userData'), 'devices');
     // 调色预设与整帧样式模板分库存：预设只含全局调色参数，几 KB，方便频繁读写与分享。
     const GRADE_PRESETS_DIR = path.join(app.getPath('userData'), 'grade-presets');
     const { loadState, saveState, validDir, freeFilePath } = createStateStore(path.join(app.getPath('userData'), 'state.json'));
@@ -1128,6 +1136,425 @@ const cachedImages = (key, dir, exts) => {
     return data;
 };
 const LOGO_EXTS = ['.png', '.jpg', '.jpeg', '.webp'];
+// 机型卡片：内置 + 用户自建两处合并。模板里的 image 层 src 在这里换成渲染层能直接加载的地址
+// （内置走同源相对路径，用户素材走 qflocal 并登记白名单），渲染层拿到就能套用。
+const qfSrcOf = (abs) => 'qflocal://local/?p=' + encodeURIComponent(abs);
+
+// 内置机型在安装目录里。开发者模式下删除/重框直接改文件；
+// 打包后 asar 只读时，删除退回 userData 的隐藏清单，读取时跳过，点「恢复」清空即可。
+const DEVICE_HIDDEN_FILE = path.join(USER_DEVICES_DIR, '_hidden.json');
+
+function readHiddenDevices() {
+    try {
+        const arr = JSON.parse(fs.readFileSync(DEVICE_HIDDEN_FILE, 'utf8'));
+        return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+    } catch (_) { return []; }
+}
+
+function writeHiddenDevices(list) {
+    try {
+        fs.mkdirSync(USER_DEVICES_DIR, { recursive: true });
+        fs.writeFileSync(DEVICE_HIDDEN_FILE, JSON.stringify(list));
+        return true;
+    } catch (_) { return false; }
+}
+
+// 机型列表的卡片只有 54px 高，却一直在解码原素材：自建素材是按原图尺寸存的
+// （手机拍的 4000×3000 一张解码就是 48MB），导入十几台之后侧栏切换会明显卡。
+// 这里给每张素材配一份 200px 缩略图，列表只加载它；素材本身不动——
+// 8192 纸面导出时机身要 6500px 宽，把素材缩了成品就糊了。
+const DEVICE_THUMB_EDGE = 200;
+function deviceThumbOf(file, custom) {
+    if (!file) return '';
+    const stem = file.replace(/\.[^.]+$/, '');
+    const out = stem + '-thumb.png';
+    try {
+        const src = fs.statSync(file), dst = fs.statSync(out);
+        // 素材被重框覆盖过（mtime 更新）就重新生成：缩略图比素材旧一律算过期。
+        if (dst.size > 0 && dst.mtimeMs >= src.mtimeMs) return custom ? allowImagePath(out) : out;
+    } catch (_) { /* 还没生成过 */ }
+    try {
+        const im = nativeImage.createFromPath(file);
+        if (im.isEmpty()) return '';
+        const s = im.getSize();
+        const edge = Math.max(s.width, s.height);
+        if (!edge) return '';
+        const k = Math.min(1, DEVICE_THUMB_EDGE / edge);
+        const small = k < .999
+            ? im.resize({
+                width: Math.max(1, Math.round(s.width * k)),
+                height: Math.max(1, Math.round(s.height * k)),
+                quality: 'good'
+            })
+            : im;
+        fs.writeFileSync(out, small.toPNG());
+        return custom ? allowImagePath(out) : out;
+    } catch (_) {
+        // 打包后内置目录只读、SVG 解不出来：回退原素材，列表照常能用，只是没省下内存。
+        return '';
+    }
+}
+
+// 孤儿素材：JSON 被手删 / 损坏之后，目录里那批 png 再没人引用。
+// 用户清理磁盘时确实会直接删文件（这里被删过两次），留下的就是这些。
+// 判定必须按「谁真的在用」：同机身组共用一张 png，删掉组里一台时那张图
+// 还挂在另外两台上，不能算孤儿。
+function findOrphanAssets(dirs, devices) {
+    const used = new Set();
+    const addBase = (p) => {
+        if (!p) return;
+        let s = String(p);
+        if (/^qflocal:/i.test(s)) {
+            try { s = decodeURIComponent(s.split('?p=')[1] || s.split('p=')[1] || ''); } catch (_) { /* 保留原串 */ }
+        }
+        const m = s.match(/([^/\\]+)$/);
+        if (m) used.add(m[1].replace(/\.[^.]+$/, '').toLowerCase());
+    };
+    for (const d of devices || []) {
+        addBase(d.asset);
+        if (d.source) addBase(d.source);
+    }
+    const out = [];
+    for (const dir of dirs) {
+        let files = [];
+        try { files = fs.readdirSync(dir); } catch (_) { continue; }
+        for (const f of files) {
+            if (!/\.(png|jpe?g|webp|svg)$/i.test(f)) continue;
+            const stem = f.replace(/\.[^.]+$/, '');
+            if (/-thumb$/i.test(stem)) continue;          // 自己生成的缓存，不算素材
+            const base = stem.replace(/-src$/i, '');
+            if (used.has(base.toLowerCase()) || used.has(stem.toLowerCase())) continue;
+            // 有同名 JSON 说明这台机器还在（只是这次没载入），别误报成孤儿
+            if (fs.existsSync(path.join(dir, base + '.json'))) continue;
+            let bytes = 0;
+            try { bytes = fs.statSync(path.join(dir, f)).size; } catch (_) { /* 刚被删 */ }
+            out.push({ dir: dir === DEVICES_DIR ? 'builtin' : 'user', file: f, base, bytes });
+        }
+    }
+    return out;
+}
+
+// issues 收集坏条目：以前解析失败只是 continue，用户看到的是「机型凭空消失」，
+// 既不知道发生了什么也修不了。现在把跳过的原因一起带回渲染层，列表底部给入口。
+function readDeviceLib(dir, custom, hidden, stacks, issues) {
+    const out = [];
+    const where = custom ? 'user' : 'builtin';
+    const report = (o) => { if (issues) issues.push(Object.assign({ dir: where }, o)); };
+    // 不能在这里清空 stacks：list-devices 会先读内置、再读自建，
+    // 清空会把内置里刚收集到的上下拼变体丢掉，A6400 这类内置机型就永远没有「版式」按钮。
+    let files = [];
+    try { files = fs.readdirSync(dir); } catch (_) { return out; }
+    for (const f of files) {
+        if (!/\.json$/i.test(f)) continue;
+        const id = f.replace(/\.json$/i, '');
+        if (id.startsWith('_')) continue;
+        if (!custom && hidden && hidden.indexOf(id) >= 0) continue;
+        let tpl = null;
+        try { tpl = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch (_) {
+            report({ id, kind: 'json', name: id, file: f });
+            continue;
+        }
+        const layers = Array.isArray(tpl.layers) ? tpl.layers
+            : (Array.isArray(tpl.aiLayers) ? tpl.aiLayers : null);
+        if (!layers || !layers.some((l) => l && l.type === 'photo')) {
+            report({ id, kind: 'layout', name: String(tpl.templateName || id), file: f });
+            continue;
+        }
+        // 素材可能是 PNG（截图）也可能是我手绘的 SVG，按存在的那种取。
+        // 优先信模板里 image 层写的那张：版式变体（sony-a6400-stack）与素材同名不同
+        // （sony-a6400.png），按 id 硬找会落空，机身就整个不见了。
+        let file = '';
+        const hinted = layers.filter((l) => l && l.type === 'image' && l.src).map((l) => l.src)[0] || '';
+        if (hinted && /^assets\/devices\//.test(hinted)) {
+            const cand = path.join(dir, path.basename(hinted));
+            if (fs.existsSync(cand)) file = cand;
+        }
+        if (!file) {
+            for (const ext of ['.png', '.svg', '.webp', '.jpg', '.jpeg']) {
+                const p = path.join(dir, id + ext);
+                if (fs.existsSync(p)) { file = p; break; }
+            }
+        }
+        const real = file ? (custom ? allowImagePath(file) : file) : null;
+        const rel = file ? 'assets/devices/' + path.basename(file) : '';
+        // 没有素材文件：模板还在、图没了（清理磁盘 / 杀毒隔离 / 手删）。
+        // 仍然返回这张卡（模板留着，套用时能报错而不是崩），但标成 broken，
+        // 列表上写「缺素材」——不这样的话它只是一张点不动的空卡，也从体检入口里消失。
+        if (!file) report({ id, kind: 'asset', name: String(tpl.templateName || id), base: id });
+        // 素材原始尺寸：渲染层要把「上下拼」版式算出来，得知道机身宽高比
+        let size = null;
+        if (file) {
+            try {
+                const im = nativeImage.createFromPath(file);
+                if (!im.isEmpty()) size = { w: im.getSize().width, h: im.getSize().height };
+            } catch (_) { size = null; }
+        }
+        // 列表缩略图单独一份；asset 才是原素材，重框时要靠它（缩略图只有 200px，放大就是糊的）。
+        const thumbAbs = file ? deviceThumbOf(file, custom) : '';
+        const thumb = thumbAbs
+            ? (custom ? qfSrcOf(thumbAbs) : 'assets/devices/' + path.basename(thumbAbs))
+            : (real ? (custom ? qfSrcOf(real) : rel) : '');
+        const asset = real ? (custom ? qfSrcOf(real) : rel) : '';
+        // 原件：与素材同尺寸同裁切、抠好底但屏幕没挖洞的那张。
+        // 重框屏幕要「让用户看见原图」，还要让卡片上屏幕旁边的像素来自原图，
+        // 光靠素材做不到——洞里的像素在生成素材时就没了。
+        //
+        // 名字必须跟着「实际用的那张素材」推，不能按 id 硬拼：
+        // 同机身组（尼康 D7000/D7100/D7200）共用 nikon-d7000-body.png，
+        // 它们的 json 里 image.src 指的是这张共用图，原件叫 nikon-d7000-body-src.png。
+        // 早先这里写 path.join(dir, id + '-src.png')，三台全都找不到原件，
+        // 重框时屏幕是空的、只能按四边拉伸补洞——正是「不像原图」的来源。
+        let source = '';
+        let missingSrc = false;
+        const assetBase = file ? path.basename(file).replace(/\.[^.]+$/, '') : id;
+        const srcPath = path.join(dir, assetBase + '-src.png');
+        if (fs.existsSync(srcPath)) {
+            const realSrc = custom ? allowImagePath(srcPath) : srcPath;
+            source = realSrc ? (custom ? qfSrcOf(realSrc) : 'assets/devices/' + assetBase + '-src.png') : '';
+        } else {
+            // 没原件不影响出图，只影响「重框屏幕」：画布上是挖空后的素材，屏幕看不见只能盲拖。
+            // 报告放到变体判断之后——版式变体跟正牌共用同一份素材，不该各报一条。
+            missingSrc = true;
+        }
+        const resolved = layers.map((l) => {
+            if (!l || l.type !== 'image') return l;
+            const next = Object.assign({}, l);
+            next.src = real ? (custom ? qfSrcOf(real) : rel) : '';
+            return next;
+        });
+        const tplOut = {
+            templateName: tpl.templateName || id,
+            templateTag: tpl.templateTag || '机型',
+            canvasRatio: tpl.canvasRatio || '2:3',
+            layers: resolved
+        };
+        // 版式变体（variant:'stack' / 'side'）不单独占列表一格：它们挂在同一台机器上，
+        // 由面板里的「经典 / 上下拼 / 左右拼」开关切。否则 15 款机型会变成 45 条。
+        const variant = String(tpl.variant || '').toLowerCase();
+        if (VARIANTS.indexOf(variant) >= 0) {
+            stacks.push({ group: String(tpl.group || id), id, variant, tpl: tplOut });
+            continue;
+        }
+        // 内置与自建机型统一走 shared 契约：显式字段优先，缺的按名字推断。
+        // group 相同的多配色是同一台机器，面板上合并成一张卡 / 并排显示；
+        // 别名是 EXIF（ILCE-6400）与机型名（SONY A6400）之间的匹配桥。
+        const info = normalizeDevice(tpl, id, { custom });
+        if (missingSrc) report({ id, kind: 'src', name: info.name || id, base: assetBase });
+        out.push(Object.assign({}, info, {
+            size,
+            thumb,
+            asset,
+            source,
+            broken: file ? '' : 'asset',
+            template: tplOut
+        }));
+    }
+    if (stacks) {
+        for (const d of out) {
+            const hit = stacks.find((x) => x.group === d.group || x.group === d.id);
+            if (hit) d.stackTemplate = hit.tpl;
+        }
+    }
+    return out;
+}
+
+handleIpc('list-devices', () => {
+    const hidden = readHiddenDevices();
+    const stacks = [];
+    const issues = [];
+    const builtin = readDeviceLib(DEVICES_DIR, false, hidden, stacks, issues);
+    const user = readDeviceLib(USER_DEVICES_DIR, true, hidden, stacks, issues);
+    // 两处目录的变体一起挂（自建机型也可能有上下拼 / 左右拼版式）。
+    // 没有手写变体的机型，按经典模板现场编译一份：以后新加的机型也自动有两种拼图版式，
+    // 不用每台机器都维护三份 JSON。规则收在 device-stack 里，测试可以直接跑。
+    attachLayouts(builtin.concat(user), stacks);
+    // 素材名跟着实际用的那张走（同机身组共用），所以得在列表解析完之后才算得准。
+    const orphans = findOrphanAssets([DEVICES_DIR, USER_DEVICES_DIR], builtin.concat(user));
+    return { builtin, user, hiddenCount: hidden.length, issues, orphans };
+});
+
+handleIpc('restore-devices', () => ({ ok: writeHiddenDevices([]) }));
+
+handleIpc('save-device', (e, payload) => {
+    const p = payload || {};
+    const name = String(p.name || '').trim().slice(0, 40) || '我的机型';
+    const b64 = String(p.png || '').replace(/^data:image\/png;base64,/, '');
+    const layers = Array.isArray(p.layers) ? p.layers : null;
+    if (!b64 || !layers || !layers.some((l) => l && l.type === 'photo')) {
+        return { ok: false, error: '素材或图层不完整' };
+    }
+    try {
+        const want = String(p.id || '').replace(/[^0-9a-z_-]/gi, '');
+        const isUser = /^u[0-9a-z]+$/i.test(want) && fs.existsSync(path.join(USER_DEVICES_DIR, want + '.json'));
+        // 重框屏幕 = 替换原机型：内置机型也直接改安装目录里的 JSON / 素材。
+        // 开发期目录可写；打包后如果写不进去（asar 只读）会落到下面的 catch，
+        // 由渲染层提示失败，不再偷偷生成「（我的）」副本。
+        const isBuiltin = !isUser && want && fs.existsSync(path.join(DEVICES_DIR, want + '.json'));
+        const dir = isBuiltin ? DEVICES_DIR : USER_DEVICES_DIR;
+        const id = (isUser || isBuiltin) ? want : 'u' + Date.now().toString(36);
+        fs.mkdirSync(dir, { recursive: true });
+        let base = {};
+        if (isUser || isBuiltin) {
+            try { base = JSON.parse(fs.readFileSync(path.join(dir, id + '.json'), 'utf8')); } catch (_) { base = {}; }
+        }
+        fs.writeFileSync(path.join(dir, id + '.png'), Buffer.from(b64, 'base64'));
+        // 原件一并落盘（未挖洞的同尺寸版本）。以后重框就从这张重来：
+        // 屏幕可见、旁边是真实像素，不用再「补洞」，也不会留下鬼洞。
+        // 没带 src 的旧调用方保留已有原件，不破坏。
+        const srcB64 = String(p.src || '').replace(/^data:image\/png;base64,/, '');
+        if (srcB64) fs.writeFileSync(path.join(dir, id + '-src.png'), Buffer.from(srcB64, 'base64'));
+        // 同一 id 只留一份素材：旧的重框可能留下 .svg/.webp，读回时按扩展名先命中旧图就白框了。
+        for (const ext of ['.svg', '.webp', '.jpg', '.jpeg']) {
+            try { fs.unlinkSync(path.join(dir, id + ext)); } catch (_) { /* 不存在 */ }
+        }
+        // image 层落盘时写成占位名，读回列表时再解析成真实地址——避免把绝对路径写进模板
+        const clean = layers.map((l) => {
+            if (!l) return l;
+            const n = Object.assign({}, l);
+            if (n.type === 'image') {
+                n.src = isBuiltin ? 'assets/devices/' + id + '.png' : 'device.png';
+            }
+            return n;
+        });
+        // 替换内置机型时保留品牌、型号、分组、别名；否则列表会丢掉 EXIF 匹配与「经典/上下拼」关联。
+        const out = Object.assign({}, base, {
+            templateName: name,
+            templateTag: '机型',
+            canvasRatio: base.canvasRatio || '2:3',
+            layers: clean
+        });
+        // 与读取端共用同一个归一化函数：显式字段优先、缺的按名字推断。
+        // 重框内置机型时 base 里已有品牌，不会被新名字带偏。
+        const info = normalizeDevice(out, id);
+        out.brand = info.brand;
+        out.model = info.model;
+        out.category = info.category;
+        fs.writeFileSync(path.join(dir, id + '.json'), JSON.stringify(out, null, 1));
+        // 重框后不再隐藏这款机型
+        const hidden = readHiddenDevices();
+        if (hidden.indexOf(id) >= 0) writeHiddenDevices(hidden.filter((x) => x !== id));
+        return { ok: true, id, replaced: !!isBuiltin };
+    } catch (err) {
+        return { ok: false, error: String(err && err.message || err) };
+    }
+});
+
+// 把自建机型转成内置：复制素材与模板进 assets/devices，改掉 image.src，
+// 原件从 userData 移除。以后随包发布，所有用户都能看到这一款。
+handleIpc('promote-device', (e, id) => {
+    const safe = String(id || '').replace(/[^0-9a-z]/gi, '');
+    if (!/^u[0-9a-z]+$/i.test(safe)) return { ok: false, error: '只有自建机型可以转内置' };
+    const srcJson = path.join(USER_DEVICES_DIR, safe + '.json');
+    if (!fs.existsSync(srcJson)) return { ok: false, error: '机型文件不存在' };
+    try {
+        const tpl = JSON.parse(fs.readFileSync(srcJson, 'utf8'));
+        let slug = String(tpl.templateName || '').replace(/^机型卡片\s*·\s*/, '')
+            .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        if (!slug || slug.length < 2) slug = 'camera-' + Date.now().toString(36);
+        let final = slug, n = 1;
+        while (fs.existsSync(path.join(DEVICES_DIR, final + '.json')) || fs.existsSync(path.join(DEVICES_DIR, final + '.png'))) {
+            final = slug + '-' + (++n);
+        }
+        fs.mkdirSync(DEVICES_DIR, { recursive: true });
+        const srcPng = path.join(USER_DEVICES_DIR, safe + '.png');
+        if (!fs.existsSync(srcPng)) return { ok: false, error: '缺少素材图' };
+        fs.copyFileSync(srcPng, path.join(DEVICES_DIR, final + '.png'));
+        // 原件跟着素材走，否则转正之后这台机器就再也重框不了原图了
+        const srcOrigin = path.join(USER_DEVICES_DIR, safe + '-src.png');
+        if (fs.existsSync(srcOrigin)) fs.copyFileSync(srcOrigin, path.join(DEVICES_DIR, final + '-src.png'));
+        tpl.layers = (tpl.layers || []).map((l) => (l && l.type === 'image')
+            ? Object.assign({}, l, { src: 'assets/devices/' + final + '.png' })
+            : l);
+        fs.writeFileSync(path.join(DEVICES_DIR, final + '.json'), JSON.stringify(tpl, null, 1));
+        for (const ext of ['.png', '.json']) {
+            try { fs.unlinkSync(path.join(USER_DEVICES_DIR, safe + ext)); } catch (_) { /* 已不在 */ }
+        }
+        try { fs.unlinkSync(srcOrigin); } catch (_) { /* 没有原件 */ }
+        return { ok: true, id: final };
+    } catch (err) {
+        return { ok: false, error: String(err && err.message || err) };
+    }
+});
+
+// 机型库体检：素材文件丢了（清理磁盘 / 杀毒隔离 / 手删），JSON 还在，列表里就是一张
+// 点不动的空卡。与其让用户去 AppData 里手动放文件，不如给个选图入口：
+// 选一张新的机身图，按原素材名写回——同机身组共用一张图的，三台会一起修好。
+// 写完顺手删掉旧缩略图，下次列表重新生成。
+handleIpc('relink-device', async (e, payload) => {
+    if (!isTrustedFrame(e)) return BLOCKED;
+    const p = payload || {};
+    const safe = String(p.id || '').replace(/[^0-9a-z_-]/gi, '');
+    const base = String(p.base || safe).replace(/[^0-9a-z_-]/gi, '');
+    if (!safe || !base) return { ok: false, error: '机型 id 非法' };
+    const isUser = /^u[0-9a-z]+$/i.test(safe);
+    const dir = isUser ? USER_DEVICES_DIR : DEVICES_DIR;
+    const { canceled, filePaths } = await dialog.showOpenDialog({
+        title: '选择这张机型的机身图',
+        filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+        properties: ['openFile']
+    });
+    if (canceled || !filePaths || !filePaths.length) return { ok: false, canceled: true };
+    try {
+        const im = nativeImage.createFromPath(filePaths[0]);
+        if (im.isEmpty()) return { ok: false, error: '这张图读不出来，换一张试试' };
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, base + '.png'), im.toPNG());
+        // 同一素材只留一份：读回时按扩展名先命中的是旧图，会把新选的覆盖掉
+        for (const ext of ['.jpg', '.jpeg', '.webp', '.svg']) {
+            try { fs.unlinkSync(path.join(dir, base + ext)); } catch (_) { /* 不存在 */ }
+        }
+        try { fs.unlinkSync(path.join(dir, base + '-thumb.png')); } catch (_) { /* 没生成过 */ }
+        return { ok: true, id: safe, base };
+    } catch (err) {
+        return { ok: false, error: String(err && err.message || err) };
+    }
+});
+
+// 清孤儿素材：先确认它现在真的没人引用（体检结果是几秒前的快照，
+// 期间用户可能已经重新导入同名图）。同名的原件 / 缩略图一起清掉。
+handleIpc('delete-device-orphan', (e, payload) => {
+    if (!isTrustedFrame(e)) return BLOCKED;
+    const p = payload || {};
+    const dir = p.dir === 'builtin' ? DEVICES_DIR : USER_DEVICES_DIR;
+    const file = path.basename(String(p.file || ''));
+    if (!/\.(png|jpe?g|webp|svg)$/i.test(file)) return { ok: false, error: '文件名非法' };
+    const base = file.replace(/\.[^.]+$/, '').replace(/-src$/i, '');
+    if (fs.existsSync(path.join(dir, base + '.json'))) {
+        return { ok: false, error: '这台机型还在用这张图，不能按孤儿删' };
+    }
+    const removed = [];
+    for (const f of [file, base + '-src.png', base + '-thumb.png']) {
+        try { fs.unlinkSync(path.join(dir, f)); removed.push(f); } catch (_) { /* 不存在 */ }
+    }
+    return { ok: true, removed };
+});
+
+handleIpc('delete-device', (e, id) => {
+    const safe = String(id || '').replace(/[^0-9a-z_-]/gi, '');
+    if (!safe) return { ok: false, error: '机型 id 非法' };
+    const isUser = /^u[0-9a-z]+$/i.test(safe);
+    const dir = isUser ? USER_DEVICES_DIR : DEVICES_DIR;
+    // 永久删除：自建与内置都直接删文件。开发者模式下安装目录可写；
+    // 打包后 asar 只读时 unlink 会抛错，内置机型退回隐藏清单，不至于「点了没反应」。
+    try {
+        // 删哪些 json、哪些素材见 device-files：共用机身（D7000/D7100/D7200）的
+        // 底图只会在最后一台走的时候回收，删一台不会把别人的身子一起带走。
+        const res = deleteDeviceFiles(dir, safe);
+        // 删干净后把隐藏清单里的残留也清掉，避免「恢复」把已删的 id 又写回来。
+        const hidden = readHiddenDevices();
+        const keep = hidden.filter((x) => res.victims.indexOf(x) < 0);
+        if (keep.length !== hidden.length) writeHiddenDevices(keep);
+        return { ok: true, mode: 'deleted', removed: res.removed, victims: res.victims };
+    } catch (err) {
+        if (!isUser) {
+            const list = readHiddenDevices();
+            if (list.indexOf(safe) < 0) list.push(safe);
+            if (writeHiddenDevices(list)) return { ok: true, mode: 'hidden' };
+        }
+        return { ok: false, error: String(err && err.message || err) };
+    }
+});
+
 handleIpc('list-logos', () => {
     // 内置目录通常为空(第三方 Logo 不进仓库/安装包):目录缺失也不能让整个 IPC 抛错,
     // 否则渲染进程的 Logo 选择组会整块失效。

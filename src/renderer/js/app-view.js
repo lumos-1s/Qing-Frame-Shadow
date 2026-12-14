@@ -144,10 +144,15 @@ window.App = Object.assign(window.App || {}, {
         if (typeof this.syncRulers === 'function') this.syncRulers();
     },
 
-    // 画布页的两个子页：'basic'（画布与照片）/ 'border'（边框）。
+    // 画布页的三个子页：'basic'（画布与照片）/ 'border'（边框）/ 'device'（机型）。
     // 边框原先在「更多」菜单里，是核心能力却要两级点击；现在并回画布页。
+    // 机型的版式、取景滑块与重框/删除也从左栏挪到这里：左栏只负责挑机型。
     setCanvasSubTab(sub) {
-        const s = sub === 'border' ? 'border' : 'basic';
+        let s = sub === 'border' ? 'border' : sub === 'device' ? 'device' : 'basic';
+        // 机型子页只对机型卡开放：切到普通预设/普通照片后不允许停留。
+        if (s === 'device' && typeof this._isDeviceTemplate === 'function' && !this._isDeviceTemplate()) {
+            s = 'basic';
+        }
         this._canvasSubTab = s;
         const tabs = document.getElementById('canvasSubTabs');
         if (tabs) {
@@ -159,8 +164,10 @@ window.App = Object.assign(window.App || {}, {
         }
         const basic = document.getElementById('canvasSubBasic');
         const border = document.getElementById('panel-border');
+        const device = document.getElementById('canvasSubDevice');
         if (basic) basic.hidden = s !== 'basic';
         if (border) border.hidden = s !== 'border';
+        if (device) device.hidden = s !== 'device';
     },
 
     // 左栏跟随右栏页签：调色页自动切到调色预设，切图页自动收起素材栏。
@@ -246,6 +253,11 @@ window.App = Object.assign(window.App || {}, {
         if (name === 'grade' && window.QfsHistogram && this.image) window.QfsHistogram.refresh(this.image);
         // 密度按页签切换、折叠提示按收起数量刷新、更多按钮回显当前页签
         if (window.QfsPanelDensity) window.QfsPanelDensity.onTab(name);
+        // 切图引导层只在切图页签露出：进来时先接上画布尺寸监听，再按当前偏移画一次
+        if (typeof this.updateGridGuide === 'function') {
+            if (name === 'grid') this._syncGridGuideObserver();
+            this.updateGridGuide();
+        }
         this.updateExportEntry();
         if (this.updateStatusSize) this.updateStatusSize();
     },

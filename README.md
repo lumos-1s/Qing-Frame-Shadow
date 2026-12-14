@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=green" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.33-orange?style=flat-square" alt="Version 0.1.33"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.34-orange?style=flat-square" alt="Version 0.1.34"></a>
   <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square" alt="Electron 45"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows 10/11">
 </p>
@@ -74,7 +74,7 @@
 <a id="download"></a>
 ## 下载 · Download
 
-**当前版本 v0.1.33** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+**当前版本 v0.1.34** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
 
 > **English** — Grab the Windows installer or portable build from Releases. Everything is rendered on your machine; no account, no upload.
 
@@ -110,6 +110,13 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 
 <a id="whats-new"></a>
 ## 最近更新 · What's New
+
+### v0.1.34 · 2026-12-14
+
+- 机型库内置 18 台相机与口袋云台：中文品牌搜索、缩略图、库自检，还能按照片 EXIF 自动推荐机型。
+- 机型卡片新增上下拼（居中 / 左机右文）与左右拼，照片落进机身屏幕；品牌古典衬线字体 + 厂商配色，型号小一号。
+- 日期 / 地点可手改并随版式迁移；设置新增「打赏」页。
+- 导出「原图尺寸」照片按 1:1 输出不再被边框缩小；修复左右拼显示不全、导入机型抠图啃边等问题。
 
 ### v0.1.30 · 2026-12-05
 

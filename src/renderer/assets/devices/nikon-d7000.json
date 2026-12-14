@@ -1,0 +1,107 @@
+{
+ "templateName": "机型卡片 · NIKON D7000",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "NIKON",
+ "model": "D7000",
+ "color": "black",
+ "group": "nikon-d7000",
+ "body": "nikon-d7000",
+ "category": "APS-C",
+ "aliases": [
+  "D7000",
+  "NIKON D7000",
+  "Nikon D7000",
+  "尼康 D7000",
+  "尼康D7000",
+  "NIKON CORPORATION D7000"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "NIKON D7000",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.03,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.24,
+   "y1": 0.228,
+   "x2": 0.76,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2285,
+   "y": 0.5117,
+   "w": 0.3828,
+   "h": 0.1925,
+   "radius": 0.003,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2285,
+   "y": 0.5117,
+   "w": 0.3828,
+   "h": 0.1925,
+   "radius": 0.003,
+   "fill": "#000000",
+   "fillOpacity": 0.05
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/nikon-d7000-body.png",
+   "x": 0.1,
+   "y": 0.335,
+   "w": 0.8,
+   "h": 0.4076
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.79,
+   "text": "f/4.5 · 1/160 s · ISO 100",
+   "size": 0.014,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.818,
+   "text": "2026.12 · 杭州",
+   "size": 0.012,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ]
+}

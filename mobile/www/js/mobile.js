@@ -11,6 +11,8 @@
         page: 'home', homeQuery: '', homeTag: 'all',
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
         selectedLayers: [], layerMulti: false, snapLines: null,
+        deviceQuery: '', deviceBrand: '全部', deviceLayout: 'stack', deviceStackStyle: 'split', devicePrev: null,
+        wbPick: false, gradeClip: null,
         filter: '全部', topic: '全部', activeSlot: 0, importing: false, exporting: false,
         query: '', favOnly: false, pendingDel: -1, panelScroll: {},
         puzzle: { enabled: 1, layout: 'grid4', gap: 6, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff', slots: {} },
@@ -835,6 +837,10 @@
         rememberView();
         // 分屏对比覆盖层要跟着画布的缩放/平移一起动
         if (typeof window.__qfSyncCompareBox === 'function') window.__qfSyncCompareBox();
+        // 溢出警示层贴着画布的视觉矩形，缩放/平移后要跟着重贴
+        if (window.QfsClip && window.QfsClip.isOn && window.QfsClip.isOn()) {
+            try { window.QfsClip.sync(); } catch (_) {}
+        }
     }
     function resetView() {
         viewZoom = 1; viewPan = { x: 0, y: 0 };
@@ -1240,7 +1246,13 @@
     }
 
     const renderStubs = {
-        fitZoom() {}, applyZoomStyle() {}, requestRender() {}, logoMaxSize() { return 120; },
+        fitZoom() {}, applyZoomStyle() {},
+        // 机型机身的 PNG、内置纹理是异步 <img>：引擎首帧拿不到图时会等 onload 再要一帧。
+        // 手机端没有桌面那套 App.requestRender 循环，这里接到下一帧的合并渲染上，
+        // 否则「套用机型后机身一直不出现/只出现屏幕照片」直到用户碰一下画布。
+        requestRender() { renderPreviewSoon(); },
+        scheduleRender() { renderPreviewSoon(); },
+        logoMaxSize() { return 120; },
         _gesture: false, _forceFitNext: true, selectedEls: [], displayMax: 1600, uiDprOverride: 1
     };
 
@@ -1312,6 +1324,10 @@
         }
         // 预览重画后同步分屏对比：裁切/旋转/换风格会改 _photoRect，原图覆盖层必须跟着更新
         if (!opts && typeof window.__qfRefreshCompare === 'function') window.__qfRefreshCompare();
+        // 溢出警示开着时跟着重扫调色后的像素（模块内部有节流，不影响连续拖动）
+        if (!opts && window.QfsClip && window.QfsClip.isOn && window.QfsClip.isOn()) {
+            try { window.QfsClip.refresh(state.image); } catch (_) {}
+        }
     }
 
     // 画布上直接点选 / 拖动元素：坐标口径跟引擎一致
@@ -1631,6 +1647,14 @@
         if (state.exporting || !state.image) return;
         // 蒙版正在画布上拖形状/涂抹时，交给蒙版模块（捕获阶段已处理，这里是双保险）
         if (window.QF_GradeMask && window.QF_GradeMask.isDrawing()) return;
+        // 白平衡吸管：点一下中性色就反解色温/色调；取一次即退出，不挡住后续手势
+        if (state.wbPick) {
+            e.preventDefault();
+            e.stopPropagation();
+            setWbPick(false);
+            runWbPick(e);
+            return;
+        }
         // 混色器「点颜色」取样优先消费：不进入元素选中/拖动，也不污染双指状态
         if (window.QF_GradeMix && window.QF_GradeMix.pendingPick()) {
             const rect = canvas.getBoundingClientRect();
@@ -2312,7 +2336,9 @@
             }
         }
         pushUndo();
-        rememberRecent(p);
+        if (!(opts && opts.skipRecent)) rememberRecent(p);
+        // 普通风格顶掉机型卡之后，「取消机型」不该再退回一张早就过期的旧模板。
+        if (!(p && p.device)) state.devicePrev = null;
         // 签名/头像参数：预设没写的键沿用用户当前值，与桌面 mergePreset 同口径。
         // 「头像纪念 / 签名+参数」等预设显式写 avatarShow:1，表示这套风格要带头像；
         // 票根类显式写 avatarShow:0，表示默认不带，不能被上一份模板盖回去。
@@ -2406,6 +2432,7 @@
     // 回到原图：清空边框/文字/Logo，但保留拼图配置——用户可能只是想去掉相框
     function applyPlainStyle() {
         pushUndo();
+        state.devicePrev = null;
         const keepPuzzle = state.template && state.template.puzzle;
         const t = window.qfsNative.defaultTemplate();
         if (keepPuzzle) t.puzzle = keepPuzzle;
@@ -4092,6 +4119,134 @@
         });
     }
 
+    // ── 调色工具：白平衡吸管 / 溢出警示 / 调色复制粘贴 ─────────────────
+    // 这三样桌面都挂在 initGrade() 里或右键菜单里；手机端 UI 自建，单独接过来。
+    function setWbPick(on) {
+        state.wbPick = !!on;
+        const b = document.getElementById('btnWbPick');
+        if (b) {
+            b.classList.toggle('active', state.wbPick);
+            b.setAttribute('aria-pressed', state.wbPick ? 'true' : 'false');
+        }
+        if (state.wbPick) hint('点一下画面里的中性色（灰墙 / 白纸 / 阴天天空）');
+    }
+    // 与桌面 initGrade 的吸管入口同一套反解：_pickWbAt 用原图 5×5 取样反解 temp/tint。
+    // 桌面把提示写进 setStatus，手机端状态栏在 canvas 顶部，临时把 setStatus 接到 hint。
+    function runWbPick(e) {
+        if (!state.image) { hint('先导入照片'); return; }
+        if (!A || typeof A._pickWbAt !== 'function') { hint('白平衡吸管未就绪'); return; }
+        const g0 = state.image.grade || {};
+        const before = String(g0.temp == null ? '' : g0.temp) + '|' + String(g0.tint == null ? '' : g0.tint);
+        const oldStatus = A.setStatus;
+        // _applyWb 只在真正落值时压撤销；临时挂上移动端的 pushUndo，避免无效点击也多一步历史。
+        const oldPush = A.pushUndo;
+        let msg = '';
+        A.setStatus = (s) => { msg = s || ''; };
+        A.pushUndo = () => pushUndo();
+        try { A._pickWbAt(e); } catch (_) { /* 取不到像素时保持原样 */ }
+        finally {
+            A.setStatus = oldStatus;
+            if (oldPush === undefined) delete A.pushUndo; else A.pushUndo = oldPush;
+        }
+        const g1 = state.image.grade || {};
+        const after = String(g1.temp == null ? '' : g1.temp) + '|' + String(g1.tint == null ? '' : g1.tint);
+        if (after !== before) {
+            hint(msg || '已按取样点校正白平衡');
+            render('grade');
+        } else if (msg) {
+            hint(msg);
+        }
+    }
+    function toggleClipWarn() {
+        if (!window.QfsClip || typeof window.QfsClip.setOn !== 'function') { hint('溢出警示模块未就绪'); return; }
+        if (!state.image) { hint('先导入照片'); return; }
+        const next = !(window.QfsClip.isOn && window.QfsClip.isOn());
+        const oldStatus = A.setStatus;
+        const oldPush = A.pushUndo;
+        let msg = '';
+        A.setStatus = (s) => { msg = s || ''; };
+        try { window.QfsClip.setOn(next); } catch (_) {}
+        finally {
+            A.setStatus = oldStatus;
+            if (oldPush === undefined) delete A.pushUndo; else A.pushUndo = oldPush;
+        }
+        const b = document.getElementById('btnClipWarn');
+        if (b) {
+            b.classList.toggle('is-on', !!(window.QfsClip.isOn && window.QfsClip.isOn()));
+            b.setAttribute('aria-pressed', (window.QfsClip.isOn && window.QfsClip.isOn()) ? 'true' : 'false');
+        }
+        if (msg) hint(msg);
+    }
+    function copyGradeSettings() {
+        if (!state.image) { hint('先导入照片'); return; }
+        // 只存内存、不写系统剪贴板（与桌面「复制设置」同一口径）；粘贴目标就是当前照片。
+        state.gradeClip = clone(state.image.grade || {});
+        render('grade');
+        hint('已复制当前调色，可切到别的照片粘贴');
+    }
+    function pasteGradeSettings() {
+        if (!state.image) { hint('先导入照片'); return; }
+        if (!state.gradeClip) { hint('先点「复制调色」'); return; }
+        pushUndo();
+        state.image.grade = clone(state.gradeClip);
+        delete state.image._gradeCache;
+        if (typeof A.invalidateGrade === 'function') A.invalidateGrade(state.image);
+        if (typeof A.rebuildGrade === 'function') A.rebuildGrade('low');
+        render('grade');
+        hint('已粘贴调色（可撤销）');
+    }
+    function applyGradeToAllPhotos() {
+        if (!state.image) { hint('先导入照片'); return; }
+        if (!Array.isArray(state.images) || state.images.length < 2) { hint('只有一张照片，无需批量应用'); return; }
+        if (typeof A._applyGradeTo !== 'function') { hint('调色模块未就绪'); return; }
+        const oldStatus = A.setStatus;
+        const oldPush = A.pushUndo;
+        let n = 0;
+        A.setStatus = () => {};
+        A.pushUndo = () => {};
+        try {
+            A.image = state.image;
+            A.images = state.images;
+            // 复用桌面同一份深拷贝逻辑（曲线 / 混色器 / 分级 / 蒙版都独立复制，不串图）
+            A._applyGradeTo(state.images.map((_, i) => i), null);
+            n = state.images.filter((im) => im && im !== state.image).length;
+        } finally {
+            A.setStatus = oldStatus;
+            if (oldPush === undefined) delete A.pushUndo; else A.pushUndo = oldPush;
+        }
+        render('grade');
+        hint(n ? `已把当前调色应用到其余 ${n} 张照片` : '只有一张照片，无需批量应用');
+    }
+
+    // 导入 Lightroom / Camera Raw 导出的 .xmp 预设：解析用同步来的 app-xmp.js，
+    // 落值走 setGrade(replace) 整套替换，避免上一套参数残留。
+    async function importXmpMobile() {
+        if (!state.image) { hint('先导入照片，再导入 XMP 预设'); return; }
+        if (!window.AppXmp || typeof window.AppXmp.mapXmp !== 'function') { hint('XMP 导入模块未就绪'); return; }
+        const pick = window.qfsNative && window.qfsNative.pickXmp;
+        if (typeof pick !== 'function') { hint('当前环境不支持选择 XMP 文件'); return; }
+        let f = null;
+        try { f = await pick(); }
+        catch (e) { hint('导入失败：' + String((e && e.message) || e)); return; }
+        if (!f) return;
+        if (f.error) { hint('读取 XMP 失败：' + f.error); return; }
+        try { if (window.QfsAcr && window.QfsAcr.ensure) await window.QfsAcr.ensure(); } catch (_) {}
+        let res = null;
+        try { res = window.AppXmp.mapXmp(f.text || ''); }
+        catch (e) { hint('解析 XMP 失败：' + String((e && e.message) || e)); return; }
+        if (!res || !res.hasAdjust) {
+            hint(`「${f.name || 'XMP'}」里没有可识别的调色参数（请用 Lightroom / Camera Raw 导出的 .xmp）`);
+            return;
+        }
+        pushUndo();
+        if (typeof A.setGrade === 'function') A.setGrade(res.patch, { replace: true });
+        else state.image.grade = res.patch;
+        render('grade');
+        const presetName = String(f.name || '').replace(/\.xmp$/i, '');
+        const skipped = (res.skipped && res.skipped.length) ? `；未导入 ${res.skipped.join('、')}` : '';
+        hint(`已导入 LR 预设「${presetName}」并替换当前调色${skipped}`, 4200);
+    }
+
     function gradePage() {
         // 没有照片也要能看到/管理已存预调；调色滑块本身要有图才有意义
         if (!state.image) {
@@ -4118,6 +4273,8 @@
             <div class="text-acts">
                 <button id="btnGradeAuto" type="button">自动调色</button>
                 <button id="btnGradeRandom" type="button">随机配方</button>
+                <button id="btnWbPick" type="button"${state.wbPick ? ' class="active"' : ''} aria-pressed="${state.wbPick ? 'true' : 'false'}">白平衡吸管</button>
+                <button id="btnClipWarn" type="button" aria-pressed="${(window.QfsClip && window.QfsClip.isOn && window.QfsClip.isOn()) ? 'true' : 'false'}">溢出警示</button>
             </div>
             <div class="histo-card"><canvas id="gradeHisto" width="600" height="180"></canvas></div>
             <div class="grade-sliders">${rows}</div>
@@ -4130,6 +4287,12 @@
             ${colorSchemesHtml()}
             ${(window.QF_GradeMask && window.QF_GradeMask.html(g)) || ''}
             ${(window.QF_EditPanel && window.QF_EditPanel.fxHtml(state.template)) || ''}
+            <div class="text-acts">
+                <button id="btnGradeCopy" type="button">复制调色</button>
+                <button id="btnGradePaste" type="button"${state.gradeClip ? '' : ' disabled'}>粘贴调色</button>
+                ${state.images.length > 1 ? '<button id="btnGradeApplyAll" type="button">应用到全部</button>' : ''}
+                <button id="btnGradeImportXmp" type="button">导入 XMP</button>
+            </div>
             <div class="puzzle-acts"><button id="btnGradeReset">重置调色</button></div>
             <p class="panel-note">滑块来自桌面调色引擎；直方图实时读取调色后像素。点预调套用，长按删除。</p>`;
     }
@@ -4243,8 +4406,8 @@
             <p class="panel-note">已勾选 ${state.crop.picked.size}/${blocks.length} 块 · 点右上角「导出块」逐块保存/分享</p>`;
     }
 
-    // 版式只保留三类常用页；照片方向并进「基础」，保存/分享从「更多」临时进入。
-    const EDIT_SUBS = [['border', '基础'], ['text', '文字'], ['element', '元素']];
+    // 版式保留常用页；照片方向并进「基础」，机型卡片是独立一页，保存/分享从「更多」临时进入。
+    const EDIT_SUBS = [['border', '基础'], ['text', '文字'], ['element', '元素'], ['device', '机型']];
     // 统一图层清单：边框/背景、文字/署名、Logo/贴纸都在同一张表里。
     // 页签继续按功能分组，但「选中谁、显隐、顺序、删除」共用这一套。
     // 真正的 z 序存 template.layerOrder（UI 从上到下）；元素对象用 _lid 作为稳定身份，
@@ -5118,6 +5281,294 @@
         });
     }
 
+    // ── 机型卡片：桌面机型库的手机端入口 ─────────────────────────────
+    // 桌面端由主进程读 assets/devices 并编译三种版式；手机端在构建期用同一份
+    // shared/device-layouts.js 预编译成 device-bundle.js，这里只负责挑选、套用与文案。
+    const DEVICE_ROW_LABEL = { brand: '品牌', model: '型号', lens: '镜头', spec: '参数', date: '日期' };
+    function deviceList() {
+        return Array.isArray(window.QF_DEVICES) ? window.QF_DEVICES : [];
+    }
+    function deviceName(d) {
+        return String((d && (d.name || d.templateName)) || '').replace(/^机型卡片\s*·\s*/, '').trim();
+    }
+    function deviceBrandLabel(brand) {
+        const list = (window.QfsDeviceSchema && window.QfsDeviceSchema.BRANDS) || [];
+        const hit = list.find((b) => b && b.brand === brand);
+        return hit && hit.words && hit.words.length ? hit.words[hit.words.length - 1] : brand;
+    }
+    function currentDevice() {
+        const id = state.template && state.template.device && state.template.device.id;
+        return id ? deviceList().find((d) => d.id === id) || null : null;
+    }
+    function deviceLayoutOf(t) {
+        const d = (t && t.device) || {};
+        return d.variant === 'stack' || d.variant === 'side' ? d.variant : 'classic';
+    }
+    function deviceStackStyleOf(t) {
+        const d = (t && t.device) || {};
+        return d.stackStyle === 'aside' ? 'aside' : 'split';
+    }
+    function deviceDefaultRows(layout, style) {
+        const L = window.QfsDeviceLayouts;
+        const key = layout === 'side' ? 'side' : ('stack:' + (style === 'aside' ? 'aside' : 'split'));
+        const dflt = L && L.DEFAULT_ROWS && L.DEFAULT_ROWS[key];
+        return Array.isArray(dflt) ? dflt.slice() : [];
+    }
+    function deviceRowsOf(t, layout, style) {
+        const L = window.QfsDeviceLayouts;
+        const fallback = deviceDefaultRows(layout, style);
+        // 用户挑过的行存在 template.device.rows 里；空数组也是「一行都不要」，不能当没选过。
+        const saved = t && t.device && Array.isArray(t.device.rows) ? t.device.rows : null;
+        if (L && typeof L.rowKeysFor === 'function') return L.rowKeysFor(saved == null ? fallback : saved, fallback);
+        return saved == null ? fallback : saved.slice();
+    }
+    function devicePhotoLayer(tpl) {
+        const layers = tpl && (tpl.layers || tpl.aiLayers);
+        if (!Array.isArray(layers)) return null;
+        for (const l of layers) {
+            if (l && l.type === 'photo' && String(l.role || '').toLowerCase() !== 'bg') return l;
+        }
+        return null;
+    }
+    function deviceExifYearMonth(v) {
+        const m = String(v || '').trim().match(/^(\d{4})[:\-./](\d{1,2})/);
+        return m ? m[1] + '.' + String(m[2]).padStart(2, '0') : '';
+    }
+    // 参数行 / 日期行 / 镜头行接照片真实 EXIF；没 EXIF 时回落到模板自带占位文案。
+    // 与桌面 app-device-panel.js 的 _applyExifToCard 同一个口径。
+    function fillDeviceExif(tpl, im) {
+        const layers = tpl && (tpl.layers || tpl.aiLayers);
+        if (!Array.isArray(layers)) return;
+        const texts = layers.filter((l) => l && l.type === 'text');
+        let spec = texts.find((l) => l.bind === 'exif.spec') || null;
+        let date = texts.find((l) => l.bind === 'exif.date') || null;
+        const lens = texts.find((l) => l.bind === 'exif.lens') || null;
+        const tagged = texts.some((l) => l.row);
+        if (!tagged && (!spec || !date) && texts.length >= 3) {
+            const tail = texts.slice(1).slice(-2);
+            if (!spec) spec = tail[0];
+            if (!date) date = tail[1];
+        }
+        const ex = (im && im.exif && typeof im.exif === 'object') ? im.exif : {};
+        if (spec) {
+            // 老模板没有 placeholder 字段：它原本写死的文字就是占位文案，先留一份再覆盖。
+            const dflt = String(spec.placeholder || spec.text || '').trim();
+            const parts = [ex.aperture, ex.shutter, ex.iso]
+                .map((v) => String(v == null ? '' : v).trim()).filter(Boolean);
+            spec.text = parts.join(' · ') || dflt;
+            spec.visible = spec.text ? 1 : 0;
+        }
+        if (lens) {
+            const line = String(ex.lens || '').trim();
+            lens.text = line;
+            lens.visible = line ? 1 : 0;
+        }
+        if (date) {
+            const dflt = String(date.placeholder || date.text || '').trim();
+            const place = String(date.place || '').trim();
+            const ym = String(date.ym || '').trim() || deviceExifYearMonth(ex.dateTime);
+            const line = ym ? (place ? ym + ' · ' + place : ym) : (date.placeCustom && place ? place : '');
+            date.text = line || dflt;
+            date.visible = date.text ? 1 : 0;
+        }
+    }
+    // 经典版式：把除画布底色外的图层当成一整块垂直居中。与桌面 _centerDeviceCard 同口径：
+    // 只位移、不缩放，重复调用不会累计漂移。
+    function deviceIsFullBleed(l) {
+        if (!l) return false;
+        if (l.role === 'bg') return true;
+        return Number(l.x) <= 0.0001 && Number(l.y) <= 0.0001
+            && Number(l.w) >= 0.9999 && Number(l.h) >= 0.9999;
+    }
+    function deviceLayerBox(l) {
+        if (!l) return null;
+        if (l.type === 'line') {
+            const a = Number(l.y1), b = Number(l.y2);
+            if (!isFinite(a) || !isFinite(b)) return null;
+            return { top: Math.min(a, b), bottom: Math.max(a, b) };
+        }
+        if (l.type === 'text') {
+            const y = Number(l.y), s = Number(l.size) || 0.014;
+            if (!isFinite(y)) return null;
+            return { top: y - s * 0.95, bottom: y + s * 0.25 };
+        }
+        const y = Number(l.y), h = Number(l.h);
+        if (!isFinite(y) || !isFinite(h)) return null;
+        return { top: y, bottom: y + h };
+    }
+    function centerDeviceCard(tpl) {
+        const layers = tpl && tpl.layers;
+        if (!Array.isArray(layers)) return false;
+        let top = Infinity, bottom = -Infinity;
+        for (const l of layers) {
+            if (deviceIsFullBleed(l)) continue;
+            const b = deviceLayerBox(l);
+            if (!b) continue;
+            if (b.top < top) top = b.top;
+            if (b.bottom > bottom) bottom = b.bottom;
+        }
+        if (!isFinite(top) || !isFinite(bottom)) return false;
+        const d = (1 - bottom - top) / 2;
+        if (!isFinite(d) || Math.abs(d) < 0.0005) return false;
+        const r4 = (v) => Math.round((Number(v) + d) * 10000) / 10000;
+        for (const l of layers) {
+            if (deviceIsFullBleed(l)) continue;
+            if (l.type === 'line') {
+                if (typeof l.y1 === 'number') l.y1 = r4(l.y1);
+                if (typeof l.y2 === 'number') l.y2 = r4(l.y2);
+            } else if (typeof l.y === 'number') {
+                l.y = r4(l.y);
+            }
+        }
+        return true;
+    }
+    function devicePanelHtml() {
+        const list = deviceList();
+        const cur = currentDevice();
+        const t = state.template || {};
+        const has = { classic: true, stack: !!(cur && cur.stackTemplate), side: !!(cur && cur.sideTemplate) };
+        const layout = deviceLayoutOf(t);
+        const style = deviceStackStyleOf(t);
+        const rows = cur ? deviceRowsOf(t, layout, style) : [];
+        const chip = (on, dis, attr) => `class="chip${on ? ' active' : ''}"${dis ? ' disabled' : ''} ${attr}`;
+        let curHtml = '';
+        if (cur) {
+            curHtml = `<div class="device-current">
+                <div class="device-current-head">
+                    <b>${esc(deviceName(cur))}</b>
+                    <button id="btnDeviceClear" type="button">取消机型</button>
+                </div>
+                <p class="device-label">版式</p>
+                <div class="device-chip-row">
+                    <button type="button" ${chip(layout === 'classic', false, 'data-device-layout="classic"')}>经典</button>
+                    <button type="button" ${chip(layout === 'stack', !has.stack, 'data-device-layout="stack"')}>上下拼</button>
+                    <button type="button" ${chip(layout === 'side', !has.side, 'data-device-layout="side"')}>左右拼</button>
+                </div>
+                ${layout === 'stack' ? `<p class="device-label">排版</p>
+                <div class="device-chip-row">
+                    <button type="button" ${chip(style === 'split', false, 'data-device-stack="split"')}>上下居中</button>
+                    <button type="button" ${chip(style === 'aside', !cur.stackTemplateAside, 'data-device-stack="aside"')}>左机右文</button>
+                </div>` : ''}
+                ${layout !== 'classic' ? `<p class="device-label">文案行</p>
+                <div class="device-chip-row">${((window.QfsDeviceLayouts && window.QfsDeviceLayouts.ROW_KEYS) || [])
+                    .map((k) => `<button type="button" class="chip${rows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${DEVICE_ROW_LABEL[k] || k}</button>`).join('')}</div>
+                <p class="panel-note">点一下加减这一行，卡片会按行数重新排版。</p>` : ''}
+            </div>`;
+        }
+        const brands = ['全部'].concat(Array.from(new Set(list.map((d) => d.brand).filter(Boolean))));
+        const brandChips = brands.map((b) => `<button type="button" class="chip${state.deviceBrand === b ? ' active' : ''}" data-device-brand="${esc(b)}">${esc(b === '全部' ? b : deviceBrandLabel(b))}</button>`).join('');
+        const cards = list.map((d) => {
+            const name = deviceName(d);
+            const active = cur && cur.id === d.id;
+            const search = `${name} ${d.brand || ''} ${deviceBrandLabel(d.brand)} ${d.model || ''} ${d.category || ''}`.toLowerCase();
+            return `<button type="button" class="device-card${active ? ' active' : ''}" data-device="${esc(d.id)}"
+                data-brand="${esc(d.brand || '')}" data-search="${esc(search)}">
+                <span class="device-thumb"><img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async"></span>
+                <span class="device-name">${esc(name)}</span>
+                <span class="device-meta">${esc([deviceBrandLabel(d.brand), d.category].filter(Boolean).join(' · '))}</span>
+            </button>`;
+        }).join('');
+        return `${curHtml}
+            <div class="device-tools">
+                <label class="style-search device-search"><input id="deviceQuery" type="search" placeholder="搜品牌或型号" aria-label="搜索机型" spellcheck="false" autocomplete="off" value="${esc(state.deviceQuery)}"></label>
+                <button id="btnDeviceAuto" class="mini-act" type="button" title="按照片 EXIF 的厂商 / 型号挑一台">按 EXIF 识别</button>
+            </div>
+            <div class="chips device-brands" id="deviceBrands">${brandChips}</div>
+            <div class="style-head"><h2>机型库</h2><span class="style-count" id="deviceCount">${list.length} 台</span></div>
+            <p class="panel-note">选一台相机，照片会装进机身屏幕；机身与照片都在本机处理。</p>
+            ${list.length ? '' : '<p class="panel-note">机型库没有加载成功，重新打开应用试试。</p>'}
+            <div class="device-grid" id="deviceList">${cards}</div>`;
+    }
+    function filterDeviceCards() {
+        const q = String(state.deviceQuery || '').trim().toLowerCase();
+        const brand = state.deviceBrand || '全部';
+        let n = 0;
+        panel.querySelectorAll('#deviceList [data-device]').forEach((b) => {
+            const ok = (brand === '全部' || b.dataset.brand === brand)
+                && (!q || String(b.dataset.search || '').indexOf(q) >= 0);
+            b.hidden = !ok;
+            if (ok) n++;
+        });
+        const cnt = document.getElementById('deviceCount');
+        if (cnt) cnt.textContent = `${n} 台`;
+        panel.querySelectorAll('[data-device-brand]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.deviceBrand === brand);
+        });
+    }
+    function applyDevice(id, layout, opts) {
+        const d = deviceList().find((x) => x.id === id);
+        if (!d) return;
+        if (!state.image) { hint('先导入一张照片，再套用机型'); return; }
+        const o = opts || {};
+        const prevT = state.template || {};
+        const sameDevice = !!(prevT.device && prevT.device.id === id);
+        const want = layout || (sameDevice ? deviceLayoutOf(prevT) : (state.deviceLayout || 'stack'));
+        const has = { classic: true, stack: !!d.stackTemplate, side: !!d.sideTemplate };
+        const nextLayout = (want !== 'classic' && has[want]) ? want : 'classic';
+        const useStack = nextLayout === 'stack';
+        const wantStyle = (o.style === 'aside' || o.style === 'split') ? o.style
+            : (sameDevice ? deviceStackStyleOf(prevT) : (state.deviceStackStyle || 'split'));
+        const nextStyle = (useStack && wantStyle === 'aside' && d.stackTemplateAside) ? 'aside' : 'split';
+        const rows = deviceRowsOf(prevT, nextLayout, nextStyle);
+        const L = window.QfsDeviceLayouts;
+        let built = (L && typeof L.compileLayout === 'function') ? L.compileLayout(d, nextLayout, nextStyle, rows) : null;
+        if (!built) {
+            if (nextLayout === 'stack') built = nextStyle === 'aside' ? d.stackTemplateAside : d.stackTemplate;
+            else if (nextLayout === 'side') built = d.sideTemplate;
+            else built = d.template;
+        }
+        if (!built) return;
+        const next = clone(built);
+        next.device = { id, variant: nextLayout, stackStyle: useStack ? nextStyle : '' };
+        if (prevT.device && Array.isArray(prevT.device.rows)) next.device.rows = rows;
+        // 经典版式的内容块垂直居中；两种拼图版式的居中已在编译器里算好，不能再叠一次。
+        if (nextLayout === 'classic') centerDeviceCard(next);
+        // 同一台机器换版式：纸色 / 底纹 / 取景是用户对着这张卡手调的，不能清掉；
+        // 换到别的机型才重新从模板起算。与桌面 applyDevice 同口径。
+        if (sameDevice) {
+            if (typeof prevT.canvasColor === 'string') next.canvasColor = prevT.canvasColor;
+            if (prevT.canvasBg) next.canvasBg = clone(prevT.canvasBg);
+            const from = devicePhotoLayer(prevT);
+            const to = devicePhotoLayer(next);
+            if (from && to) {
+                ['zoom', 'offsetX', 'offsetY'].forEach((k) => {
+                    if (from[k] != null) to[k] = from[k];
+                });
+            }
+        } else {
+            next.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+            next.canvasColor = '';
+        }
+        const layers = next.layers || next.aiLayers || [];
+        const base = Array.isArray(layers) ? layers.find((l) => l && l.type === 'rect'
+            && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1) : null;
+        next.aiBackground = (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
+        fillDeviceExif(next, state.image);
+        // 只在「从普通风格进入机型」时记下退路；机型之间互换不该把退路改成上一台机器。
+        if (!sameDevice && !(prevT.device && prevT.device.id)) state.devicePrev = clone(prevT);
+        state.deviceLayout = nextLayout;
+        if (useStack) state.deviceStackStyle = nextStyle;
+        state.editSub = 'device';
+        applyPreset(next, { skipRecent: true });
+        if (state.tab === 'edit') render('edit');
+        const suffix = nextLayout === 'stack' ? (' · 上下拼' + (nextStyle === 'aside' ? ' · 左机右文' : ''))
+            : (nextLayout === 'side' ? ' · 左右拼' : '');
+        hint(`已套用机型：${deviceName(d)}${suffix}`);
+    }
+    function clearDevice() {
+        const prev = state.devicePrev;
+        if (prev && !(prev.device && prev.device.id)) {
+            applyPreset(prev, { skipRecent: true });
+            state.devicePrev = null;
+            if (state.tab === 'edit') render('edit');
+            hint('已取消机型卡片');
+            return;
+        }
+        state.devicePrev = null;
+        applyPlainStyle();
+        if (state.tab === 'edit') render('edit');
+    }
+
     function editPage() {
         // 旧草稿/旧入口可能还留着 photo；统一并到基础页，避免出现空面板。
         if (!state.editSub || state.editSub === 'photo') state.editSub = 'border';
@@ -5126,7 +5577,8 @@
             `<button class="chip${state.editSub === k ? ' active' : ''}" data-edit-sub="${k}">${label}</button>`).join('')
             + (saveMode ? `<button class="chip active" data-edit-sub="border">完成 / 返回</button>` : '');
         if (!state.image) {
-            return `<div class="chips edit-subs">${chips}</div><p class="panel-note">先导入一张照片，再选一个风格</p>`;
+            const what = state.editSub === 'device' ? '再选一台机型' : '再选一个风格';
+            return `<div class="chips edit-subs">${chips}</div><p class="panel-note">先导入一张照片，${what}</p>`;
         }
         // 元素坐标有两套口径，面板要各用各的：
         //   自由文字 → 逻辑显示空间（_logW/_logH，引擎按 textScl 放大后落到画布上）
@@ -5146,7 +5598,9 @@
         // 照片方向不再单独占一个子页，收进「基础」底部，默认折叠；
         // 元素页额外挂「本机 Logo」池，批量导入后从这里取用。
         let body;
-        if (state.editSub === 'border') {
+        if (state.editSub === 'device') {
+            body = devicePanelHtml();
+        } else if (state.editSub === 'border') {
             body = panelHtml('border') + `<details class="ctl-group" id="photoOrientGroup"><summary>照片方向</summary>${photoOrientHtml()}</details>`;
         } else if (state.editSub === 'element') {
             // 批量导入入口和本机 Logo 池放最上面：导入后就在同一屏里点缩略图。
@@ -5154,7 +5608,7 @@
         } else {
             body = panelHtml(state.editSub);
         }
-        const insp = layerInspectorBlock();
+        const insp = state.editSub === 'device' ? '' : layerInspectorBlock();
         return `${currentStrip()}
             <div class="chips edit-subs">${chips}</div>
             ${saveMode ? '<p class="ctl-sub">保存 / 分享当前风格 · 改完点「完成 / 返回」</p>' : ''}
@@ -5177,6 +5631,8 @@
         const oldTab = state.tab;
         if (panel && panel.scrollTop) state.panelScroll[oldTab] = panel.scrollTop;
         state.tab = name || state.tab;
+        // 离开调色页就收起白平衡吸管，避免切回来时还停在「点一下取色」状态
+        if (state.tab !== 'grade' && state.wbPick) state.wbPick = false;
         scheduleDraftSave();
         if (state.tab === 'puzzle') clampActiveSlot();
         // 切页签先把画布画回当前照片，否则从拼图切回风格/调色时会继续显示拼图，
@@ -5315,6 +5771,67 @@
         panel.querySelectorAll('[data-edit-sub]').forEach((b) => {
             b.addEventListener('click', () => { state.editSub = b.dataset.editSub; render('edit'); });
         });
+        // 机型卡片：卡片直接套用；顶部控制条换版式 / 排版 / 文案行。
+        const deviceQuery = document.getElementById('deviceQuery');
+        if (deviceQuery) {
+            deviceQuery.addEventListener('input', () => {
+                state.deviceQuery = deviceQuery.value;
+                filterDeviceCards();
+            });
+        }
+        panel.querySelectorAll('[data-device-brand]').forEach((b) => {
+            b.addEventListener('click', () => {
+                state.deviceBrand = b.dataset.deviceBrand;
+                filterDeviceCards();
+            });
+        });
+        panel.querySelectorAll('[data-device]:not([data-device-layout]):not([data-device-stack]):not([data-device-row])').forEach((b) => {
+            b.addEventListener('click', () => applyDevice(b.dataset.device));
+        });
+        panel.querySelectorAll('[data-device-layout]').forEach((b) => {
+            b.addEventListener('click', () => {
+                if (b.disabled) return;
+                const d = currentDevice();
+                if (d) applyDevice(d.id, b.dataset.deviceLayout);
+            });
+        });
+        panel.querySelectorAll('[data-device-stack]').forEach((b) => {
+            b.addEventListener('click', () => {
+                if (b.disabled) return;
+                const d = currentDevice();
+                if (d) applyDevice(d.id, 'stack', { style: b.dataset.deviceStack });
+            });
+        });
+        panel.querySelectorAll('[data-device-row]').forEach((b) => {
+            b.addEventListener('click', () => {
+                const d = currentDevice();
+                const L = window.QfsDeviceLayouts;
+                if (!d || !L || !Array.isArray(L.ROW_KEYS)) return;
+                const layout = deviceLayoutOf(state.template);
+                const style = deviceStackStyleOf(state.template);
+                const now = deviceRowsOf(state.template, layout, style);
+                const key = b.dataset.deviceRow;
+                const next = now.indexOf(key) >= 0 ? now.filter((k) => k !== key) : now.concat([key]);
+                state.template.device = Object.assign({}, state.template.device || {}, {
+                    rows: L.ROW_KEYS.filter((k) => next.indexOf(k) >= 0)
+                });
+                applyDevice(d.id, layout, { style });
+            });
+        });
+        const devAuto = document.getElementById('btnDeviceAuto');
+        if (devAuto) {
+            devAuto.addEventListener('click', () => {
+                if (!state.image) { hint('先导入一张照片'); return; }
+                const S = window.QfsDeviceSchema;
+                const hit = (S && typeof S.matchDeviceByExif === 'function')
+                    ? S.matchDeviceByExif(deviceList(), state.image.exif || {}) : null;
+                if (!hit) { hint('这张照片没带机型信息，或机型库没有对应型号；手动选一台吧'); return; }
+                if (hit.ambiguous) { hint('照片信息对上多台机型，请手动选一台'); return; }
+                applyDevice(hit.id, state.deviceLayout);
+            });
+        }
+        const devClear = document.getElementById('btnDeviceClear');
+        if (devClear) devClear.addEventListener('click', clearDevice);
         // 本机 Logo 池：批量导入只入池；点缩略图加到画面，长按删除。
         const batchLogoBtn = document.getElementById('btnBatchLogo');
         if (batchLogoBtn) batchLogoBtn.addEventListener('click', importLogoBatch);
@@ -5504,6 +6021,18 @@
         });
         const grand = document.getElementById('btnGradeRandom');
         if (grand) grand.addEventListener('click', randomRecipe);
+        const wbBtn = document.getElementById('btnWbPick');
+        if (wbBtn) wbBtn.addEventListener('click', () => setWbPick(!state.wbPick));
+        const clipBtn = document.getElementById('btnClipWarn');
+        if (clipBtn) clipBtn.addEventListener('click', toggleClipWarn);
+        const gcopy = document.getElementById('btnGradeCopy');
+        if (gcopy) gcopy.addEventListener('click', copyGradeSettings);
+        const gpaste = document.getElementById('btnGradePaste');
+        if (gpaste) gpaste.addEventListener('click', pasteGradeSettings);
+        const gall = document.getElementById('btnGradeApplyAll');
+        if (gall) gall.addEventListener('click', applyGradeToAllPhotos);
+        const gxmp = document.getElementById('btnGradeImportXmp');
+        if (gxmp) gxmp.addEventListener('click', importXmpMobile);
         if (state.tab === 'grade') bindColorSchemePanel(panel);
         if (state.tab === 'grade' && window.QF_GradeExtra) {
             window.QF_GradeExtra.bind(panel, (patch) => {
@@ -7255,6 +7784,19 @@
     showPage('home');
     // 测试和「我的」页可以查当前机型的照片上限
     A.photoCap = photoCap;
+    // ACR 色表：app-acr.js 加载时已在后台解码；就绪后把当前图按真实表重烘一次。
+    // 不用桌面的 App.ensureAcrTables()：它会在空闲时烘全分辨率（手机 24MP 原图太贵），
+    // 这里只重烘 1600px 的 low 预览，全尺寸仍留给导出前 ensureFullGrade 懒烘。
+    (function warmAcrForMobile() {
+        const Q = window.QfsAcr;
+        if (!Q || typeof Q.ensure !== 'function') return;
+        Q.ensure().then((ok) => {
+            if (!ok || !state.image) return;
+            if (typeof A.invalidateGrade === 'function') A.invalidateGrade(state.image);
+            if (typeof A.rebuildGrade === 'function') A.rebuildGrade('low');
+            renderPreviewSoon();
+        }).catch(() => {});
+    })();
     window.QF_MOBILE_READY = true;
     // 退到后台 / 切页面时立刻落盘，别等 700ms 的防抖（系统可能直接杀进程）
     document.addEventListener('visibilitychange', () => {

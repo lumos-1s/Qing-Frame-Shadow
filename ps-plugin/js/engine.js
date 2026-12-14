@@ -487,18 +487,20 @@ function renderAiLayerStyle(app) {
     const slot = size.slot;
     const ctx = setupCanvas(app, canvasW, canvasH);
 
-    // 机型卡片是「自己带纸底的海报」，画布底纸（底色 / 背景模糊 / 画布材质）不参与：
-    // 一是机型模板的首层就是那张铺满的米色纸，底纸效果只会在屏幕洞边上透出来；
-    // 二是旧工程里遗留的 canvasBg.mode='blur'（已下线）会把整张卡片变成虚化的照片，
-    // 屏幕洞和照片一旦差几像素，缝里露出的就是虚化照片——用户看到的就是「屏幕边上一条脏带」。
+    // 机型卡片只有一种底纸效果必须拒绝：旧工程里遗留的 canvasBg.mode='blur'（已下线）会把整张卡片
+    // 变成虚化的照片，屏幕洞和照片一旦差几像素，缝里露出的就是虚化照片——用户看到的是「屏幕边上一条脏带」。
+    // 底色 / 纸纹 / 底图照常生效：机型卡片首层那张铺满的米色 rect 就是它的「纸」，
+    // 右栏「画布底纸」正是给这张纸换色换纹的入口（默认无底色 + 纯色 → 米色纸照旧，逐像素不变）。
     const isDeviceCard = !!(template.device && template.device.id);
+    const cardBgMode = (template.canvasBg && template.canvasBg.mode) || 'solid';
+    const skipPaper = isDeviceCard && cardBgMode === 'blur';
     // 白底/自定义底：AI 的背景层可以完整覆盖它；画布颜色优先
-    const cColor = isDeviceCard ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
+    const cColor = skipPaper ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
     ctx.fillStyle = cColor || (typeof template.aiBackground === 'string' ? template.aiBackground : '#ffffff');
     ctx.fillRect(0, 0, canvasW, canvasH);
 
     // 画布底效果（背景模糊 / 画布材质）：铺在底色之上、图层之下
-    if (!isDeviceCard) drawCanvasBackground(ctx, template, img, canvasW, canvasH);
+    if (!skipPaper) drawCanvasBackground(ctx, template, img, canvasW, canvasH);
 
     // 一张卡片可能有多个照片槽：上下拼图就是「屏幕缩略图 + 下方原图」各一次。
     // 所以不能只切一段，按图层顺序逐段渲染，遇到 photo 就画照片。
@@ -508,10 +510,10 @@ function renderAiLayerStyle(app) {
     // 拖动 AI 图层时把该层从这一帧里摘掉，得到「不含被拖元素」的静态背景，
     // 交给 app-render 的拖拽快通道缓存（和用户元素的 _skipUserEl 同一思路）。
     const skip = app._skipAiLayer;
-    // 画布底 / 画布颜色接管底色时，跳过机型首层那张铺满的 rect，否则它会盖住效果。
-    // 机型卡片例外：纸底就是它的设计，不能被底纸效果换掉（见上面的 isDeviceCard）。
+    // 画布底 / 画布颜色接管底色时，跳过首层那张铺满的 rect，否则它会盖住效果。
+    // 机型卡片同样要跳（那张 rect 就是米色纸）；只有 blur 模式仍按老样子整组不参与。
     // 只在绘制段里过滤，不动 layers 数组，避免打乱 photoIdxs。
-    const skipBase = canvasBgActive(template) && !isDeviceCard;
+    const skipBase = canvasBgActive(template) && !skipPaper;
     const keep = (l) => l !== skip && !(
         skipBase && l && l.type === 'rect' && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1
     );

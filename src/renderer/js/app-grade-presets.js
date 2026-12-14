@@ -77,15 +77,16 @@ window.App = Object.assign(window.App || {}, {
             });
         }
 
-        // 左侧「边框 / 我的调色」双模式
-        const tabs = [$('sideTabBorder'), $('sideTabGrade')];
+        // 左侧「边框 / 我的调色 / 机型」多模式
+        // 照片库（sideTabPhoto）不在这里绑：它是拼图页签临时切过去的，由拼图逻辑控制。
+        const tabs = [$('sideTabBorder'), $('sideTabGrade'), $('sideTabDevice')];
         for (const tab of tabs) {
             if (!tab) continue;
             tab.addEventListener('click', () => this.setSideMode(tab.dataset.sideMode));
         }
         let savedMode = '';
         try { savedMode = localStorage.getItem('qfs_side_mode') || ''; } catch (_) { /* 隐私模式 */ }
-        this.setSideMode(savedMode === 'grade' ? 'grade' : 'border', { activateTab: false });
+        this.setSideMode((savedMode === 'grade' || savedMode === 'device') ? savedMode : 'border', { activateTab: false });
         // 边框模式不预读调色库：真正切到「我的调色」时 setSideMode 才发起读取，
         // 不给启动首帧和不用预设的用户增加一次磁盘扫描。
 
@@ -108,7 +109,7 @@ window.App = Object.assign(window.App || {}, {
     /* ══ 左侧双模式 ══ */
 
     setSideMode(mode, opts) {
-        const m = (mode === 'grade' || mode === 'photo') ? mode : 'border';
+        const m = (mode === 'grade' || mode === 'photo' || mode === 'device') ? mode : 'border';
         const prevMode = this._sideMode;
         if (this._sideMode !== m) this._endGradePresetHover(true);
         this._sideMode = m;
@@ -117,6 +118,7 @@ window.App = Object.assign(window.App || {}, {
             aside.classList.toggle('mode-grade', m === 'grade');
             aside.classList.toggle('mode-border', m === 'border');
             aside.classList.toggle('mode-photo', m === 'photo');
+            aside.classList.toggle('mode-device', m === 'device');
         }
         const borderBody = this.$('sideBorderBody');
         const gradeBody = this.$('sideGradeBody');
@@ -124,7 +126,9 @@ window.App = Object.assign(window.App || {}, {
         if (borderBody) borderBody.hidden = m !== 'border';
         if (gradeBody) gradeBody.hidden = m !== 'grade';
         if (photoBody) photoBody.hidden = m !== 'photo';
-        for (const [id, key] of [['sideTabBorder', 'border'], ['sideTabGrade', 'grade'], ['sideTabPhoto', 'photo']]) {
+        const deviceBody = this.$('sideDeviceBody');
+        if (deviceBody) deviceBody.hidden = m !== 'device';
+        for (const [id, key] of [['sideTabBorder', 'border'], ['sideTabGrade', 'grade'], ['sideTabPhoto', 'photo'], ['sideTabDevice', 'device']]) {
             const tab = this.$(id);
             if (!tab) continue;
             const on = key === m;
@@ -134,6 +138,10 @@ window.App = Object.assign(window.App || {}, {
         // 照片库是拼图页签的临时模式，不写进偏好，重启后仍是用户上次选的边框/调色。
         if (m !== 'photo') {
             try { localStorage.setItem('qfs_side_mode', m); } catch (_) { /* 隐私模式 */ }
+        }
+        if (m === 'device') {
+            if (this.refreshDevices) this.refreshDevices();
+            return;
         }
         if (m === 'photo') {
             if (this.renderPhotoLibrary) this.renderPhotoLibrary();

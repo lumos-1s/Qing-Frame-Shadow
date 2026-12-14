@@ -127,6 +127,25 @@
         }
     }
 
+    // 图层旋转：把绘制坐标系挪到「框左上角」，转完再画 = 绕框中心转。
+    // 转了之后框内坐标从 (0,0) 起算（返回 true），没转就还是原来的 x/y。
+    // rotate 单位是度，正数顺时针（canvas 口径）；左右拼用 -90 把机身逆时针放倒。
+    function beginRotate(ctx, x, y, w, h, rot) {
+        if (!rot) return false;
+        ctx.translate(x + w / 2, y + h / 2);
+        ctx.rotate(rot * Math.PI / 180);
+        ctx.translate(-w / 2, -h / 2);
+        return true;
+    }
+
+    // 旋转 90° 的整数倍时，视觉框 = 原框宽高互换（中心不变）
+    function rotatedBox(x, y, w, h, rot) {
+        const deg = ((Number(rot) || 0) % 360 + 360) % 360;
+        if (deg !== 90 && deg !== 270) return { x, y, w, h };
+        const cx = x + w / 2, cy = y + h / 2;
+        return { x: cx - h / 2, y: cy - w / 2, w: h, h: w };
+    }
+
     // 画一个图层（比例坐标 → 像素）。photo 只作为槽位标记，由合成器负责画照片。
     function drawLayer(ctx, raw, W, H, imageCache) {
         const l = normalize(raw);
@@ -193,16 +212,21 @@
                 let img = imageCache && imageCache.get(l.src);
                 if (!img) { img = { pending: true }; if (imageCache) imageCache.set(l.src, img); loadImage(l.src, () => {}); }
                 if (img && img.complete && img.naturalWidth) {
+                    // rotate：绕矩形中心转（度，正数顺时针 = canvas 口径）。图层框仍是旋转前
+                    // 的那一块，图片按框铺满后整体转过去——左右拼把机身逆时针放倒就靠这个。
+                    const rot = Number(l.rotate) || 0;
                     ctx.save();
-                    roundRectPath(ctx, x, y, w, h, radiusPx(l.radius, w, h));
+                    beginRotate(ctx, x, y, w, h, rot);
+                    const bx = rot ? 0 : x, by = rot ? 0 : y;
+                    roundRectPath(ctx, bx, by, w, h, radiusPx(l.radius, w, h));
                     ctx.clip();
                     ctx.globalAlpha = alpha;
                     if (l.fit === 'contain') {
                         const s = Math.min(w / img.naturalWidth, h / img.naturalHeight);
                         const dw = img.naturalWidth * s, dh = img.naturalHeight * s;
-                        ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+                        ctx.drawImage(img, bx + (w - dw) / 2, by + (h - dh) / 2, dw, dh);
                     } else {
-                        ctx.drawImage(img, x, y, w, h);
+                        ctx.drawImage(img, bx, by, w, h);
                     }
                     ctx.restore();
                 }
@@ -357,7 +381,9 @@
         const py = (v) => clamp01(v) * H;
         if (l.type === 'rect' || l.type === 'image' || l.type === 'photo') {
             const x = px(l.x || 0), y = py(l.y || 0), w = px(l.w || 0), h = py(l.h || 0);
-            return w > 0 && h > 0 ? { x, y, w, h } : null;
+            if (!(w > 0 && h > 0)) return null;
+            // 转 90° 的图元在画布上宽高互换，命中框要贴「看得见的那一块」
+            return l.type === 'rect' ? { x, y, w, h } : rotatedBox(x, y, w, h, l.rotate);
         }
         if (l.type === 'circle') {
             const r0 = Number(l.r) || 0;
@@ -471,14 +497,29 @@
     }
 
     const _imgs = new Map();
+    const _bust = new Map();
     function loadImage(src, cb) {
-        if (_imgs.get(src) && _imgs.get(src).complete) return cb(_imgs.get(src));
+        const key = String(src == null ? '' : src);
+        if (_imgs.get(key) && _imgs.get(key).complete) return cb(_imgs.get(key));
         const img = new Image();
         img.onload = () => cb(img);
         img.onerror = () => cb(null);
-        img.src = src;
-        _imgs.set(src, img);
+        // 被 forgetImage 标记过的路径要带个版本号：同一路径重新 new Image 时，
+        // 渲染进程的图像缓存可能直接把旧解码结果还回来（素材原地覆盖后就是旧洞）。
+        const v = _bust.get(key);
+        img.src = v ? key + (key.indexOf('?') >= 0 ? '&' : '?') + 'v=' + v : key;
+        _imgs.set(key, img);
         return img;
+    }
+
+    // 丢掉某个 src 的缓存位图。素材文件被原地覆盖（重框屏幕 / 换机身图）时必须调一次：
+    // 缓存是按路径存的、只认第一次解码的那张图，覆盖后再画还是旧洞，
+    // 新模板的槽位配上旧洞就会出现「照片铺不满屏幕、边上露出底色」的缝。
+    function forgetImage(src) {
+        if (!src) return false;
+        const key = String(src);
+        _bust.set(key, String(Date.now()));
+        return _imgs.delete(key);
     }
 
     // 画整组图层（从底到顶）。filter(layer) 为真才画，用于分阶段合成。
@@ -505,11 +546,27 @@
         });
     }
 
+    // 一张卡片可能有多个照片槽（上下拼图：屏幕缩略 + 下方原图）。
+    // 返回全部索引，绘制时按图层顺序各画各的。
+    function findPhotoIndexes(layers) {
+        const arr = Array.isArray(layers) ? layers : [];
+        const out = [];
+        for (let i = 0; i < arr.length; i++) {
+            const l = arr[i];
+            if (l && String(l.type || '').toLowerCase() === 'photo') out.push(i);
+        }
+        return out;
+    }
+
     function findPhotoIndex(layers) {
         const arr = Array.isArray(layers) ? layers : [];
         for (let i = 0; i < arr.length; i++) {
             const l = arr[i];
-            if (l && String(l.type || '').toLowerCase() === 'photo') return i;
+            if (!l || String(l.type || '').toLowerCase() !== 'photo') continue;
+            // 背景照片（role:'bg'，做模糊底用的）不能当主槽：
+            // 否则画布会按它反推，拖照片改取景也会跑去动背景。
+            if (String(l.role || '').toLowerCase() === 'bg') continue;
+            return i;
         }
         return -1;
     }
@@ -541,7 +598,16 @@
         return {
             x, y, w, h,
             radius: Number(src.radius) || 0,
-            fit: src.fit === 'contain' ? 'contain' : 'cover'
+            fit: src.fit === 'contain' ? 'contain' : 'cover',
+            // 照片在槽位内部的取景：缩放倍数 + 相对槽宽高的偏移（0 = 居中）。
+            // 相机卡片最需要这个——用户想把屏幕里的照片往上挪一点、露出更多天空。
+            zoom: clamp(Number(src.zoom) || 1, 0.2, 6),
+            // 槽位旋转（度，绕槽中心）：左右拼的机身倒过来时，屏幕里的照片必须一起倒。
+            rotate: Number(src.rotate) || 0,
+            // 模糊：做「用照片自己当背景」时用，单位画布像素
+            blur: clamp(Number(src.blur) || 0, 0, 120),
+            offsetX: clamp(Number(src.offsetX) || 0, -1, 1),
+            offsetY: clamp(Number(src.offsetY) || 0, -1, 1)
         };
     }
 
@@ -596,18 +662,44 @@
         if (!nw || !nh) return;
         const x = slot.x * W, y = slot.y * H, w = slot.w * W, h = slot.h * H;
         if (w <= 0 || h <= 0) return;
+        // 槽位带 rotate 时（左右拼的倒置机身），整槽绕中心转，照片跟着倒过去。
+        // 转了之后槽内坐标从 (0,0) 起算，后面的 cover/偏移公式原样可用。
+        const rot = Number(slot.rotate) || 0;
         ctx.save();
         try {
-            roundRectPath(ctx, x, y, w, h, radiusPx(slot.radius, w, h));
+            beginRotate(ctx, x, y, w, h, rot);
+            const bx = rot ? 0 : x, by = rot ? 0 : y;
+            roundRectPath(ctx, bx, by, w, h, radiusPx(slot.radius, w, h));
             ctx.clip();
+            // 这里刻意不铺底色：机型卡片把机身画在照片**之前**，照片缩小时
+            // 露出来的就是相机屏幕本身（黑屏 + 反光），比人造的黑底/白底都真。
+            // 普通边框底下没有图，露画布底色——那是它们自己的事，不在这里兜。
+            const zoom = slot.zoom || 1;
+            // 模糊值 <=1 按画布高比例算（0.02 ≈ 画布高 2%），>1 按像素。
+            // 写死像素的话，预览 400px 和导出 4000px 会是两种模糊程度。
+            const blurPx = slot.blur > 0 ? (slot.blur <= 1 ? slot.blur * H : slot.blur) : 0;
+            ctx.filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : 'none';
+            const ox = clamp(Number(slot.offsetX) || 0, -1, 1);
+            const oy = clamp(Number(slot.offsetY) || 0, -1, 1);
+            const draw = (dw, dh) => {
+                // 偏移按「还能挪多少」算：±1 = 照片边缘正好贴到槽边。
+                // 用槽宽比例算会挪过头，屏幕边上就漏出底色了。
+                const maxOx = Math.max(0, (dw - w) / 2);
+                const maxOy = Math.max(0, (dh - h) / 2);
+                // 拖拽换算要用：画布像素 → offset（-1..1）的分母
+                slot._maxOx = maxOx;
+                slot._maxOy = maxOy;
+                ctx.drawImage(img,
+                    bx + (w - dw) / 2 + ox * maxOx,
+                    by + (h - dh) / 2 + oy * maxOy,
+                    dw, dh);
+            };
             if (slot.fit === 'contain') {
-                const s = Math.min(w / nw, h / nh);
-                const dw = nw * s, dh = nh * s;
-                ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+                const s = Math.min(w / nw, h / nh) * zoom;
+                draw(nw * s, nh * s);
             } else {
-                const s = Math.max(w / nw, h / nh);
-                const dw = nw * s, dh = nh * s;
-                ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+                const s = Math.max(w / nw, h / nh) * zoom;
+                draw(nw * s, nh * s);
             }
         } finally { ctx.restore(); }
     }
@@ -635,8 +727,8 @@
     }
 
     return {
-        TYPES, normalize, withAlpha, drawLayer, drawText, textLayout, render, loadImage,
-        findPhotoIndex, fallbackPhotoIndex, photoSlot, computeFrameSize, drawPhoto, renderToCanvas, parseCanvasRatio, preloadImages,
+        TYPES, normalize, withAlpha, drawLayer, drawText, textLayout, render, loadImage, forgetImage,
+        findPhotoIndex, findPhotoIndexes, fallbackPhotoIndex, photoSlot, computeFrameSize, drawPhoto, renderToCanvas, parseCanvasRatio, preloadImages,
         layerBounds, hitTest, layerCenter, moveLayer, setLayerCenter, scaleLayer
     };
 });

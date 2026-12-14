@@ -74,6 +74,12 @@
       </div>
       <!-- 蒙版选区轮廓：只描形状，不遮画面；交互仍走 previewCanvas -->
       <canvas id="maskOverlay" hidden aria-hidden="true"></canvas>
+      <!-- 溢出警示层：只显示在屏幕上，导出路径不经过它（见 app-clip.js） -->
+      <canvas id="clipOverlay" width="1" height="1" aria-hidden="true"></canvas>
+      <div id="clipBadge" class="clip-badge" hidden aria-live="polite">
+        <span class="cb-dot hi"></span><span>高光</span><b id="clipBadgeHi">0%</b>
+        <span class="cb-dot lo"></span><span>暗部</span><b id="clipBadgeLo">0%</b>
+      </div>
       <button id="btnGrid" class="grid-toggle" type="button" aria-label="构图参考线" title="构图参考线" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.6"/><path d="M9.33 4v16M14.67 4v16M4 9.33h16M4 14.67h16"/></svg>
       </button>
@@ -387,6 +393,12 @@
 <script src="js/app-auto-grade.js"></script>
 <script src="js/app-sharpen.js"></script>
 <script src="js/app-curve.js"></script>
+<script src="js/acr-data.js"></script>
+<script src="js/app-acr.js"></script>
+<script src="js/app-acr-shadows.js"></script>
+<script src="js/app-color-grade.js"></script>
+<script src="js/app-clip.js"></script>
+<script src="js/app-xmp.js"></script>
 <script src="js/app-grade.js"></script>
 <script src="js/app-mix.js"></script>
 <script src="js/app-mask.js"></script>
@@ -403,6 +415,9 @@
 <script src="js/style-caps.js"></script>
 <script src="js/style-params.js"></script>
 <script src="js/app-ai-layers.js"></script>
+<script src="js/device-schema.js"></script>
+<script src="js/device-layouts.js"></script>
+<script src="js/device-bundle.js"></script>
 <script src="js/color-binding.js"></script>
 <script src="js/color-schemes.js"></script>
 <script src="js/engine.js"></script>

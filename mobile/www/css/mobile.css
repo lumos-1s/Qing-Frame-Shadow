@@ -391,6 +391,21 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 /* 蒙版选区轮廓：只在调色页出现，贴着照片画形状，不吃指针事件 */
 #maskOverlay { position: absolute; z-index: 6; pointer-events: none; }
 #maskOverlay[hidden] { display: none; }
+/* 溢出警示：红色＝过曝烧白，蓝色＝过暗压黑，只贴在照片上，不进导出 */
+#clipOverlay { position: absolute; z-index: 6; pointer-events: none; }
+#clipOverlay[hidden] { display: none; }
+.clip-badge {
+  position: absolute; left: 10px; top: 10px; z-index: 7; pointer-events: none;
+  display: flex; align-items: center; gap: 5px; padding: 5px 9px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-pill);
+  background: rgba(11, 10, 9, .86); color: var(--text-3); font-size: 10.5px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.clip-badge[hidden] { display: none; }
+.clip-badge .cb-dot { width: 7px; height: 7px; border-radius: 50%; }
+.clip-badge .cb-dot.hi { background: #F02424; }
+.clip-badge .cb-dot.lo { background: #2868FF; margin-left: 4px; }
+.clip-badge b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .mask-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .mask-item { display: block; padding: 6px 8px 7px;
   border-radius: var(--r-sm); background: var(--surface-alt); }
@@ -920,6 +935,10 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   border-radius: var(--r-md); background: var(--surface); color: var(--text-2); font-size: 13px;
 }
 .text-acts button:active, .puzzle-acts button:active { border-color: var(--primary); color: var(--primary); }
+.text-acts button.active, .text-acts button.is-on, .text-acts button[aria-pressed="true"] {
+  border-color: var(--primary); color: var(--primary); background: var(--primary-soft);
+}
+.text-acts button:disabled { opacity: .4; }
 .puzzle-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
 .act-btn { min-height: 44px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); font-size: 14px; }
 .act-btn.primary { background: var(--primary); color: var(--on-primary); border: none; font-weight: 500; }
@@ -970,6 +989,56 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   background: var(--surface); color: var(--text); font-size: 13px;
 }
 .style-search input::placeholder { color: var(--text-4); }
+/* 机型卡片：左图右名的小卡，点一下就把当前照片装进机身屏幕。 */
+.device-tools { display: flex; gap: 8px; align-items: center; margin: 10px 0 4px; }
+.device-tools .style-search { flex: 1 1 auto; min-width: 0; margin: 0; }
+.device-tools .mini-act { flex: 0 0 auto; }
+.device-brands { padding-bottom: 6px; }
+.device-current {
+  margin: 6px 0 12px; padding: 10px 12px 12px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface-alt);
+}
+.device-current-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.device-current-head b {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14px; font-weight: 500; color: var(--text);
+}
+.device-current-head button {
+  flex: 0 0 auto; min-height: 44px; padding: 0 10px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--text-3); font-size: 12px;
+}
+.device-current-head button:active { border-color: var(--danger); color: var(--danger); }
+.device-label { margin: 10px 0 6px; font-size: 11px; color: var(--text-3); }
+.device-chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.device-chip-row .chip { min-height: 40px; padding: 0 12px; }
+.device-chip-row .chip:disabled { opacity: .38; }
+.device-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; margin-top: 8px; padding-bottom: 12px;
+}
+.device-card {
+  display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 8px;
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--surface); color: var(--text); text-align: left;
+}
+.device-card:active { border-color: var(--border-strong); }
+.device-card.active { border-color: var(--primary); background: var(--primary-soft); }
+.device-thumb {
+  display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;
+  border-radius: 8px; background: var(--surface-alt);
+}
+.device-thumb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.device-name {
+  display: block; width: 100%; font-size: 12.5px; line-height: 1.3; font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.device-card.active .device-name { color: var(--primary); }
+.device-meta {
+  display: block; width: 100%; font-size: 10.5px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .style-rail {
   display: flex; gap: 10px; overflow-x: auto; padding: 2px 0 6px;
   scroll-snap-type: x proximity; scrollbar-width: none;

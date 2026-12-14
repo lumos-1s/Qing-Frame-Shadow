@@ -228,6 +228,8 @@ window.App = {
         if (this.initCrop) this.initCrop();
         if (this.initGrade) this.initGrade();
         if (this.initGradePresets) this.initGradePresets();
+        // 机型库：左栏「机型」页签 + 添加机型（点三个角）
+        if (this.initDevicePanel) this.initDevicePanel();
         if (this.initRawPanel) this.initRawPanel();
         this.loadPrefs();
         // 状态恢复要等预设加载完：预设名要能查到、模板也要有默认值可落。
@@ -2034,6 +2036,17 @@ window.App = {
         const decor = this.template.decorConfig || (this.template.decorConfig = {});
 
         this.template.canvasRatio = $('cbCanvasRatio') ? $('cbCanvasRatio').value : 'original';
+        // 画布底纸（对齐 lumofolio）：底色 + 纸纹 / 底图 + 浓淡 / 粗细。缺省保持旧模板行为。
+        // canvasColor 走 _canvasColor 状态：空串 = 不接管，机型自带米色纸底照旧
+        // （取色器永远有值，不能用它直接判断"用户是否改过色"）。
+        this.template.canvasColor = this._canvasColor !== undefined
+            ? (this._canvasColor || '')
+            : (this.template.canvasColor || '');
+        const cbg = this.template.canvasBg || (this.template.canvasBg = {});
+        cbg.mode = $('cbCanvasBgMode') ? $('cbCanvasBgMode').value : (cbg.mode || 'solid');
+        if ($('cbCanvasBgTexture')) cbg.texture = $('cbCanvasBgTexture').value;
+        if ($('slCanvasBgOpacity')) cbg.opacity = parseInt($('slCanvasBgOpacity').value, 10);
+        if ($('slCanvasBgScale')) cbg.scale = parseInt($('slCanvasBgScale').value, 10);
         this.template.canvasSync = $('cbCanvasSync') ? ($('cbCanvasSync').checked ? 1 : 0) : (this.template.canvasSync || 0);
         this.template.liquidGlassDate = $('chkGlassDate') ? ($('chkGlassDate').checked ? 1 : 0) : (this.template.liquidGlassDate !== 0 ? 1 : 0);
         const gm = $('slGlobalMargin') ? parseInt($('slGlobalMargin').value, 10) / 100 : 1;
@@ -2126,6 +2139,7 @@ window.App = {
         fill.blurRadius = $('slFillBlur') ? parseInt($('slFillBlur').value, 10) : 40;
         fill.textureSrc = fill.textureSrc || '';
         fill.textureScale = $('slTextureScale') ? parseInt($('slTextureScale').value, 10) / 100 : 1;
+        fill.textureOpacity = $('slTextureOpacity') ? parseInt($('slTextureOpacity').value, 10) : 100;
         fill.textureBlend = $('cbTextureBlend') ? $('cbTextureBlend').value : 'normal';
 
         stroke.strokeWidth = $('slStrokeWidth') ? parseInt($('slStrokeWidth').value, 10) : 0;
@@ -2611,7 +2625,35 @@ window.App = {
             if (blurRow) blurRow.style.display = (fill.fillType || 'solid') === 'blur' ? '' : 'none';
             if ($('slTextureScale')) $('slTextureScale').value = Math.round((fill.textureScale || 1) * 100);
             this.updateLabel('lblTextureScale', Math.round((fill.textureScale || 1) * 100) + '%');
+            if ($('slTextureOpacity')) $('slTextureOpacity').value = fill.textureOpacity != null ? fill.textureOpacity : 100;
+            this.updateLabel('lblTextureOpacity', (fill.textureOpacity != null ? fill.textureOpacity : 100) + '%');
             if ($('cbTextureBlend')) $('cbTextureBlend').value = fill.textureBlend || 'normal';
+
+            // 画布底纸回显（底纸 = 底色 + 纸纹/底图；「照片虚化」是边框样式那边的另一组）
+            const cbg = this.template.canvasBg || {};
+            const cColor = (this.template.canvasColor || '').trim();
+            this._canvasColor = cColor;
+            if ($('cpCanvasColor')) $('cpCanvasColor').value = cColor || '#ffffff';
+            if ($('lblCanvasColor')) $('lblCanvasColor').textContent = cColor || '机型默认';
+            this._syncCanvasColorSwatches();
+            // 老模板可能留着已下线的 blur 模式（与「照片虚化」重复），按纯色回显
+            const cMode = (cbg.mode === 'texture' || cbg.mode === 'image') ? cbg.mode : 'solid';
+            if ($('cbCanvasBgMode')) $('cbCanvasBgMode').value = cMode;
+            if ($('cbCanvasBgTexture')) {
+                const names = this.textures.map(t => t.name);
+                if (cbg.texture && !names.includes(cbg.texture)) {
+                    // 上传的 dataUrl 材质：作为额外选项补进去，保证回显选中
+                    const op = document.createElement('option');
+                    op.value = cbg.texture; op.textContent = '自定义材质';
+                    $('cbCanvasBgTexture').appendChild(op);
+                }
+                $('cbCanvasBgTexture').value = cbg.texture || names[0] || '';
+            }
+            if ($('slCanvasBgOpacity')) $('slCanvasBgOpacity').value = cbg.opacity != null ? cbg.opacity : 100;
+            this.updateLabel('lblCanvasBgOpacity', (cbg.opacity != null ? cbg.opacity : 100) + '%');
+            if ($('slCanvasBgScale')) $('slCanvasBgScale').value = cbg.scale != null ? cbg.scale : 100;
+            this.updateLabel('lblCanvasBgScale', (cbg.scale != null ? cbg.scale : 100) + '%');
+            this.updateCanvasBgVisibility();
 
             if ($('slStrokeWidth')) $('slStrokeWidth').value = stroke.strokeWidth || 0;
             this.updateLabel('lblStrokeWidth', stroke.strokeWidth || 0);
@@ -2865,6 +2907,14 @@ window.App = {
         else this.normalizeTemplate();
         // 每张图自己的模板优先；但空签名/自动默认签名要按当前记忆或资料名补齐。
         if (this.fillDefaultSignature) this.fillDefaultSignature(this.template);
+        // 机型卡片：切图后参数行/日期行要跟着新照片的 EXIF 走（模板里存的是占位假数据）。
+        // 只对 templateTag=机型 / 带 device 标记的模板生效，普通预设不受影响。
+        if (this._applyExifToCard) this._applyExifToCard();
+        // 这张图还没套过机型时，按照片 EXIF 自动认机型并套用（导入、切图都从这里过）。
+        // 已有保存模板 / 已套过别的机型 / 撤销过的照片不会被它改动，见 autoApplyDeviceFromExif。
+        if (this.autoApplyDeviceFromExif) this.autoApplyDeviceFromExif({ fresh: !saved });
+        // 机型高亮/版式按钮也跟着当前模板恢复：切回一张套过机型的图时不能丢「已套用」。
+        if (this.syncDeviceState) this.syncDeviceState();
         this.selectedEls = [];
         // 切照片后 AI 面板的画廊预览与「微调基准」都按新照片重建，
         // 不然下一次微调会把上一张照片的图层写回当前照片。
@@ -4098,7 +4148,8 @@ window.App = {
         // 通用:range 拖拽时即时同步,change/pointerup 提交;select/checkbox 变更即提交
         this.bindRanges([
             'slGlobalMargin', 'slImgScale', 'slCornerTL', 'slCornerTR', 'slCornerBL', 'slCornerBR', 'slCornerRadius',
-            'slParamFontSize', 'slBrandSize', 'slParamScale', 'slGlassSize', 'slFillOpacity', 'slGradientAngle', 'slTextureScale', 'slStrokeWidth', 'slStrokeOpacity',
+            'slParamFontSize', 'slBrandSize', 'slParamScale', 'slGlassSize', 'slFillOpacity', 'slGradientAngle', 'slTextureScale', 'slTextureOpacity', 'slStrokeWidth', 'slStrokeOpacity',
+            'slCanvasBgOpacity', 'slCanvasBgScale',
             'slShadowX', 'slShadowY', 'slShadowBlur', 'slShadowOpacity', 'slGlowBlur', 'slGlowOpacity',
             'slVignetteStrength', 'slVignetteFeather', 'slLeakOpacity', 'slLeakAngle', 'slFilmGrain',
             'slActiveIconOpacity', 'slElementRotation', 'slPuzzleGap', 'slPuzzleCorner',
@@ -4152,6 +4203,7 @@ window.App = {
 
         // select 变更 -> commit
         const sels = ['cbCanvasRatio', 'cbParamPosition', 'cbParamType', 'cbFillType', 'cbGradientType', 'cbTextureBlend',
+            'cbCanvasBgMode', 'cbCanvasBgTexture',
             'cbStrokePos', 'cbLeakType', 'cbPuzzleBg', 'cbPuzzleCanvas',
             'cbSlotFill', 'cbCapFont1', 'cbCapFont2', 'cbCapAlign', 'cbCapVAlign'];
         sels.forEach(id => {
@@ -4203,6 +4255,22 @@ window.App = {
         const bindBtn = (id, fn) => { const el = $(id); if (el) el.addEventListener('click', () => fn()); };
         bindBtn('btnBuiltinTexture', () => this.pickBuiltinTexture());
         bindBtn('btnSelectTexture', () => this.pickTexture());
+        bindBtn('btnResetTexture', () => this.resetTexture());
+        bindBtn('btnCanvasBgBuiltin', () => this.pickCanvasBgBuiltin());
+        bindBtn('btnCanvasBgUpload', () => this.uploadCanvasBgTexture());
+        bindBtn('btnCanvasBgImage', () => this.uploadCanvasBgImage());
+        bindBtn('btnCanvasBgClear', () => this.clearCanvasBg());
+        bindBtn('btnCanvasColorDefault', () => this.resetCanvasColor());
+        // 画布颜色：取色器直接改，色板点击改；两者都立刻重绘
+        const cpC = $('cpCanvasColor');
+        if (cpC) {
+            cpC.addEventListener('input', () => {
+                if ($('lblCanvasColor')) $('lblCanvasColor').textContent = cpC.value.toUpperCase();
+                this._syncCanvasColorSwatches();
+                this.onSettingChanged();
+            });
+        }
+        this._renderCanvasColorSwatches();
         bindBtn('btnAddCustomIcon', () => this.addCustomIcon());
         bindBtn('btnImportLogoPack', () => this.importLogoPack());
         bindBtn('btnTextToImage', () => this.textToImage());
@@ -4255,6 +4323,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         if (gridSizeEl) gridSizeEl.addEventListener('change', () => {
             if (typeof this.invalidateGridCache === 'function') this.invalidateGridCache();
             if (typeof this.syncGridCustomUI === 'function') this.syncGridCustomUI();
+            if (typeof this.updateGridGuide === 'function') this.updateGridGuide();
             if (typeof this.saveGridPrefs === 'function') this.saveGridPrefs();
         });
         const gridRenderEl = document.getElementById('selGridRender');
@@ -4269,6 +4338,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
             el.addEventListener('input', () => {
                 if (typeof this.invalidateGridCache === 'function') this.invalidateGridCache();
                 if (typeof this.updateGridRatioHint === 'function') this.updateGridRatioHint();
+                if (typeof this.updateGridGuide === 'function') this.updateGridGuide();
             });
             el.addEventListener('change', () => {
                 if (typeof this.invalidateGridCache === 'function') this.invalidateGridCache();
@@ -4289,6 +4359,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
             el.addEventListener('input', () => {
                 if (typeof this.invalidateGridCache === 'function') this.invalidateGridCache();
                 if (typeof this.updateGridOffsetLabels === 'function') this.updateGridOffsetLabels();
+                if (typeof this.updateGridGuide === 'function') this.updateGridGuide();
                 if (typeof this.saveGridPrefs === 'function') this.saveGridPrefs();
             });
         });
@@ -5080,6 +5151,26 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
             const v = document.getElementById('cbFillType') ? document.getElementById('cbFillType').value : 'solid';
             if (row) row.style.display = v === 'blur' ? '' : 'none';
         }
+        // 底纸纸面切换：立即刷新行的显隐（不依赖下一次 refreshUI）
+        if (id === 'cbCanvasBgMode') this.updateCanvasBgVisibility();
+    },
+
+    // 底纸控件显隐：纯色只留底色；纸纹显示纸纹选择 / 内置·上传 / 浓淡 / 粗细；
+    // 整张底图显示上传按钮 + 浓淡 / 粗细。术语一律用「纸」，避开边框填充那套「纹理」。
+    updateCanvasBgVisibility() {
+        const $ = this.$;
+        const modeEl = $('cbCanvasBgMode');
+        if (!modeEl) return;
+        const mode = modeEl.value;
+        const show = (id, on) => { const el = $(id); if (el) el.style.display = on ? '' : 'none'; };
+        const isTex = mode === 'texture';
+        const isImg = mode === 'image';
+        show('rowCanvasBgTexture', isTex);
+        show('rowCanvasBgTextureBtns', isTex);
+        show('btnCanvasBgImage', isImg);
+        show('rowCanvasBgOpacity', isTex || isImg);
+        show('rowCanvasBgScale', isTex || isImg);
+        show('hintCanvasBg', isTex || isImg);
     },
 
     onTextCustom() {
@@ -5107,7 +5198,8 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
 
     sliderLiveLabel(id, v) {
         const map = {
-            slFillOpacity: ['lblFillOpacity', v + '%'], slGradientAngle: ['lblGradientAngle', v], slTextureScale: ['lblTextureScale', v + '%'],
+            slFillOpacity: ['lblFillOpacity', v + '%'], slGradientAngle: ['lblGradientAngle', v], slTextureScale: ['lblTextureScale', v + '%'], slTextureOpacity: ['lblTextureOpacity', v + '%'],
+            slCanvasBgOpacity: ['lblCanvasBgOpacity', v + '%'], slCanvasBgScale: ['lblCanvasBgScale', v + '%'],
             slStrokeWidth: ['lblStrokeWidth', v], slStrokeOpacity: ['lblStrokeOpacity', v + '%'],
             slShadowBlur: ['lblShadowBlur', v], slShadowOpacity: ['lblShadowOpacity', v + '%'],
             slGlowBlur: ['lblGlowBlur', v], slGlowOpacity: ['lblGlowOpacity', v + '%'],
@@ -5171,6 +5263,187 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         this.refreshUI();
         this.scheduleRender(true);
         this.setStatus(`已应用纹理 ${name}`);
+    },
+
+    // B3「重置材质」：清掉纹理图，并把缩放/强度/混合/偏移恢复默认。
+    // 引擎在 textureSrc 为空时会自动兜底纯色，所以不用改 fillType。
+    resetTexture() {
+        const layer = this.currentLayer();
+        if (!layer || !layer.fillConfig) return;
+        const f = layer.fillConfig;
+        f.textureSrc = '';
+        f.textureScale = 1;
+        f.textureOpacity = 100;
+        f.textureBlend = 'normal';
+        f.textureOffsetX = 0;
+        f.textureOffsetY = 0;
+        if (this.$('slTextureScale')) this.$('slTextureScale').value = 100;
+        if (this.$('slTextureOpacity')) this.$('slTextureOpacity').value = 100;
+        if (this.$('cbTextureBlend')) this.$('cbTextureBlend').value = 'normal';
+        this.updateLabel('lblTextureScale', '100%');
+        this.updateLabel('lblTextureOpacity', '100%');
+        this.onSettingCommit();
+        this.scheduleRender(true);
+        this.setStatus('材质已重置为默认');
+    },
+
+    /* ══ 画布底（对齐 lumofolio「画布材质」） ══ */
+    // 填充内置材质下拉（10 种：牛皮纸/亚麻/木纹/牛仔布…）
+    fillCanvasBgTextureOptions() {
+        const sel = this.$ ? this.$('cbCanvasBgTexture') : document.getElementById('cbCanvasBgTexture');
+        if (!sel) return;
+        const names = (this.textures || []).map(t => t.name);
+        sel.innerHTML = '';
+        names.forEach(n => {
+            const o = document.createElement('option');
+            o.value = n; o.textContent = n;
+            sel.appendChild(o);
+        });
+        // 回显：若模板已有 canvasBg.texture，选中它（含上传的 dataUrl）
+        const cbg = this.template && this.template.canvasBg;
+        if (cbg && cbg.texture) {
+            let found = false;
+            for (const o of sel.options) if (o.value === cbg.texture) { found = true; break; }
+            if (!found) {
+                const o = document.createElement('option');
+                o.value = cbg.texture; o.textContent = '自定义材质';
+                sel.appendChild(o);
+            }
+            sel.value = cbg.texture;
+        }
+    },
+
+    // 内置材质：弹序号选择，套到画布底
+    async pickCanvasBgBuiltin() {
+        if (!this.textures || !this.textures.length) { this.setStatus('材质库未加载'); return; }
+        const opts = this.textures.map((t, i) => `${i + 1}. ${t.name}`).join('\n');
+        const choice = await this.promptText('选择画布材质(输入序号或名称,留空取消):\n' + opts, '1');
+        if (!choice) return;
+        let t = this.textures.find(x => x.name === choice.trim());
+        if (!t) t = this.textures[parseInt(choice, 10) - 1];
+        if (!t) { this.setStatus('未找到该材质'); return; }
+        this._applyCanvasBgTexture(t.name);
+    },
+
+    // 上传材质：本地图片 → dataUrl 存进 canvasBg.texture，随工程保存
+    async uploadCanvasBgTexture() {
+        const res = await window.qingframe.openImage();
+        if (!res || res.error || !res.path) { if (res && res.error) this.setStatus(res.error); return; }
+        const dataUrl = this.photoUrl(res.path);
+        this._applyCanvasBgTexture(dataUrl);
+        this.setStatus(`已上传纸纹：${res.name || '自定义'}`);
+    },
+
+    _applyCanvasBgTexture(src) {
+        this.onSettingCommit();
+        const cbg = this.template.canvasBg || (this.template.canvasBg = {});
+        cbg.mode = 'texture';
+        cbg.texture = src;
+        if (cbg.opacity == null) cbg.opacity = 100;
+        if (cbg.scale == null) cbg.scale = 100;
+        this.fillCanvasBgTextureOptions();
+        if (this.$('cbCanvasBgMode')) this.$('cbCanvasBgMode').value = 'texture';
+        this.updateCanvasBgVisibility();
+        this.onSettingChanged();
+        this.scheduleRender(true);
+    },
+
+    // 画布颜色色板（对齐 lumofolio「画布颜色」9 格）：白 / 米 / 灰 / 深灰 / 黑
+    CANVAS_COLORS: ['#FFFFFF', '#FBF9F4', '#F3E9D6', '#E8E6E1', '#DDE3E8', '#BDC3C4', '#6E7A78', '#33383B', '#000000'],
+
+    _renderCanvasColorSwatches() {
+        const box = this.$('canvasColorSwatches');
+        if (!box) return;
+        box.textContent = '';
+        (this.CANVAS_COLORS || []).forEach((hex) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'canvas-swatch';
+            b.dataset.canvasColor = hex;
+            b.style.background = hex;
+            b.title = hex;
+            b.setAttribute('aria-label', '画布颜色 ' + hex);
+            b.addEventListener('click', () => this.setCanvasColor(hex));
+            box.appendChild(b);
+        });
+        this._syncCanvasColorSwatches();
+    },
+
+    _syncCanvasColorSwatches() {
+        const box = this.$('canvasColorSwatches');
+        if (!box) return;
+        const cur = String(this._canvasColor || '').toUpperCase();
+        Array.from(box.children).forEach((b) => {
+            b.classList.toggle('on', !!cur && b.dataset.canvasColor === cur);
+        });
+    },
+
+    // 改画布颜色：写状态 + 采集 + 重绘（空串 = 回到机型自带米色纸底）
+    setCanvasColor(hex) {
+        this._canvasColor = hex || '';
+        const $ = this.$;
+        if ($('cpCanvasColor')) $('cpCanvasColor').value = this._canvasColor || '#ffffff';
+        if ($('lblCanvasColor')) $('lblCanvasColor').textContent = this._canvasColor ? this._canvasColor.toUpperCase() : '机型默认';
+        this._syncCanvasColorSwatches();
+        this.onSettingCommit();
+        this.scheduleRender(true);
+    },
+
+    resetCanvasColor() {
+        this.setCanvasColor('');
+        this.setStatus('画布颜色已回到机型默认');
+    },
+
+    // 上传背景：整张图 cover 铺满画布底（与平铺的「画布材质」区分）
+    async uploadCanvasBgImage() {
+        const res = await window.qingframe.openImage();
+        if (!res || res.error || !res.path) { if (res && res.error) this.setStatus(res.error); return; }
+        const dataUrl = this.photoUrl(res.path);
+        const cbg = this.template.canvasBg || (this.template.canvasBg = {});
+        cbg.mode = 'image';
+        cbg.src = dataUrl;
+        if (cbg.opacity == null) cbg.opacity = 100;
+        if (cbg.scale == null) cbg.scale = 100;
+        const $ = this.$;
+        if ($('cbCanvasBgMode')) $('cbCanvasBgMode').value = 'image';
+        if ($('slCanvasBgOpacity')) $('slCanvasBgOpacity').value = cbg.opacity;
+        if ($('slCanvasBgScale')) $('slCanvasBgScale').value = cbg.scale;
+        this.updateCanvasBgVisibility();
+        this.onSettingChanged();
+        this.scheduleRender(true);
+        this.setStatus(`已换上底图：${res.name || '自定义'}`);
+    },
+
+    // 清除画布底：样式回纯色、颜色回机型默认，文案与滑块的残留一并复位
+    clearCanvasBg() {
+        this.template.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+        this._canvasColor = '';
+        this._syncCanvasBgControls();
+        this.onSettingChanged();
+        this.scheduleRender(true);
+        this.setStatus('底纸已清除');
+    },
+
+    // 底纸那几行的回显（模式 / 底色 / 浓淡 / 粗细 / 色板高亮）。
+    // 单独拆出来给「离场复位」用：换回普通模板时只刷控件，不弹状态文案。
+    _syncCanvasBgControls() {
+        const $ = this.$;
+        if ($('cbCanvasBgMode')) $('cbCanvasBgMode').value = 'solid';
+        if ($('cpCanvasColor')) $('cpCanvasColor').value = '#ffffff';
+        if ($('lblCanvasColor')) $('lblCanvasColor').textContent = '机型默认';
+        if ($('slCanvasBgOpacity')) $('slCanvasBgOpacity').value = 100;
+        if ($('slCanvasBgScale')) $('slCanvasBgScale').value = 100;
+        this.updateLabel('lblCanvasBgOpacity', '100%');
+        this.updateLabel('lblCanvasBgScale', '100%');
+        this._syncCanvasColorSwatches();
+        this.updateCanvasBgVisibility();
+    },
+
+    // 模板里还留着生效中的底纸吗（无底色 + 纯色 = 没设置）
+    _canvasBgCarried() {
+        const t = this.template || {};
+        const cbg = t.canvasBg || {};
+        return !!String(t.canvasColor || '').trim() || !!(cbg.mode && cbg.mode !== 'solid');
     },
 
     _brandRank(n) {
@@ -5422,14 +5695,14 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
     /* ══ 设置（常规 / 更新 / 关于） ══ */
     // 设置页签：记住上次停留位置；从「下载慢？」进来时强制切到更新页。
     settingsTab() {
-        const valid = ['general', 'update', 'about'];
+        const valid = ['general', 'update', 'donate', 'about'];
         let t = '';
         try { t = localStorage.getItem('qfs_settings_tab') || ''; } catch (_) { /* 忽略 */ }
         return valid.indexOf(t) >= 0 ? t : 'general';
     },
 
     switchSettingsTab(name, opts) {
-        const tab = ['general', 'update', 'about'].indexOf(name) >= 0 ? name : 'general';
+        const tab = ['general', 'update', 'donate', 'about'].indexOf(name) >= 0 ? name : 'general';
         const root = this.$('settingsModal');
         if (!root) return tab;
         root.querySelectorAll('.settings-tab').forEach((b) => {

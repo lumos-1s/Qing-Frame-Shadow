@@ -1349,6 +1349,22 @@ window.App = Object.assign(window.App || {}, {
         const cv = this.dom.canvas;
         const cw = cv.width || 0, ch = cv.height || 0;
         if (drag.kind === 'aiLayer') {
+            // 照片层：拖它是「挪取景」，不是挪屏幕——屏幕位置由机型模板定死，
+            // 一动屏幕照片就飞出机框了。所以这里改 offsetX/offsetY，不改 x/y。
+            const isPhoto = e && String(e.type || '').toLowerCase() === 'photo';
+            const slot = this._photoSlot;
+            if (isPhoto && slot && (slot._maxOx > 0.5 || slot._maxOy > 0.5)) {
+                if (!drag._off0) {
+                    drag._off0 = { x: Number(e.offsetX) || 0, y: Number(e.offsetY) || 0 };
+                }
+                const stepX = slot._maxOx > 0.5 ? (x - drag.x) / slot._maxOx : 0;
+                const stepY = slot._maxOy > 0.5 ? (y - drag.y) / slot._maxOy : 0;
+                e.offsetX = Math.max(-1, Math.min(1, drag._off0.x + stepX));
+                e.offsetY = Math.max(-1, Math.min(1, drag._off0.y + stepY));
+                this.onElementDragMove();
+                if (this.syncDeviceFocus) this.syncDeviceFocus();
+                return;
+            }
             // 拖动坐标是画布像素；AI 图层内部存 0..1 比例，由 AiLayers 统一写回。
             // snapToGuides 只认 logo/decor 的像素字段，这里走 AI 专用的吸附。
             if (window.AiLayers && typeof window.AiLayers.setLayerCenter === 'function') {

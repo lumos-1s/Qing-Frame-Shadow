@@ -41,12 +41,17 @@ const JS_FILES = [
     'app-mask.js',
     'app-mix.js',
     'app-curve.js',
-    'app-color-grade.js'
+    'app-color-grade.js',
+    'app-acr-shadows.js',
+    'app-xmp.js'
 ];
 
 const PAIRS = [
     ...JS_FILES.map((f) => [path.join(ROOT, 'src', 'renderer', 'js', f), path.join(MOBILE, 'js', f)]),
     [path.join(ROOT, 'src', 'shared', 'color-space.js'), path.join(MOBILE, 'js', 'color-space.js')],
+    // 机型卡片：版式编译器与 EXIF↔机型匹配都是纯函数，手机端直接复用。
+    [path.join(ROOT, 'src', 'shared', 'device-layouts.js'), path.join(MOBILE, 'js', 'device-layouts.js')],
+    [path.join(ROOT, 'src', 'shared', 'device-schema.js'), path.join(MOBILE, 'js', 'device-schema.js')],
     [path.join(ROOT, 'mobile', 'node_modules', '@capacitor', 'core', 'dist', 'capacitor.js'), path.join(MOBILE, 'js', 'capacitor.js')],
     [path.join(ROOT, 'mobile', 'node_modules', 'libraw-wasm', 'dist', 'index.js'), path.join(MOBILE, 'js', 'raw', 'index.js')],
     [path.join(ROOT, 'mobile', 'node_modules', 'libraw-wasm', 'dist', 'worker.js'), path.join(MOBILE, 'js', 'raw', 'worker.js')],
@@ -88,6 +93,31 @@ for (const [from, to] of PAIRS) {
 }
 
 // 预设 JSON 随包内置（封面图较大，第一版不复制）
+// ACR 色表 / 阴影系数：桌面从主进程读 shared/acr，手机端没有主进程，
+// 把原始 bin 放进 www/acr，由 js/acr-data.js 用 fetch + DecompressionStream 读。
+{
+    const acrSrc = path.join(ROOT, 'shared', 'acr');
+    const acrDst = path.join(MOBILE, 'acr');
+    for (const name of ['cr-tables.bin', 'cr-shadows.bin']) {
+        const from = path.join(acrSrc, name);
+        const to = path.join(acrDst, name);
+        if (!fs.existsSync(from)) {
+            console.error(`[sync-mobile-engine] 源文件不存在: shared/acr/${name}`);
+            bad++;
+            continue;
+        }
+        if (fs.existsSync(to) && md5(from) === md5(to)) continue;
+        if (CHECK) {
+            console.error(`[sync-mobile-engine] 色表不同步: acr/${name}`);
+            bad++;
+            continue;
+        }
+        fs.mkdirSync(acrDst, { recursive: true });
+        fs.copyFileSync(from, to);
+        console.log(`[sync-mobile-engine] 复制 acr/${name}`);
+    }
+}
+
 const presetSrc = path.join(ROOT, 'shared', 'presets');
 const presetDst = path.join(MOBILE, 'presets');
 const srcPresetNames = new Set();

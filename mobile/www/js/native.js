@@ -451,6 +451,35 @@
         });
     }
 
+    // 选一个 Lightroom / Camera Raw 导出的 .xmp 预设；取消时 resolve(null)
+    function pickXmp() {
+        return new Promise((resolve) => {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.xmp,application/rdf+xml,text/xml,text/plain';
+            input.style.display = 'none';
+            document.body.appendChild(input);
+            let settled = false;
+            const done = (v) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                input.onchange = null; input.oncancel = null;
+                input.remove();
+                resolve(v);
+            };
+            input.onchange = async () => {
+                const f = input.files && input.files[0];
+                if (!f) { done(null); return; }
+                try { done({ name: f.name, text: await f.text() }); }
+                catch (e) { done({ error: String((e && e.message) || e) }); }
+            };
+            input.oncancel = () => done(null);
+            const timer = setTimeout(() => done(null), 180000);
+            input.click();
+        });
+    }
+
     // 选一个 zip / Eagle 素材包；取消时 resolve(null)，不会把 UI 卡死
     function pickZip() {
         return new Promise((resolve) => {
@@ -730,6 +759,7 @@
         isMac: () => platform === 'ios',
         pickImages,
         pickJson,
+        pickXmp,
         pickZip,
         decodeStill,
         getPickErrors,

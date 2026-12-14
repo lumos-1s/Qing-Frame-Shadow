@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>机型素材 · 点三个角</title>
+<style>
+    * { box-sizing: border-box; }
+    body {
+        margin: 0; height: 100vh; display: flex; flex-direction: column;
+        background: #141817; color: #e9ece7;
+        font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    header {
+        display: flex; align-items: center; gap: 10px;
+        padding: 10px 14px; border-bottom: 1px solid #2c3330; background: #1b201e;
+    }
+    header b { font-weight: 600; letter-spacing: .04em; }
+    header .grow { flex: 1; }
+    #stat { color: #8f968f; font-size: 12px; }
+    button {
+        font: inherit; color: #e9ece7; background: #232926;
+        border: 1px solid #333b36; border-radius: 7px; padding: 5px 11px; cursor: pointer;
+    }
+    button:hover { background: #2b322e; }
+    button:disabled { opacity: .38; cursor: not-allowed; }
+    button.primary { background: #129e78; border-color: #129e78; color: #06120f; font-weight: 600; }
+    button.primary:hover { background: #17b78b; }
+    main { flex: 1; display: flex; min-height: 0; }
+    #wrap { flex: 1; display: grid; place-items: center; padding: 16px; min-width: 0; }
+    canvas { max-width: 100%; max-height: 100%; cursor: crosshair; border-radius: 6px; touch-action: none; }
+    aside {
+        width: 264px; flex: 0 0 auto; border-left: 1px solid #2c3330; background: #1b201e;
+        padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: auto;
+    }
+    aside .lead { font-size: 12px; color: #a7ada6; line-height: 1.8; }
+    aside .lead em { color: #dcba79; font-style: normal; }
+    #preview { width: 100%; border-radius: 6px; background: #0f1211; display: none; }
+    details summary { cursor: pointer; font-size: 12px; color: #8f968f; }
+    textarea {
+        width: 100%; height: 120px; resize: vertical; margin-top: 6px;
+        font: 11px/1.5 ui-monospace, monospace; color: #cfd4cd;
+        background: #121615; border: 1px solid #2c3330; border-radius: 6px; padding: 8px;
+    }
+    .row { display: flex; gap: 6px; }
+    .row button { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+    <b>机型素材</b>
+    <span id="stat">打开一张机身图，点三个角</span>
+    <span class="grow"></span>
+    <input type="file" id="file" accept="image/*" hidden />
+    <button id="btnOpen">打开图片</button>
+    <button id="btnUndo" disabled>撤销</button>
+    <button id="btnBuild" class="primary" disabled>生成</button>
+</header>
+<main>
+    <div id="wrap"><canvas id="stage" width="10" height="10"></canvas></div>
+    <aside>
+        <div class="lead">
+            点屏幕显示区的 <em>左上、右上、左下</em> 三个角，右下角自动补齐。<br>
+            点歪了直接<em>拖</em>那个点。
+        </div>
+        <img id="preview" alt="素材预览" />
+        <div class="row">
+            <button id="btnPng" disabled>下载 PNG</button>
+            <button id="btnJson" disabled>复制 JSON</button>
+        </div>
+        <details>
+            <summary>模板 JSON</summary>
+            <textarea id="json" readonly></textarea>
+        </details>
+        <div class="lead" style="color:#6f766f;font-size:11px;">
+            白色背景会被自动抠掉并去除边缘白边；屏幕区域会挖空，照片从后面透出来。
+        </div>
+    </aside>
+</main>
+<script src="matting-core.js"></script>
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const cv = $('stage');
+    const ctx = cv.getContext('2d');
+    const st = { img: null, pts: [], view: { s: 1 }, result: null, drag: -1 };
+
+    function bbox() {
+        if (!st.pts.length) return null;
+        const xs = st.pts.map((p) => p.x), ys = st.pts.map((p) => p.y);
+        const x = Math.min(...xs), y = Math.min(...ys);
+        return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+    }
+
+    function paint() {
+        ctx.fillStyle = '#0f1211';
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        if (st.img) ctx.drawImage(st.img, 0, 0, st.img.naturalWidth * st.view.s, st.img.naturalHeight * st.view.s);
+
+        const b = bbox();
+        if (b) {
+            const s = st.view.s;
+            ctx.save();
+            ctx.strokeStyle = '#3dd9b0'; ctx.lineWidth = 2;
+            ctx.strokeRect(b.x * s + 0.5, b.y * s + 0.5, b.w * s, b.h * s);
+            ctx.globalAlpha = .14; ctx.fillStyle = '#3dd9b0';
+            ctx.fillRect(b.x * s, b.y * s, b.w * s, b.h * s);
+            ctx.globalAlpha = 1;
+            st.pts.forEach((p, i) => {
+                const x = p.x * s, y = p.y * s;
+                ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fillStyle = '#3dd9b0'; ctx.fill();
+                ctx.fillStyle = '#0f1211'; ctx.font = '11px monospace';
+                ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+                ctx.fillText(String(i + 1), x, y + .5);
+            });
+            ctx.restore();
+        }
+
+        const n = st.pts.length;
+        $('stat').textContent = !st.img ? '打开一张机身图，点三个角'
+            : n < 3 ? `再点 ${3 - n} 个角` : `屏幕 ${Math.round(b.w)}×${Math.round(b.h)} · 可拖动微调`;
+        $('btnBuild').disabled = n < 3;
+        $('btnUndo').disabled = !n;
+    }
+
+    function fitView() {
+        const box = cv.parentElement.getBoundingClientRect();
+        const maxW = Math.max(320, box.width - 32), maxH = Math.max(240, box.height - 40);
+        const iw = st.img.naturalWidth, ih = st.img.naturalHeight;
+        const s = Math.min(maxW / iw, maxH / ih, 1.4);
+        cv.width = Math.round(iw * s); cv.height = Math.round(ih * s);
+        st.view = { s };
+    }
+
+    function useImage(img) {
+        st.img = img; st.pts = []; st.result = null;
+        fitView(); paint();
+        $('preview').style.display = 'none';
+        $('btnPng').disabled = true; $('btnJson').disabled = true;
+        $('json').value = '';
+    }
+
+    function loadUrl(url) {
+        const img = new Image();
+        img.onload = () => useImage(img);
+        img.src = url;
+    }
+
+    function toImg(e) {
+        const r = cv.getBoundingClientRect();
+        const x = (e.clientX - r.left) * (cv.width / r.width);
+        const y = (e.clientY - r.top) * (cv.height / r.height);
+        return { x: x / st.view.s, y: y / st.view.s };
+    }
+
+    // 点：最多三个；已有点附近按下则开始拖动
+    cv.addEventListener('pointerdown', (e) => {
+        if (!st.img) return;
+        const p = toImg(e);
+        const hitR = 14 / st.view.s;
+        const gi = st.pts.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) <= hitR);
+        if (gi >= 0) { st.drag = gi; cv.setPointerCapture(e.pointerId); return; }
+        if (st.pts.length >= 3) return;
+        const W = st.img.naturalWidth, H = st.img.naturalHeight;
+        if (p.x < 0 || p.y < 0 || p.x > W || p.y > H) return;
+        st.pts.push(p);
+        paint();
+    });
+
+    cv.addEventListener('pointermove', (e) => {
+        if (st.drag < 0) return;
+        const p = toImg(e);
+        st.pts[st.drag] = p;
+        paint();
+    });
+
+    cv.addEventListener('pointerup', () => { st.drag = -1; });
+
+    // 抠白底：连通性 flood fill + 自适应去白边 + 羽化，核心在 matting-core.js
+    // （浏览器与验证脚本共用同一份算法，避免"测的"和"用的"不一致）
+    function cutBackground(g, W, H) {
+        const id = g.getImageData(0, 0, W, H);
+        const stat = window.MattingCore.matteWhiteBackground(id.data, W, H);
+        g.putImageData(id, 0, 0);
+        return stat;
+    }
+
+    function build() {
+        const b = bbox();
+        if (!b) return;
+        const W = st.img.naturalWidth, H = st.img.naturalHeight;
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(st.img, 0, 0);
+        const matte = cutBackground(g, W, H);
+        g.globalCompositeOperation = 'destination-out';
+        g.fillRect(b.x, b.y, b.w, b.h);
+        g.globalCompositeOperation = 'source-over';
+
+        const id = g.getImageData(0, 0, W, H), d = id.data;
+        let x0 = W, y0 = H, x1 = 0, y1 = 0;
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            if (d[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        const out = document.createElement('canvas'); out.width = bw; out.height = bh;
+        out.getContext('2d').drawImage(c, -x0, -y0);
+
+        const IW = .80, IH = IW * (bh / bw) / 1.5, IX = .10, IY = .40 - IH / 2;
+        const px = IX + IW * ((b.x - x0) / bw), pw = IW * (b.w / bw);
+        const py = IY + IH * ((b.y - y0) / bh), ph = IH * (b.h / bh);
+        const ty = IY + IH + .062;
+        const r4 = (v) => Math.round(v * 10000) / 10000;
+        const layers = [
+            { type: 'rect', x: 0, y: 0, w: 1, h: 1, fill: '#F7F4EC' },
+            { type: 'text', x: .5, y: .070, text: 'CAMERA MODEL', size: .019, color: '#202523',
+              align: 'center', weight: 600, letterSpacing: .18, maxW: .88, maxLines: 1 },
+            { type: 'line', x1: .24, y1: .098, x2: .76, y2: .098, color: '#D6D0C2', width: 1 },
+            { type: 'photo', x: r4(px), y: r4(py), w: r4(pw), h: r4(ph), radius: .002, fit: 'cover' },
+            { type: 'rect', x: r4(px), y: r4(py), w: r4(pw), h: r4(ph), radius: .002, fill: '#000000', fillOpacity: .05 },
+            { type: 'image', src: 'assets/devices/NEW.png', x: IX, y: r4(IY), w: IW, h: r4(IH) },
+            { type: 'text', x: .5, y: r4(ty), text: 'f/4.5 · 1/160 s · ISO 100', size: .014, color: '#4A524C',
+              align: 'center', weight: 500, letterSpacing: .02, maxW: .8, maxLines: 1 },
+            { type: 'text', x: .5, y: r4(ty + .028), text: '2026.12 · 杭州', size: .012, color: '#8C9289',
+              align: 'center', weight: 400, letterSpacing: .08, maxW: .6, maxLines: 1 }
+        ];
+        const json = JSON.stringify({ templateName: '机型卡片 · 新机型', templateTag: '机型', canvasRatio: '2:3', layers }, null, 1);
+
+        st.result = { png: out.toDataURL('image/png'), json, bw, bh,
+                      screen: { x: Math.round(b.x - x0), y: Math.round(b.y - y0), w: Math.round(b.w), h: Math.round(b.h) } };
+        $('preview').src = st.result.png;
+        $('preview').style.display = 'block';
+        $('json').value = json;
+        $('btnPng').disabled = false; $('btnJson').disabled = false;
+        $('stat').textContent = `素材 ${bw}×${bh} · 屏幕 ${st.result.screen.w}×${st.result.screen.h} · 去白边 ${matte.radius}px`;
+    }
+
+    $('btnOpen').addEventListener('click', () => $('file').click());
+    $('file').addEventListener('change', (e) => { if (e.target.files[0]) loadUrl(URL.createObjectURL(e.target.files[0])); });
+    $('btnUndo').addEventListener('click', () => { st.pts.pop(); paint(); });
+    $('btnBuild').addEventListener('click', build);
+    $('btnPng').addEventListener('click', () => {
+        if (!st.result) return;
+        const a = document.createElement('a');
+        a.href = st.result.png; a.download = 'device.png'; a.click();
+    });
+    $('btnJson').addEventListener('click', async () => {
+        if (!st.result) return;
+        try { await navigator.clipboard.writeText(st.result.json); $('stat').textContent = 'JSON 已复制'; }
+        catch (err) { $('json').parentElement.open = true; $('json').select(); }
+    });
+
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f && /^image\//.test(f.type)) loadUrl(URL.createObjectURL(f));
+    });
+
+    // 自动化 / 以后集成进软件时的入口
+    window.__marker = {
+        load: loadUrl,
+        setPoints: (pts) => { st.pts = pts.map((p) => ({ x: p.x, y: p.y })); paint(); },
+        build,
+        get: () => st.result
+    };
+
+    paint();
+})();
+</script>
+</body>
+</html>

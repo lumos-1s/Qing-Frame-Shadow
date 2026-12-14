@@ -126,7 +126,7 @@ const LAYER_FIELDS = {
     text: ['type', 'x', 'y', 'text', 'size', 'color', 'font', 'align', 'weight', 'letterSpacing',
         'maxW', 'maxLines', 'opacity', 'shadow'],
     image: ['type', 'src', 'x', 'y', 'w', 'h', 'radius', 'fit', 'opacity'],
-    photo: ['type', 'x', 'y', 'w', 'h', 'radius', 'fit']
+    photo: ['type', 'x', 'y', 'w', 'h', 'radius', 'fit', 'zoom', 'offsetX', 'offsetY', 'blur', 'role']
 };
 // 最常写错的别名：引擎对未知字段是静默忽略，结果就是「图层凭空消失」。
 const FIELD_ALIASES = {
@@ -183,7 +183,13 @@ function checkLayerDoc(t) {
         errors.push('layers 不是非空数组');
         return { errors, warnings, notes };
     }
-    notes.push(`图层模式：${rawLayers.length} 层，画布比例由 photo 槽位决定`);
+    // 机型卡片这类海报：画布比例固定，照片只是机身屏幕里的一块，
+    // 不能再说「比例由 photo 槽位决定」，否则用户会以为改照片尺寸就能改版式。
+    const ratioNote = String(t.canvasRatio || '').trim();
+    const isDevice = /^\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?$/.test(ratioNote);
+    notes.push(isDevice
+        ? `图层模式：${rawLayers.length} 层，画布固定 ${ratioNote}（canvasRatio），照片是屏幕内容`
+        : `图层模式：${rawLayers.length} 层，画布比例由 photo 槽位决定`);
 
     const photos = [];
     const norm = [];
@@ -208,7 +214,8 @@ function checkLayerDoc(t) {
         for (const k of ['fill', 'stroke', 'color']) {
             if (l[k] != null && !colorOk(l[k])) warnings.push(`${at} ${k}=${JSON.stringify(l[k])} 不是可识别的颜色`);
         }
-        if (type === 'photo') photos.push({ i, l: nl });
+        // role:'bg' 是模糊背景用的照片槽，不是主槽——体检按主槽算尺寸/贴边才有意义
+        if (type === 'photo' && String(nl.role || '').toLowerCase() !== 'bg') photos.push({ i, l: nl });
         if (type === 'text') {
             if (!String(l.text == null ? '' : l.text).trim()) errors.push(`${at} 文字为空`);
             if (l.size == null) warnings.push(`${at} 缺 size，引擎会按 0.04 画`);
@@ -241,7 +248,11 @@ function checkLayerDoc(t) {
     });
 
     if (photos.length === 0) errors.push('没有 photo 图层（硬规则：必须有且只有一个）');
-    else if (photos.length > 1) {
+    else if (photos.length > 1 && isDevice) {
+        // 上下拼图这类版式合法：屏幕缩略 + 下方原图，是同一张照片画两次。
+        // 但必须固定画布比例，否则「按哪个槽反推画布」会有歧义。
+        notes.push(`多个照片槽（${photos.length} 个）：第一个是主槽，其余按图层顺序各画一次同一张照片`);
+    } else if (photos.length > 1) {
         errors.push(`有 ${photos.length} 个 photo 图层（第 ${photos.map((p) => p.i + 1).join('、')} 层），只允许一个`);
     }
     const pi = photos.length ? photos[0].i : -1;
@@ -259,7 +270,13 @@ function checkLayerDoc(t) {
         rawLayers.forEach((l, i) => {
             if (i >= pi || !l) return;
             if (String(l.type).toLowerCase() === 'text') {
-                warnings.push(`第 ${i + 1} 层文字在 photo 之前，会被照片整个盖住`);
+                // 只有文字框真的压在照片区域上才算「被盖住」；
+                // 机型卡片的型号名在照片上方，索引在前但重叠为 0，不该报警。
+                const tb = layerBox(norm[i]);
+                const pb = { x: Number(p.x) || 0, y: Number(p.y) || 0, w: Number(p.w) || 0, h: Number(p.h) || 0 };
+                if (tb && overlapRatio(pb, tb) > 0.05) {
+                    warnings.push(`第 ${i + 1} 层文字在 photo 之前，会被照片整个盖住`);
+                }
             }
             const nl = norm[i];
             if (nl && (nl.type === 'rect' || nl.type === 'image') && (Number(nl.w) || 0) >= 0.9 && (Number(nl.h) || 0) >= 0.9) hasBackdrop = true;
@@ -285,7 +302,8 @@ function checkLayerDoc(t) {
             if (alpha < 0.5) continue;
             const ratio = overlapRatio(pbox, layerBox(nl));   // 照片被这一层盖住多少
             // 色块压照片 30% 以内是层次，超过 85% 才是「把照片盖死」
-            if (ratio > 0.85) {
+            // 机型卡片：机身图天然盖住整块「照片」，那是屏幕边框不是遮挡，跳过这条。
+            if (ratio > 0.85 && !isDevice) {
                 warnings.push(`第 ${i + 1} 层（${nl.type}）不透明覆盖照片 ${Math.round(ratio * 100)}%，照片基本被盖死`);
             }
         }
@@ -450,6 +468,25 @@ async function preview(args) {
             out = args.out || path.join(path.dirname(file), path.basename(file, '.json') + '.preview.png');
         }
         fs.mkdirSync(path.dirname(out), { recursive: true });
+        // image 层素材按仓库相对路径写（产品里由 index.html 解析）；预览页是
+        // file:// + design/ 基准，这里统一转 dataURL，否则机身永远是空白。
+        const imgLayers = preset && (preset.aiLayers || preset.layers);
+        if (Array.isArray(imgLayers)) {
+            for (const l of imgLayers) {
+                if (l && l.type === 'image' && l.src && !/^(data:|https?:|blob:)/i.test(l.src)) {
+                    let abs = path.resolve(ROOT, l.src);
+                    // 边框 JSON 里的 src 相对 index.html（src/renderer/），预览页在仓库根下：
+                    // 先按仓库根找，找不到退回 src/renderer。
+                    if (!fs.existsSync(abs)) abs = path.resolve(ROOT, 'src', 'renderer', l.src);
+                    if (!fs.existsSync(abs)) { console.log(`⚠ 素材缺失：${l.src}`); continue; }
+                    const ext = path.extname(abs).toLowerCase();
+                    const mime = ext === '.svg' ? 'image/svg+xml'
+                        : ext === '.webp' ? 'image/webp'
+                        : (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg' : 'image/png';
+                    l.src = 'data:' + mime + ';base64,' + fs.readFileSync(abs).toString('base64');
+                }
+            }
+        }
         const r = await exec(`window.__QR.renderFrame(${JSON.stringify(preset)})`);
         if (r && r.error) console.log(`渲染警告/错误（${path.basename(file)}）：${r.error}`);
         if (!r || !r.png) { console.log(`✗ ${path.basename(file)}：渲染失败，没有输出 PNG`); failed++; continue; }

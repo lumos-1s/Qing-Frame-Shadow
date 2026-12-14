@@ -265,6 +265,14 @@ window.App = Object.assign(window.App || {}, {
             const puzzleOn = !!(this.template && this.template.puzzle && this.template.puzzle.enabled);
             const backTab = hasTab ? wantTab : (puzzleOn ? 'puzzle' : '');
             if (backTab) this.switchTab(backTab);
+            // B1：机型草稿恢复后要把机型相关状态一并同步，并把右栏定位到「机型」子页。
+            // 页面刷新会丢掉 _canvasSubTab / _deviceApplied 等内存态，而 switchTab('canvas')
+            // 会把子页退回 basic，打开机型草稿就像没套用机型。这里补一刀同步 + 切页；
+            // setCanvasSubTab 内置 _isDeviceTemplate 守卫，普通预设/拼图草稿不会被硬拉过来。
+            if (this.syncDeviceState) this.syncDeviceState();
+            if (this._isDeviceTemplate && this._isDeviceTemplate()
+                && (!backTab || backTab === 'canvas')
+                && this.setCanvasSubTab) this.setCanvasSubTab('device');
             this.scheduleRender(true);
             const btn = document.getElementById('btnRestoreDraft');
             if (btn) btn.style.display = 'none';

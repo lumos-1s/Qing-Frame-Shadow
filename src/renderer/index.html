@@ -132,7 +132,7 @@
                         </div>
                         <div class="ep-row">
                             <label>尺寸</label>
-                            <select id="selExportSize" class="inline-select" title="导出尺寸(长边像素)">
+                            <select id="selExportSize" class="inline-select" title="导出尺寸(长边像素)。原图尺寸 = 照片按原图像素输出,边框/留白另算">
                                 <option value="0" selected>原图尺寸</option>
                                 <option value="8192">打印超大 · 8192px</option>
                                 <option value="4096">高清大图 · 4096px</option>
@@ -140,6 +140,7 @@
                                 <option value="1080">手机分享 · 1080px</option>
                             </select>
                         </div>
+                        <div class="ep-note muted" id="exportSizeNote">「原图尺寸」= 照片按原图像素 1:1 输出，边框/留白另算，所以带边框的成品会比原图略大几像素～几百像素。</div>
                         <div class="ep-row">
                             <label>拍摄信息</label>
                             <label class="ep-check" title="把原图的机型/镜头/参数/拍摄时间写进导出文件（仅 JPG 生效）"><input type="checkbox" id="chkKeepExif" class="ctl-chk" checked /> 保留 EXIF</label>
@@ -233,6 +234,7 @@
                     <div class="side-mode-tabs" role="tablist" aria-label="左侧素材库">
                         <button id="sideTabBorder" class="side-mode-tab active" type="button" data-side-mode="border" role="tab" aria-selected="true">素材库</button>
                         <button id="sideTabGrade" class="side-mode-tab" type="button" data-side-mode="grade" role="tab" aria-selected="false">调色预设</button>
+                        <button id="sideTabDevice" class="side-mode-tab" type="button" data-side-mode="device" role="tab" aria-selected="false">机型</button>
                         <button id="sideTabPhoto" class="side-mode-tab" type="button" data-side-mode="photo" role="tab" aria-selected="false" hidden>照片</button>
                     </div>
                     <button id="btnPresetView" class="panel-collapse-btn" type="button" title="预设列表 / 缩略图网格" aria-label="切换预设视图">
@@ -250,6 +252,26 @@
                         </div>
                     </div>
                     <div id="presetTree" class="preset-tree"></div>
+                </div>
+                <div id="sideDeviceBody" class="side-body" hidden>
+                    <div class="side-search">
+                        <input id="deviceSearch" type="text" placeholder="搜品牌或型号" aria-label="搜索机型" spellcheck="false" autocomplete="off" />
+                    </div>
+                    <div id="deviceBrands" class="device-brands"></div>
+                    <div id="deviceCategories" class="device-brands device-categories"></div>
+                    <div class="device-side-actions">
+                        <button id="btnAddDevice" class="side-action primary" type="button" title="导入一张机身图，点三个角生成自己的机型">添加机型</button>
+                        <button id="btnRestoreDevices" class="side-action" type="button" hidden title="把删掉的内置机型恢复回来">恢复</button>
+                        <span id="deviceCount" class="tpl-count" hidden></span>
+                    </div>
+                    <label class="device-auto-exif" title="导入或切图时，按照片 EXIF 里的相机厂商与型号自动套用对应机型；这张图已经套过机型时不会覆盖">
+                        <input type="checkbox" id="cbDeviceAutoExif" />
+                        <span>自动套用机型</span>
+                    </label>
+                    <div id="deviceExifRec" class="device-exif-rec" hidden></div>
+                    <div id="deviceList" class="device-grid"></div>
+                    <div id="deviceEmpty" class="side-hint-text" hidden>还没有机型。点「添加机型」，给一张机身背视图，点三个角就行。</div>
+                    <div id="deviceIssues" class="device-issues" hidden></div>
                 </div>
                 <div id="sideGradeBody" class="side-body" hidden>
                     <div class="grade-side-actions">
@@ -293,6 +315,8 @@
                     <canvas id="maskOverlay" class="mask-overlay" width="1" height="1" aria-label="蒙版编辑层：拖出渐变/椭圆，或按住涂抹"></canvas>
                     <!-- 溢出警示层：只在屏幕上存在，导出路径不经过它（见 app-clip.js） -->
                     <canvas id="clipOverlay" class="clip-overlay" width="1" height="1" aria-hidden="true"></canvas>
+                    <!-- 切图引导层：只标出「切分区域」和「被裁掉的一边」，不进导出（导出读 previewCanvas） -->
+                    <canvas id="gridGuide" class="grid-guide" width="1" height="1" aria-hidden="true" hidden></canvas>
                     <div id="clipBadge" class="clip-badge" hidden aria-live="polite">
                         <span class="cb-dot hi"></span><span class="cb-k">高光</span><span class="cb-v" id="clipBadgeHi">0%</span>
                         <span class="cb-dot lo"></span><span class="cb-k">暗部</span><span class="cb-v" id="clipBadgeLo">0%</span>
@@ -395,6 +419,7 @@
                         <div class="canvas-subtabs" id="canvasSubTabs" role="tablist" aria-label="画布设置">
                             <button class="canvas-subtab active" type="button" data-subtab="basic" role="tab" aria-selected="true">画布与照片</button>
                             <button class="canvas-subtab" type="button" data-subtab="border" role="tab" aria-selected="false" title="可编辑边框：填充、描边、圆角、阴影、发光">边框</button>
+                            <button class="canvas-subtab" type="button" data-subtab="device" role="tab" aria-selected="false" id="canvasSubTabDevice" hidden>机型</button>
                         </div>
                         <div class="canvas-sub active" id="canvasSubBasic">
                             <div class="param-empty-note">导入照片后即可调节画布与照片</div>
@@ -440,8 +465,55 @@
                                         title="回到裁切 / 旋转之前的原图">还原原图</button>
                             </div>
 
+                            <!-- 画布底纸：机型卡片那张纸的底色 / 纸纹 / 底图。默认 hidden——只有套用机型后
+                                 app-device-panel.js 的 _syncDevicePanel 才把它放出来（普通照片没有这层纸）。
+                                 默认无底色 + 纯色 = 保持机型米色纸底不变；一旦改色或开底纹/底图，引擎跳过机型首层铺满 rect。
+                                 术语刻意避开「纹理」「强度」——那两个词属于「边框 → 填充」，两处同名正是用户搞混的根源。 -->
+                            <div class="param-group" id="grpCanvasBg" hidden>
+                                <div class="pg-title collapsible">画布底纸</div>
+                                <div class="hint-box">机型卡片这张「纸」：底色、纸纹、底图。照片和机身都盖在它上面；点「清除底纸」回到机身自带的米色纸。</div>
+                                <div class="param-row">
+                                    <label>底色</label>
+                                    <input type="color" id="cpCanvasColor" class="ctl-cl" value="#ffffff" title="整张画布的底色；点「默认」回到机型自带的米色纸" />
+                                    <span class="pval" id="lblCanvasColor"></span>
+                                    <button type="button" class="mini-btn chk-default-btn" id="btnCanvasColorDefault" title="回到机型自带的米色纸底">默认</button>
+                                </div>
+                                <div class="canvas-swatches" id="canvasColorSwatches" role="group" aria-label="画布底色色板"></div>
+                                <div class="param-row">
+                                    <label>纸面</label>
+                                    <select id="cbCanvasBgMode" class="ctl-sel">
+                                        <option value="solid">纯色</option>
+                                        <option value="texture">纸纹</option>
+                                        <option value="image">整张底图</option>
+                                    </select>
+                                </div>
+                                <button class="mini-btn block" id="btnCanvasBgImage" type="button" style="display:none;"
+                                        title="上传一张图铺满整张画布当底（按 cover 裁切，不平铺）">上传底图</button>
+                                <div class="param-row" id="rowCanvasBgTexture" style="display:none;">
+                                    <label>纸纹</label>
+                                    <select id="cbCanvasBgTexture" class="ctl-sel"></select>
+                                </div>
+                                <div class="btn-row" id="rowCanvasBgTextureBtns" style="display:none;">
+                                    <button class="mini-btn" id="btnCanvasBgBuiltin" type="button">内置纸纹</button>
+                                    <button class="mini-btn" id="btnCanvasBgUpload" type="button">上传纸纹</button>
+                                </div>
+                                <div class="param-row" id="rowCanvasBgOpacity" style="display:none;">
+                                    <label id="lblCanvasBgOpacityLabel">纸纹浓淡</label>
+                                    <input type="range" id="slCanvasBgOpacity" class="ctl-rng" min="0" max="100" value="100" />
+                                    <span class="pval" id="lblCanvasBgOpacity"></span>
+                                </div>
+                                <div class="param-row" id="rowCanvasBgScale" style="display:none;">
+                                    <label>纸纹粗细</label>
+                                    <input type="range" id="slCanvasBgScale" class="ctl-rng" min="10" max="300" step="5" value="100" />
+                                    <span class="pval" id="lblCanvasBgScale"></span>
+                                </div>
+                                <div class="hint-box" id="hintCanvasBg" style="display:none;">纯色：整张纸一个底色。纸纹：牛皮纸 / 亚麻 / 木纹等平铺质感。整张底图：上传一张图铺满画布。</div>
+                                <button class="mini-btn block" id="btnCanvasBgClear" type="button">清除底纸</button>
+                            </div>
+
                             <div class="param-group">
-                                <div class="pg-title collapsible">背景模糊</div>
+                                <div class="pg-title collapsible">背景模糊（边框样式）</div>
+                                <div class="hint-box">只对相框 / 卡片类边框生效：把照片自身放大糊掉当底，改的是照片外那一圈，不是整张纸；和机型卡片的「画布底纸」互不覆盖。</div>
                                 <div class="param-row chk-row" id="rowBgBlur" style="display:none;">
                                     <label>背景模糊</label>
                                     <input type="checkbox" id="chkBgBlur" class="ctl-chk" />
@@ -559,6 +631,7 @@
 
                             <div class="param-group ctl-grp-layers">
                                 <div class="pg-title collapsible">填充(高级)</div>
+                                <div class="hint-box">这里的纹理 / 渐变只作用于「当前选中的边框图层」（照片外面那一圈），不改整张画布；要给整张画布换纸请回上面的「画布底纸」。</div>
                                 <div class="param-row">
                                     <label>渐变类型</label>
                                     <select id="cbGradientType" class="ctl-sel">
@@ -577,6 +650,11 @@
                                     <span class="pval" id="lblTextureScale"></span>
                                 </div>
                                 <div class="param-row">
+                                    <label>纹理强度</label>
+                                    <input type="range" id="slTextureOpacity" class="ctl-rng" min="0" max="100" value="100" />
+                                    <span class="pval" id="lblTextureOpacity"></span>
+                                </div>
+                                <div class="param-row">
                                     <label>纹理混合</label>
                                     <select id="cbTextureBlend" class="ctl-sel">
                                         <option value="normal">正常</option>
@@ -588,6 +666,7 @@
                                 <div class="btn-row">
                                     <button class="mini-btn" id="btnBuiltinTexture">内置纹理</button>
                                     <button class="mini-btn" id="btnSelectTexture">选择纹理</button>
+                                    <button class="mini-btn" id="btnResetTexture" title="清除纹理并把缩放/强度/混合恢复默认">重置材质</button>
                                 </div>
                             </div>
 
@@ -645,6 +724,68 @@
 
                             <!-- 撕边分组已删：强度/密度两个滑块引擎零读取（拖动画面无变化），
                                  齿孔（filmPerforation）由预设驱动、本来就没有 UI。 -->
+                        </div>
+
+                        <!-- ══ 画布子页：机型（套用机型后自动切到这里） ══ -->
+                        <div class="canvas-sub" id="canvasSubDevice" hidden>
+                            <div class="param-group">
+                                <div class="pg-title">当前机型</div>
+                                <div class="photo-meta" id="devicePanelName">未套用机型</div>
+                                <div class="device-layout" id="deviceLayout" hidden>
+                                    <span class="dl-label">版式</span>
+                                    <button id="dlClassic" class="dl-btn" type="button" data-layout="classic">经典</button>
+                                    <button id="dlStack" class="dl-btn" type="button" data-layout="stack">上下拼</button>
+                                    <button id="dlSide" class="dl-btn" type="button" data-layout="side">左右拼</button>
+                                </div>
+                                <!-- 上下拼内部的排版：机身上下居中、或者机身在左文案在右。画布形状与下区照片都一样。 -->
+                                <div class="device-layout device-stack-style" id="deviceStackStyle" hidden>
+                                    <span class="dl-label">排版</span>
+                                    <button id="dsSplit" class="dl-btn" type="button" data-stack-style="split">居中</button>
+                                    <button id="dsAside" class="dl-btn" type="button" data-stack-style="aside">左机右文</button>
+                                </div>
+                                <!-- 文案行：品牌 / 型号 / 镜头 / 曝光 / 日期，一行一行挑要不要。
+                                     关掉几行时机身与文案整块重新居中，不会留一块挖空的行。 -->
+                                <div class="device-layout device-rows" id="deviceRows" hidden>
+                                    <span class="dl-label">文案</span>
+                                    <button class="dl-btn" type="button" data-row="brand">品牌</button>
+                                    <button class="dl-btn" type="button" data-row="model">型号</button>
+                                    <button class="dl-btn" type="button" data-row="lens">镜头</button>
+                                    <button class="dl-btn" type="button" data-row="spec">曝光</button>
+                                    <button class="dl-btn" type="button" data-row="date">日期</button>
+                                </div>
+                                <!-- 日期 / 地点：日期默认跟照片 EXIF 的年月，也能手填；地点跟模板，随时可改。
+                                     日期清空 = 重新跟随照片（占位里写着此刻会印什么）。 -->
+                                <div class="device-caption" id="deviceCaption" hidden>
+                                    <div class="param-row">
+                                        <label for="dcDate">日期</label>
+                                        <input type="text" id="dcDate" class="ctl-tx" maxlength="24"
+                                            placeholder="跟随照片" autocomplete="off" spellcheck="false"
+                                            title="留空 = 跟随照片 EXIF 的年月；手填后这张卡固定用你写的">
+                                        <button id="dcDateAuto" class="dc-auto" type="button" hidden
+                                            title="清掉手填的日期，重新跟随照片 EXIF">跟随</button>
+                                    </div>
+                                    <div class="param-row">
+                                        <label for="dcPlace">地点</label>
+                                        <input type="text" id="dcPlace" class="ctl-tx" maxlength="24"
+                                            placeholder="可不填，如 杭州" autocomplete="off" spellcheck="false"
+                                            title="日期行里「·」后面的地点；留空就只印日期">
+                                    </div>
+                                </div>
+                                <div class="hint-box" id="deviceNoStackHint" hidden>这款机型还没有拼图版式（上下拼 / 左右拼），目前只能用经典版式。</div>
+                                <!-- 照片取景：照片盖进屏幕后还能挪和缩放，不改机身与屏幕的对位 -->
+                                <div class="device-focus" id="deviceFocus" hidden>
+                                    <div class="df-title">照片取景</div>
+                                    <div class="df-row"><label>水平</label><input type="range" id="dfX" min="-100" max="100" value="0" step="1"></div>
+                                    <div class="df-row"><label>垂直</label><input type="range" id="dfY" min="-100" max="100" value="0" step="1"></div>
+                                    <div class="df-row"><label>缩放</label><input type="range" id="dfZoom" min="60" max="200" value="100" step="1"></div>
+                                    <button id="dfReset" class="side-action" type="button">复位取景</button>
+                                </div>
+                                <div class="btn-row">
+                                    <button id="btnReframeDevice" class="mini-btn" type="button" hidden title="重新框选屏幕的三个角；保存后直接替换当前机型的素材与模板">重框屏幕</button>
+                                    <button id="btnDeviceDelete" class="mini-btn" type="button" hidden title="永久删除当前机型（含内置机型）">删除机型</button>
+                                </div>
+                                <div class="hint-box">重框屏幕保存后会直接替换原来的素材与模板，不再另存「（我的）」副本。</div>
+                            </div>
                         </div>
                     </div>
 
@@ -2132,6 +2273,54 @@
         </div>
     </div>
 
+    <div id="deviceAdd" class="modal-overlay" style="display:none">
+        <div class="modal-card device-add-card">
+            <div class="modal-header">
+                <span class="modal-title" id="daTitle">添加机型</span>
+                <button id="daClose" class="modal-close" title="关闭">&times;</button>
+            </div>
+            <div class="da-main">
+                <div class="da-stage"><canvas id="daCanvas" width="10" height="10"></canvas></div>
+                <div class="da-side">
+                    <p class="da-hint">点屏幕显示区的 <b>左上、右上、左下</b> 三个角，右下自动补齐。点歪了直接拖那个点。</p>
+                    <input type="file" id="daFile" accept="image/*" hidden />
+                    <button id="daPick" class="side-action" type="button">选择机身图</button>
+                    <input id="daName" type="text" class="ctl-tx" placeholder="机型名称，如 NIKON Z6 III" maxlength="30" />
+                    <div class="da-row">
+                        <button id="daUndo" class="side-action" type="button">撤销一点</button>
+                        <button id="daSave" class="side-action primary" type="button" disabled>保存机型</button>
+                    </div>
+                    <p id="daStat" class="da-stat">还没有选图</p>
+                    <p class="da-tip" id="daTip">白底图最好，机身周围留一点阴影更容易抠干净（纯白机身压在纯白底上分不开）。屏幕区域会被挖空，照片从后面透出来。</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="deviceFix" class="modal-overlay" style="display:none">
+        <div class="modal-card device-fix-card">
+            <div class="modal-header">
+                <span class="modal-title">机型库体检</span>
+                <button id="dfClose" class="modal-close" title="关闭">&times;</button>
+            </div>
+            <div class="df-tip">模板损坏、素材丢失、没人用的孤儿素材都列在这里。能修的直接给动作；少原件的只是提醒，不影响出图。</div>
+            <div id="dfBody" class="device-fix-body"></div>
+        </div>
+    </div>
+
+    <div id="deviceMenu" class="device-menu" role="menu" hidden></div>
+
+    <div id="deviceConfirm" class="modal-overlay" style="display:none">
+        <div class="modal-card device-confirm-card">
+            <div class="modal-header"><span class="modal-title">确认</span></div>
+            <div class="modal-body"><p id="dcText" class="dc-text"></p></div>
+            <div class="dc-actions">
+                <button id="dcCancel" class="side-action" type="button">取消</button>
+                <button id="dcOk" class="side-action primary" type="button">确定</button>
+            </div>
+        </div>
+    </div>
+
     <div id="updateNotesModal" class="modal-overlay" style="display:none">
         <div class="modal-card" style="max-width:540px;width:90%;">
             <div class="modal-header">
@@ -2155,6 +2344,7 @@
             <div class="settings-tabs" role="tablist" aria-label="设置分类">
                 <button class="settings-tab active" id="settingsTabGeneral" type="button" role="tab" data-settings-tab="general" aria-selected="true" aria-controls="settingsPanelGeneral">常规</button>
                 <button class="settings-tab" id="settingsTabUpdate" type="button" role="tab" data-settings-tab="update" aria-selected="false" aria-controls="settingsPanelUpdate">更新</button>
+                <button class="settings-tab" id="settingsTabDonate" type="button" role="tab" data-settings-tab="donate" aria-selected="false" aria-controls="settingsPanelDonate">打赏</button>
                 <button class="settings-tab" id="settingsTabAbout" type="button" role="tab" data-settings-tab="about" aria-selected="false" aria-controls="settingsPanelAbout">关于</button>
             </div>
             <div class="modal-body settings-body">
@@ -2299,6 +2489,53 @@
                 </section>
                 </div>
 
+                <div class="settings-panel" id="settingsPanelDonate" data-settings-panel="donate" role="tabpanel" aria-labelledby="settingsTabDonate" hidden>
+                <section class="settings-sec">
+                    <div class="donate-lead">
+                        <div class="donate-lead-title">如果清框影帮到了你</div>
+                        <p class="donate-lead-desc">软件免费、照片只在本机处理，没有会员也没有内购。打赏全凭自愿，一块钱也是心意 ♥</p>
+                    </div>
+                    <div class="donate-qrs">
+                        <button type="button" class="donate-qr" data-donate-zoom="wechat" aria-label="放大查看微信赞赏码">
+                            <span class="donate-qr-frame">
+                                <img src="assets/donate/wechat.png" alt="微信支付收款码" draggable="false" />
+                                <span class="donate-qr-zoom" aria-hidden="true">点击放大</span>
+                            </span>
+                            <span class="donate-qr-cap">微信扫一扫 · 赞赏作者</span>
+                        </button>
+                        <button type="button" class="donate-qr" data-donate-zoom="alipay" aria-label="放大查看支付宝赞赏码">
+                            <span class="donate-qr-frame">
+                                <img src="assets/donate/alipay.jpg" alt="支付宝收款码" draggable="false" />
+                                <span class="donate-qr-zoom" aria-hidden="true">点击放大</span>
+                            </span>
+                            <span class="donate-qr-cap">支付宝扫一扫 · 赞赏作者</span>
+                        </button>
+                    </div>
+                    <div class="settings-hint donate-tip">点二维码可放大；截图保存或直接对着屏幕扫都行，金额随意。</div>
+                </section>
+
+                <section class="settings-sec">
+                    <div class="settings-sec-title">关于打赏</div>
+                    <div class="settings-row">
+                        <div class="settings-label">作者</div>
+                        <div class="settings-control donate-author">
+                            <span class="donate-author-name">Thintime</span>
+                            <span class="donate-author-note">收款码昵称 · 反馈建议请走 GitHub</span>
+                        </div>
+                    </div>
+                    <div class="settings-row">
+                        <div class="settings-label">联系</div>
+                        <div class="settings-control">
+                            <div class="donate-links">
+                                <button class="mini-btn" type="button" data-donate-ext="https://github.com/lumos-1s/Qing-Frame-Shadow">项目主页</button>
+                                <button class="mini-btn" type="button" data-donate-ext="https://github.com/lumos-1s/Qing-Frame-Shadow/issues">问题反馈</button>
+                            </div>
+                            <div class="settings-hint">打赏纯属心意：不解锁功能、不区分版本，也不影响更新。</div>
+                        </div>
+                    </div>
+                </section>
+                </div>
+
                 <div class="settings-panel" id="settingsPanelAbout" data-settings-panel="about" role="tabpanel" aria-labelledby="settingsTabAbout" hidden>
                 <section class="settings-sec" id="aboutSec">
                     <div class="about-body">
@@ -2397,6 +2634,14 @@
                 </section>
                 </div>
             </div>
+        </div>
+
+        <!-- 收款码放大层：铺满窗口，只留「图 + 一句说明 + 关闭」。放在卡片外，
+             不受设置面板滚动和圆角裁切影响 -->
+        <div class="donate-zoom" id="donateZoom" hidden role="dialog" aria-modal="true" aria-label="放大查看收款码">
+            <button type="button" class="donate-zoom-close" id="donateZoomClose" aria-label="关闭放大的二维码">&times;</button>
+            <img id="donateZoomImg" alt="" draggable="false" />
+            <div class="donate-zoom-cap" id="donateZoomCap"></div>
         </div>
     </div>
 
@@ -2923,6 +3168,8 @@
     <script src="js/style-params.js"></script>
     <script src="js/changelog.js"></script>
     <script src="../shared/color-space.js"></script>
+    <script src="../shared/device-schema.js"></script>
+    <script src="../shared/device-layouts.js"></script>
     <script src="js/app.js"></script>
     <script src="js/app-style-params.js"></script>
     <script src="js/app-render.js"></script>
@@ -2952,6 +3199,7 @@
     <script src="js/app-panel-density.js"></script>
     <script src="js/app-grade.js"></script>
     <script src="js/app-grade-presets.js"></script>
+<script src="js/app-device-panel.js"></script>
     <script src="js/app-raw.js"></script>
     <script src="js/app-xmp.js"></script>
     <script src="js/app-curve.js"></script>
@@ -2970,5 +3218,6 @@
     <script src="js/app-zine-render.js"></script>
     <script src="js/app-zine-panel.js"></script>
     <script src="js/app-frame-panel.js"></script>
+    <script src="js/app-donate.js"></script>
 </body>
 </html>

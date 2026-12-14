@@ -340,6 +340,9 @@ window.App = Object.assign(window.App || {}, {
         if (this._endGestureForTemplateChange) this._endGestureForTemplateChange();
         if (this.rebindSelectedEls) this.rebindSelectedEls();
         if (this._syncAiLayerEdit) this._syncAiLayerEdit();
+        // 换普通预设/导入模板后，右栏不能继续停在「机型」子页，高亮与取景也要跟着清掉。
+        // 套用机型期间也会走到这里；applyDevice 在通道返回后会再同步一次，短暂复位无副作用。
+        if (this.syncDeviceState) this.syncDeviceState();
     },
 
     // 应用一个撤销/重做快照。旧栈里可能存着「只有模板」的老格式，按缺失处理。

@@ -868,6 +868,8 @@ window.App = Object.assign(window.App || {}, {
     async loadTextures() {
         try { this.textures = (await window.qingframe.listTextures()) || []; }
         catch (e) { this.textures = []; }
+        // 画布底「内置材质」下拉在纹理库就绪后填充（独立于边框页的纹理控件）
+        if (typeof this.fillCanvasBgTextureOptions === 'function') this.fillCanvasBgTextureOptions();
         this.splashTick();
     },
 
@@ -1275,7 +1277,11 @@ window.App = Object.assign(window.App || {}, {
         if (why) { this.setStatus(why); return false; }
         this.pushUndo();
         if (this.applyPreset(p) === false) return false;
-        this.pushRecent(p.templateName);
+        // 机型不是预设：套用机型借的是 selectPreset 这条通道，但它的 templateName
+        // （"机型卡片 · NIKON D5200" / "… · 上下拼"）在预设库里根本不存在。
+        // 写进「最近使用」后，面板按名字回查不到就丢掉，等于白占 6 个名额、
+        // 把用户真正的最近预设挤出去。
+        if (!this._deviceApplying) this.pushRecent(p.templateName);
         document.querySelectorAll('.preset-item').forEach(el => el.classList.remove('active'));
         if (itemEl) itemEl.classList.add('active');
         this.buildTree(this._searchVal || '');
@@ -1314,7 +1320,9 @@ window.App = Object.assign(window.App || {}, {
 
         // 拼图是独立工作流：换边框预设不应把正在编辑的拼图清掉。
         // 内置预设 JSON 都不带 puzzle 字段，旧逻辑会被 coerceTemplate 补成默认单图。
-        if (prev.puzzle && prev.puzzle.enabled && (!next.puzzle || !next.puzzle.enabled)) {
+        // 例外：套用机型 = 换整张卡片，机型面板在调用期间置 _deviceApplying，
+        // 让拼图状态跟着旧模板一起离开；否则模板换了、画面还在拼图，看起来像点了没反应。
+        if (!this._deviceApplying && prev.puzzle && prev.puzzle.enabled && (!next.puzzle || !next.puzzle.enabled)) {
             next.puzzle = JSON.parse(JSON.stringify(prev.puzzle));
         }
 

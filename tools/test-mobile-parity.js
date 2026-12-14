@@ -42,7 +42,9 @@ app.whenReady().then(async () => {
             out.modules = {
                 sharpen: !!window.QfsSharpen, curve: !!window.QfsCurve,
                 extra: !!window.QF_GradeExtra, icc: !!window.QfsIcc,
-                colorspace: !!window.QfsColorSpace
+                colorspace: !!window.QfsColorSpace,
+                acr: !!window.QfsAcr, shadows: !!window.QfsShadows,
+                color: !!window.QfsColor, clip: !!window.QfsClip, xmp: !!window.AppXmp
             };
             // 高频棋盘图：锐化/纹理才会产生可测的像素变化
             const ph = document.createElement('canvas'); ph.width = 320; ph.height = 240;
@@ -150,7 +152,27 @@ app.whenReady().then(async () => {
             }
             window.qfsNative.saveImage = orig;
 
-            // 5) 更新日志入口
+            // 5) 机型卡片：库已加载，套用后切到 AI 图层模板，再换左右拼版式
+            document.querySelector('#tabs [data-tab="edit"]').click();
+            await wait(260);
+            document.querySelector('[data-edit-sub="device"]').click();
+            await wait(180);
+            out.deviceCards = document.querySelectorAll('#deviceList [data-device]').length;
+            out.deviceBrands = document.querySelectorAll('[data-device-brand]').length;
+            const card = document.querySelector('[data-device="sony-a7c2"]');
+            if (card) card.click();
+            await wait(700);
+            out.deviceId = window.App.template.device && window.App.template.device.id;
+            out.deviceVariant = window.App.template.device && window.App.template.device.variant;
+            out.deviceLayers = (window.App.template.layers || []).length;
+            out.devicePhotos = (window.App.template.layers || []).filter((l) => l.type === 'photo').length;
+            const sideBtn = document.querySelector('[data-device-layout="side"]');
+            if (sideBtn) sideBtn.click();
+            await wait(700);
+            out.deviceSide = window.App.template.device && window.App.template.device.variant;
+            out.deviceSidePhotos = (window.App.template.layers || []).filter((l) => l.type === 'photo').length;
+
+            // 6) 更新日志入口
             document.querySelector('#tabbar [data-page="mine"]').click();
             await wait(140);
             const cl = document.getElementById('btnChangelog');
@@ -167,7 +189,8 @@ app.whenReady().then(async () => {
     })()`);
 
     check(!r.err, '桌面对齐专项流程无脚本异常', r.err);
-    check(Object.values(r.modules || {}).every(Boolean), '锐化/曲线/ICC/色域模块均已加载', JSON.stringify(r.modules));
+    check(Object.values(r.modules || {}).every(Boolean),
+        '锐化/曲线/ICC/色域/ACR/阴影/颜色分级/溢出警示/XMP 模块均已加载', JSON.stringify(r.modules));
     check(r.detCount === 7 && r.shp === 120 && r.tex === 60,
         '细节滑块写入 grade.det（锐化/半径/细节/蒙版/纹理/清晰度/去雾）',
         JSON.stringify({ n: r.detCount, shp: r.shp, tex: r.tex }));
@@ -189,6 +212,12 @@ app.whenReady().then(async () => {
     check(/^data:image\/jpeg/.test(r.jpeg || '') && r.hasIcc === true && /\.jpg$/.test(r.p3Name || ''),
         'P3 导出为 JPEG 且嵌入 ICC_PROFILE',
         JSON.stringify({ data: r.jpeg, icc: r.hasIcc, name: r.p3Name }));
+    check(r.deviceCards >= 15 && r.deviceBrands >= 5,
+        '机型库加载并可按品牌筛选', JSON.stringify({ cards: r.deviceCards, brands: r.deviceBrands }));
+    check(r.deviceId === 'sony-a7c2' && r.deviceLayers > 4 && r.devicePhotos >= 2,
+        '套用机型后模板切到 AI 图层并画出照片槽', JSON.stringify({ id: r.deviceId, variant: r.deviceVariant, layers: r.deviceLayers, photos: r.devicePhotos }));
+    check(r.deviceSide === 'side' && r.deviceSidePhotos >= 3,
+        '机型可切换左右拼并保留照片槽', JSON.stringify({ variant: r.deviceSide, photos: r.deviceSidePhotos }));
     check(r.changelogBtn && /\d+\.\d+\.\d+ · 手机版/.test(r.changelogText || ''),
         '我的页更新日志入口显示手机版条目', (r.changelogText || '').slice(0, 80));
     check(errors.length === 0, '桌面对齐流程无脚本异常', errors.slice(0, 3).join(' / '));

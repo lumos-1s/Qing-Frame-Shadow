@@ -1418,9 +1418,9 @@ app.whenReady().then(async () => {
     check(!r.cropFullErr && Number(String(r.cropFull.dims[0]).split('x')[0]) >= 800 && r.cropFull.count === 9,
         '切图从全尺寸成品上切出 9 块', JSON.stringify({ crop: r.cropFull, err: r.cropFullErr }));
 
-    check(!r.editErr && r.edit.tabs === 5 && r.edit.subs === 3 && r.edit.ctls > 10
+    check(!r.editErr && r.edit.tabs === 5 && r.edit.subs === 4 && r.edit.ctls > 10
         && r.edit.textCtls > 10 && /·\s*2\s*张$/.test(r.edit.stageMeta),
-        '编辑页五个页签、三个子页（基础/文字/元素）与边框/文字控件都在', JSON.stringify({ edit: r.edit, err: r.editErr }));
+        '编辑页五个页签、四个子页（基础/文字/元素/机型）与边框/文字控件都在', JSON.stringify({ edit: r.edit, err: r.editErr }));
     check(!r.editErr && r.edit.changedStroke && r.edit.changedFill && r.edit.stroke === 40 && r.edit.fill === '00ff00',
         '边框控件写入 template.layerList（描边宽度/填充颜色）', JSON.stringify({ edit: r.edit, err: r.editErr }));
 
