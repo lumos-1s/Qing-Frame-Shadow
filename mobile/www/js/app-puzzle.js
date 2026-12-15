@@ -561,17 +561,24 @@ window.App = Object.assign(window.App || {}, {
         this.setStatus(`照片墙已重排：${this.puzzleSlotCount('flow')} 张照片，无重复`);
     },
 
-    setWallYear(text) {
+    // 年份输入框逐字输入时保留草稿（不补零、不写回 value）：写回会重置光标，
+    // 清空时补成 0000、打一位补成 2000，后面再敲全被 maxlength=4 挡掉。
+    // 满 4 位才重排/保存；失焦或回车由 change 事件触发 commit 补零定稿。
+    setWallYear(text, opts) {
         const pk = this.tplPuzzle && this.tplPuzzle();
         if (!pk || pk.layout !== 'flow') return;
         if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
-        const digits = String(text || '').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
-        pk.flowYear.text = digits || String(new Date().getFullYear());
+        const raw = String(text == null ? '' : text).replace(/\D/g, '').slice(0, 4);
+        const commit = !!(opts && opts.commit);
+        const fixed = commit ? (raw || String(new Date().getFullYear())).padStart(4, '0') : raw;
+        pk.flowYear.text = fixed;
         // 用户手输年份 = 退出「跟随今年」，否则下次渲染还会被当前年覆盖。
         pk.flowYear.auto = 0;
-        this.rebuildFlowRects(pk);
-        this.saveCurrentTemplate();
-        this.scheduleRender(true);
+        if (fixed.length === 4) {
+            this.rebuildFlowRects(pk);
+            this.saveCurrentTemplate();
+            this.scheduleRender(true);
+        }
         if (this.refreshPuzzleUI) this.refreshPuzzleUI();
     },
 
@@ -934,11 +941,9 @@ window.App = Object.assign(window.App || {}, {
             if ($('chkWallAuto')) $('chkWallAuto').checked = auto;
             if ($('tfWallYear')) {
                 const el = $('tfWallYear');
-                const val = year.text || String(new Date().getFullYear());
-                // 输入框永远可编辑：以前 auto 时直接 disabled，用户想改年份却要先猜到
-                // "得先取消勾选"，界面上又不说，表现就是"数字不能手动修改"。
-                // 现在随手一敲就会在 setWallYear 里自动取消跟随，勾选框只是个自动填充开关。
-                // 只在值真的变了才写回，否则逐字输入时光标会被重置到末尾。
+                // 跟随今年时显示当前年；手动模式显示手填原文（空串也是合法草稿，别回退今年把用户输入顶掉）
+                const val = auto ? String(new Date().getFullYear()) : String(year.text == null ? '' : year.text);
+                // 输入框永远可编辑，只在值真的不同才写回，否则逐字输入时光标会被重置到末尾。
                 if (el.value !== val) el.value = val;
                 el.title = auto
                     ? '当前跟随今年；直接输入任意四位数字会自动取消跟随'
@@ -974,7 +979,10 @@ window.App = Object.assign(window.App || {}, {
             }
             if ($('wallHint')) {
                 const min = this.flowMinPhotosOf(pk);
-                $('wallHint').textContent = `至少导入 ${min} 张；当前 ${(this.images || []).length} 张，实际铺 ${actual || 0} 张 × ${info.cols} 列，每张只出现一次。`;
+                const outline = year.outline === 1;
+                $('wallHint').textContent = outline
+                    ? `至少导入 ${min} 张；当前 ${(this.images || []).length} 张，实际铺 ${actual || 0} 张（整幅铺底，数字只描边），每张只出现一次。`
+                    : `至少导入 ${min} 张；当前 ${(this.images || []).length} 张，实际铺 ${actual || 0} 张，数字先占位、照片在数字四周与字腔内排布，每张只出现一次。`;
             }
         }
         this.loadCaptionFromModel();

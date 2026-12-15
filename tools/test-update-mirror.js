@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { normalizeMirror, mirrorUrlFor, downloadVerified, releaseAssetUrl, sha512Base64 } = require('../src/main/update-mirror');
+const { normalizeMirror, mirrorUrlFor, downloadVerified, releaseAssetUrl, sha512Base64, rankSources, MIRROR_PRESETS } = require('../src/main/update-mirror');
 
 const fails = [];
 let total = 0;
@@ -21,9 +21,29 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qf-mirror-'));
 const PAYLOAD = Buffer.from('qingframe-update-mirror-payload\n'.repeat(200));
 const GOOD_SHA = crypto.createHash('sha512').update(PAYLOAD).digest('base64');
 
+const serverHits = [];
+function sendRange(req, res) {
+    const len = PAYLOAD.length;
+    const h = req.headers.range || '';
+    const m = h.match(/bytes=(\d+)-(\d*)/);
+    if (m) {
+        const start = Number(m[1]);
+        const end = m[2] ? Math.min(len - 1, Number(m[2])) : len - 1;
+        res.writeHead(206, {
+            'Content-Length': end - start + 1,
+            'Content-Range': 'bytes ' + start + '-' + end + '/' + len,
+            'Content-Type': 'application/octet-stream'
+        });
+        res.end(PAYLOAD.slice(start, end + 1));
+        return true;
+    }
+    return false;
+}
 const server = http.createServer((req, res) => {
+    serverHits.push({ url: req.url, range: req.headers.range || '' });
     if (req.url === '/redirect') { res.writeHead(302, { Location: '/good.bin' }); res.end(); return; }
     if (req.url === '/good.bin') {
+        if (sendRange(req, res)) return;
         res.writeHead(200, { 'Content-Length': PAYLOAD.length, 'Content-Type': 'application/octet-stream' });
         res.end(PAYLOAD);
         return;
@@ -35,6 +55,27 @@ const server = http.createServer((req, res) => {
         return;
     }
     if (req.url === '/missing') { res.writeHead(404); res.end('nope'); return; }
+    // 多源测速：快的立刻回、慢的延迟 400ms、死的 500；都支持 Range
+    if (req.url.startsWith('/fast/')) { sendRange(req, res); return; }
+    if (req.url.startsWith('/slow/')) {
+        setTimeout(() => { try { sendRange(req, res); } catch (_) { /* 客户端已断开 */ } }, 400);
+        return;
+    }
+    if (req.url.startsWith('/dead/')) { res.writeHead(502); res.end('bad gateway'); return; }
+    // 断点续传：先只发一半就掐断连接
+    if (req.url === '/break.bin') {
+        res.writeHead(200, { 'Content-Length': PAYLOAD.length, 'Content-Type': 'application/octet-stream' });
+        res.write(PAYLOAD.slice(0, Math.floor(PAYLOAD.length / 2)));
+        setTimeout(() => { try { res.destroy(); } catch (_) { /* ignore */ } }, 30);
+        return;
+    }
+    // 支持 Range 的续传源：无 Range 时返回完整内容
+    if (req.url === '/resume.bin') {
+        if (sendRange(req, res)) return;
+        res.writeHead(200, { 'Content-Length': PAYLOAD.length, 'Content-Type': 'application/octet-stream' });
+        res.end(PAYLOAD);
+        return;
+    }
     res.writeHead(500); res.end('boom');
 });
 
@@ -103,6 +144,41 @@ const server = http.createServer((req, res) => {
     // 7) sha512Base64 与标准库一致
     const fileHash = await sha512Base64(okPath);
     check(fileHash === GOOD_SHA, 'sha512Base64 与清单格式（base64）一致', null);
+
+    // 8) 多源测速排序：快的在前，慢的次之，死的排最后，GitHub 直连始终在内
+    const origUrl = base + '/fast/orig.bin';
+    const ranked = await rankSources(origUrl, [base + '/dead/{url}', base + '/slow/{url}', base + '/fast/{url}'], { bytes: 2048, timeoutMs: 1500 });
+    check(ranked.length === 4 && ranked.includes(origUrl), 'rankSources 保留全部候选（含直连兜底）', JSON.stringify(ranked));
+    const iFast = ranked.findIndex((u) => u.includes('/fast/'));
+    const iSlow = ranked.findIndex((u) => u.includes('/slow/'));
+    const iDead = ranked.findIndex((u) => u.includes('/dead/'));
+    check(iFast >= 0 && iSlow > iFast && iDead === ranked.length - 1, '测速排序：快镜像 > 慢镜像 > 失效镜像',
+        JSON.stringify({ iFast, iSlow, iDead, n: ranked.length }));
+
+    // 9) 坏源 / 篡改源自动换下一个源，最终仍按 GitHub 的 sha512 校验
+    const fallbackPath = path.join(tmp, 'fallback.exe');
+    const r2 = await downloadVerified({ urls: [base + '/missing', base + '/evil.bin', base + '/good.bin'], sha512: GOOD_SHA, dest: fallbackPath });
+    check(fs.existsSync(fallbackPath) && fs.readFileSync(fallbackPath).equals(PAYLOAD) && /\/good\.bin$/.test(r2.source),
+        '404 / 篡改源自动跳过，由好源完成', r2.source);
+
+    // 10) 断点续传：第一个源下到一半断开，第二个源带 Range 接着下
+    serverHits.length = 0;
+    const resumePath = path.join(tmp, 'resume.exe');
+    const r3 = await downloadVerified({ urls: [base + '/break.bin', base + '/resume.bin'], sha512: GOOD_SHA, dest: resumePath });
+    const resumeHit = serverHits.find((h) => h.url === '/resume.bin');
+    check(fs.existsSync(resumePath) && fs.readFileSync(resumePath).equals(PAYLOAD) && /\/resume\.bin$/.test(r3.source),
+        '半途断开的源之后由下一个源接着下完', r3.source);
+    check(!!resumeHit && /^bytes=\d+-$/.test(resumeHit.range) && Number(resumeHit.range.replace(/\D/g, '')) > 0,
+        '下一个源收到 Range 续传请求（不是从头重下）', resumeHit && resumeHit.range);
+
+    // 11) 已校验的落盘文件再次请求直接复用，不重复下载
+    const cached = await downloadVerified({ urls: [base + '/missing'], sha512: GOOD_SHA, dest: fallbackPath });
+    check(cached.source === 'cache' && fs.readFileSync(fallbackPath).equals(PAYLOAD),
+        '已校验产物直接复用（重启/重试不再下一遍）', cached.source);
+
+    // 12) 内置候选镜像列表
+    check(Array.isArray(MIRROR_PRESETS) && MIRROR_PRESETS.length >= 3 && MIRROR_PRESETS.every((m) => normalizeMirror(m).ok),
+        '内置候选镜像列表合法且 ≥3 个', MIRROR_PRESETS.join(' '));
 
     console.log('─'.repeat(84));
     console.log(fails.length ? `✖ ${fails.length} 项未通过: ${fails.join('、')}` : `✓ 全部 ${total} 项通过`);

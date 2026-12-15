@@ -4814,6 +4814,26 @@ input.pw-zoom-range:hover::-webkit-slider-thumb { background: #f2ddab; }
 .df-row label { width: 34px; flex: 0 0 auto; font-size: 11px; color: var(--text-2); }
 .df-row input[type="range"] { flex: 1; min-width: 0; }
 .device-focus .side-action { height: 26px; font-size: 11px; }
+.device-spin {
+    margin-top: 2px; padding-top: 8px; border-top: 1px dashed var(--border);
+    display: flex; flex-direction: column; gap: 6px;
+}
+.ds-row { display: flex; align-items: center; gap: 6px; }
+.ds-row label { flex: 1; min-width: 0; font-size: 11px; color: var(--text-2); }
+.ds-btn {
+    width: 26px; height: 24px; padding: 0; flex: 0 0 auto;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 13px; line-height: 1; color: var(--text-2);
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+    cursor: pointer;
+}
+.ds-btn:hover { border-color: var(--border-strong); color: var(--text); }
+.ds-btn:active { transform: translateY(1px); }
+.ds-val {
+    width: 32px; flex: 0 0 auto; text-align: center;
+    font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums;
+}
+.ds-row.on .ds-val { color: var(--text); }
 
 /* 机型卡片上的角标：推荐 / 删除 */
 .device-card { position: relative; }

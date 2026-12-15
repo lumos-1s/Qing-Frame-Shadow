@@ -53,11 +53,14 @@ powershell -ExecutionPolicy Bypass -File tools/build-mobile-apk.ps1
 ## 统一图层
 编辑页顶部的「图层 · 统一清单」把边框/背景、文字/署名、Logo 和贴纸放在同一张表里：点选、显隐、上下移动、删除共用一套操作；文字/Logo/贴纸仍可在画布上直接拖动、双指缩放和旋转。五个工具页签保留，按功能分组参数。
 
+## 自建机型
+「编辑 › 机型 › 添加机型」选一张白底机身图，点屏幕任意三个角，自动抠底并挖空屏幕，存进本机机型库（`qfm_custom_devices`，同时镜像到 Capacitor Preferences）；长按自建卡片再点一下删除。模板里只保存稳定的 `qfmdev:<id>` 占位符，机身图在渲染时从 `assets` 解析，草稿、撤销和「我的风格」不会被大图撑爆。手机上只新建，不覆盖内置机型；重框屏幕仍留到桌面端。
+
 ## 规则
 
 开发/验证/打包的权威顺序见 [`EXECUTION_INDEX.md`](./EXECUTION_INDEX.md)，改代码前先看它。
 
-1. `mobile/www/js/` 里的引擎文件**只能由同步脚本生成**，不要直接改；要改算法请改 `src/renderer/js/`，再跑 `npm run mobile:sync`。（例外：`js/boot.js` 是手机 UI 的启动器，手写维护。）
+1. `mobile/www/js/` 里的引擎文件**只能由同步脚本生成**，不要直接改；要改算法请改 `src/renderer/js/`，再跑 `npm run mobile:sync`。（例外：`js/boot.js`、`js/native.js`、`js/acr-data.js`、`js/device-add.js` 等手写运行时文件由手机端维护。）
 2. 手机 UI 只写在 `mobile/www/css/mobile.css` 和 `mobile/www/js/mobile.js`，与桌面 `style.css` 分叉。
 3. 第一版不引入 AI / 纸刊 / 样式云同步；RAW 支持见根目录 `MOBILE_PLAN.md` 第 4.3 节。
 4. 选图后立即复制进沙盒 `CACHE/qfspick_*`（iOS 的 file input 是临时文件）；草稿 / 收藏 / 自建风格同时镜像到 Capacitor Preferences，退出前落盘。

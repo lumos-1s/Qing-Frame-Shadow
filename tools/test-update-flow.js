@@ -173,8 +173,14 @@ function make(opts) {
     const rendererSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'js', 'app-export.js'), 'utf8');
     check(/updateFlow\.ensureReady\(\)/.test(mainSrc) && /await updater\.downloadUpdate\(\)/.test(mainSrc),
         'K1 下载前仍经过 ensureReady 守卫');
-    check(/await downloadViaMirror\(mirror\.value\);/.test(mainSrc), 'K2 镜像下载分支存在');
-    check(/push\('downloaded'/.test(mainSrc), 'K3 镜像下载完成会补发 downloaded 事件（横幅才能出「立即重启」）');
+    check(/await downloadUpdatePackage\(configured\)/.test(mainSrc)
+        && /await rankSources\(original, mirrors\)/.test(mainSrc)
+        && /await downloadVerified\(\{/.test(mainSrc),
+        'K2 多源下载分支存在（测速排序 + 校验下载 + 失败回退直连）');
+    check(/pushUpdater\('downloaded'/.test(mainSrc)
+        && /handleIpc\('pending-update'/.test(mainSrc)
+        && /readDownloadMeta\(\)/.test(mainSrc),
+        'K3 自定义下载完成会补发 downloaded 事件，且重启后能恢复已下载安装包');
     check(!/api\.startUpdateDownload\(\);/.test(rendererSrc), 'K4 渲染层不再裸调 startUpdateDownload（必须接住 Promise）');
     check(/please check update first/i.test(mainSrc) || /friendlyUpdateError/.test(mainSrc),
         'K5 主进程保留了可读错误映射');

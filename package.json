@@ -1,6 +1,6 @@
 {
   "name": "qingframe-web",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "本地照片加框工具：艺术边框、光影、文字 Logo、模板与多图拼贴（Electron + Canvas 2D）",
   "main": "src/main/index.js",
   "scripts": {
@@ -36,7 +36,7 @@
     "test:logosize": "node tools/run-electron.js tools/test-logo-size-limit.js",
     "test:logopack": "node tools/test-logo-pack.js",
     "test:resetall": "node tools/run-electron.js tools/test-reset-all.js",
-    "test:mobile": "node tools/test-mobile-exif-geo.js && node tools/run-electron.js tools/test-mobile-exif-ui.js && node tools/run-electron.js tools/test-mobile-export-size.js && node tools/run-electron.js tools/test-mobile-style-detail.js && node tools/run-electron.js tools/test-mobile-palette.js && node tools/run-electron.js tools/test-mobile-sign-lib.js && node tools/run-electron.js tools/test-mobile-cache-ui.js && node tools/run-electron.js tools/test-mobile-design.js && node tools/run-electron.js tools/test-mobile-gesture.js && node tools/run-electron.js tools/test-mobile-grade-switch.js && node tools/run-electron.js tools/test-color-binding.js && node tools/run-electron.js tools/test-color-schemes.js && node tools/run-electron.js tools/test-mobile-shell.js && node tools/run-electron.js tools/test-mobile-regress.js && node tools/run-electron.js tools/test-mobile-avatar.js && node tools/run-electron.js tools/test-mobile-details.js && node tools/run-electron.js tools/test-mobile-mine.js && node tools/run-electron.js tools/test-mobile-parity.js && node tools/run-electron.js tools/test-mobile-acr.js && node tools/run-electron.js tools/test-mobile-polish.js && node tools/run-electron.js tools/test-mobile-caps.js && node tools/run-electron.js tools/test-mobile-layers.js && node tools/run-electron.js tools/test-mobile-hardening.js",
+    "test:mobile": "node tools/test-mobile-exif-geo.js && node tools/run-electron.js tools/test-mobile-exif-ui.js && node tools/run-electron.js tools/test-mobile-export-size.js && node tools/run-electron.js tools/test-mobile-style-detail.js && node tools/run-electron.js tools/test-mobile-palette.js && node tools/run-electron.js tools/test-mobile-sign-lib.js && node tools/run-electron.js tools/test-mobile-cache-ui.js && node tools/run-electron.js tools/test-mobile-design.js && node tools/run-electron.js tools/test-mobile-gesture.js && node tools/run-electron.js tools/test-mobile-grade-switch.js && node tools/run-electron.js tools/test-color-binding.js && node tools/run-electron.js tools/test-color-schemes.js && node tools/run-electron.js tools/test-mobile-shell.js && node tools/run-electron.js tools/test-mobile-regress.js && node tools/run-electron.js tools/test-mobile-avatar.js && node tools/run-electron.js tools/test-mobile-details.js && node tools/run-electron.js tools/test-mobile-mine.js && node tools/run-electron.js tools/test-mobile-parity.js && node tools/run-electron.js tools/test-mobile-device-add.js && node tools/run-electron.js tools/test-mobile-acr.js && node tools/run-electron.js tools/test-mobile-polish.js && node tools/run-electron.js tools/test-mobile-caps.js && node tools/run-electron.js tools/test-mobile-layers.js && node tools/run-electron.js tools/test-mobile-hardening.js",
     "test:mobile:parity": "node tools/run-electron.js tools/test-mobile-parity.js",
     "test:mobile:layers": "node tools/run-electron.js tools/test-mobile-layers.js",
     "test:mobile:regress": "node tools/run-electron.js tools/test-mobile-regress.js",
@@ -56,6 +56,8 @@
     "mobile:apk": "npm run mobile:sync && npm run mobile:check && npm --prefix mobile run cap:sync && npm run check:bundles && powershell -ExecutionPolicy Bypass -File tools/build-mobile-apk.ps1",
     "mobile:icons": "node tools/run-electron.js tools/make-mobile-icons.js && node tools/run-electron.js tools/make-mobile-splash.js",
     "gen:mobile-devices": "node tools/build-mobile-devices.js",
+    "device:ingest": "node tools/device-ingest.js",
+    "device:sync:all": "npm run mobile:sync && node tools/check-mobile-bundles.js --sync && npm run mobile:check && npm run check:bundles",
     "mobile:sync": "node tools/build-mobile-devices.js && node tools/sync-mobile-engine.js",
     "mobile:check": "node tools/build-mobile-devices.js --check && node tools/sync-mobile-engine.js --check && node tools/check-mobile-version.js",
     "plugin:sync": "node tools/sync-plugin-presets.js",
@@ -165,7 +167,7 @@
     "test": "npm run check && npm run test:gui && npm run test:visual",
     "check": "node tools/run-script-chain.js check:chain",
     "test:chainrunner": "node tools/test-script-chain.js",
-    "check:chain": "npm run test:chainrunner && npm run lint && npm run mobile:check && npm run plugin:check && npm run check:bundles && npm run check:psversion && npm run test:ps:host && npm run frames:check && npm run check:contrast && npm run validate:presets && npm run check:readme && npm run check:brandlang && npm run check:caps && npm run check:marks && npm run test:frame && npm run test:ailayers && npm run test:photobrief && npm run test:framelint && npm run test:recipes && npm run test:aichannel && npm run test:aiimage && npm run test:zinecompiler && npm run test:zineimage && npm run test:colorspace && npm run test:localagent && npm run test:acp && npm run test:updatemirror && npm run test:mainio && npm run test:exifwrite && npm run test:focaleq && npm run test:syncadapt && npm run test:sharecode && npm run test:icons && npm run test:engine && npm run test:devicelayouts && npm run test:deviceux && npm run test:exportres && npm run test:devicematte && npm run test:device && npm run test:exportdir && npm run test:updatepolicy && npm run test:updateflow && npm run test:gradepresetstore && npm run test:rawview && npm run test:canvassyncnode && npm run test:styleparams && npm run test:desktoppolish && npm run test:stability && npm run test:colorqa",
+    "check:chain": "npm run test:chainrunner && npm run lint && npm run mobile:check && npm run plugin:check && npm run check:bundles && npm run check:psversion && npm run test:ps:host && npm run frames:check && npm run check:contrast && npm run validate:presets && npm run check:readme && npm run check:brandlang && npm run check:caps && npm run check:marks && npm run test:frame && npm run test:ailayers && npm run test:photobrief && npm run test:framelint && npm run test:recipes && npm run test:aichannel && npm run test:aiimage && npm run test:zinecompiler && npm run test:zineimage && npm run test:colorspace && npm run test:localagent && npm run test:acp && npm run test:updatemirror && npm run test:mainio && npm run test:exifwrite && npm run test:focaleq && npm run test:syncadapt && npm run test:sharecode && npm run test:icons && npm run test:engine && npm run test:devicelayouts && npm run test:deviceux && npm run test:exportres && npm run test:devicematte && npm run test:mattecore && npm run test:mattegreen && npm run test:devicemeta && npm run test:device && npm run test:exportdir && npm run test:updatepolicy && npm run test:updateflow && npm run test:gradepresetstore && npm run test:rawview && npm run test:canvassyncnode && npm run test:styleparams && npm run test:desktoppolish && npm run test:stability && npm run test:colorqa",
     "app:dir": "electron-builder --win --dir",
     "verify:dist": "node tools/verify-dist.js",
     "verify:pkg": "node tools/verify-dist.js --installers",
@@ -243,7 +245,10 @@
     "test:devicelayouts": "node tools/test-device-layouts.js",
     "test:deviceux": "node tools/test-device-ux.js",
     "test:exportres": "node tools/run-electron.js tools/test-export-resolution.js",
-    "test:devicematte": "node tools/run-electron.js tools/test-device-matte.js"
+    "test:devicematte": "node tools/run-electron.js tools/test-device-matte.js",
+    "test:mattecore": "node tools/test-matte-core.js",
+    "test:mattegreen": "node tools/test-matte-green.js",
+    "test:devicemeta": "node tools/test-device-meta.js"
   },
   "author": "Qingframe",
   "license": "MIT",

@@ -1085,6 +1085,15 @@ window.App = Object.assign(window.App || {}, {
         if (!api || !api.onUpdaterEvent) return;
         this._updater = { state: 'idle' };
         this._updaterOff = api.onUpdaterEvent((ev) => this._onUpdaterEvent(ev));
+        // 上次已经下好并校验过新安装包（重启/重试后）→ 直接显示「立即重启」，不再让用户重下
+        if (api.pendingUpdate) {
+            api.pendingUpdate().then((r) => {
+                if (!r || !r.ok) return;
+                if (this._updater && this._updater.state !== 'idle') return;
+                this._updateInfo = { version: r.version, releaseNotes: r.releaseNotes };
+                this._onUpdaterEvent({ type: 'downloaded', viaMirror: true });
+            }).catch(() => { /* 没有待安装更新就算了 */ });
+        }
         // 打包版主进程已延迟静默检查;这里再兜底一次,确保横幅就绪(仅 idle 时触发,防重复)
         setTimeout(() => {
             if (this._updater && this._updater.state === 'idle' && api.checkForUpdates) this.checkUpdates(true);
@@ -1152,7 +1161,7 @@ window.App = Object.assign(window.App || {}, {
             el.value = (p && p.updateMirror) || '';
             this._syncMirrorSelect(el.value);
             if (hint) {
-                hint.textContent = el.value ? '当前走镜像下载；校验值仍取自 GitHub 清单' : '当前直连 GitHub';
+                hint.textContent = el.value ? '当前优先走指定镜像；校验值仍取自 GitHub 清单' : '自动选源：下载前测速镜像与 GitHub，择优下载并校验';
                 hint.className = 'about-status about-mirror-hint';
             }
         } catch (_) { /* 读不到 prefs 就当直连 */ }
@@ -1170,7 +1179,7 @@ window.App = Object.assign(window.App || {}, {
             // 主进程可能做归一化(去空格/补尾斜杠等)，r.mirror 未必等于刚提交的值，
             // 所以按返回值重设输入框并回同步下拉，避免下拉停在「自定义」而值其实命中预设。
             this._syncMirrorSelect(el.value);
-            hint.textContent = r.mirror ? '已保存：下次下载走该镜像（校验值仍取自 GitHub）' : '已清空：恢复 GitHub 直连';
+            hint.textContent = r.mirror ? '已保存：下次下载优先走该镜像（校验值仍取自 GitHub）' : '已清空：恢复自动选源（镜像测速 + GitHub 兜底）';
             hint.className = 'about-status about-mirror-hint ok';
         } else {
             hint.textContent = '保存失败：' + ((r && r.error) || '未知错误');

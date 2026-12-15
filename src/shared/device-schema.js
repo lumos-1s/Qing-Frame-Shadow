@@ -59,13 +59,20 @@
         // 口袋云台 / 运动相机：大疆 Osmo Pocket、Action，Insta360，GoPro HERO。
         // 这类机器没有画幅概念，「Vlog」是它们唯一说得通的归类。
         [/OSMO|POCKET\s?[0-9]|ACTION\s?[2-9]|INSTA360|GO\s?PRO|HERO\s?[0-9]/i, 'Vlog'],
-        [/ILCE-6\d{3}|A6\d{3}|X-E\d|X-T\d|X100|X-Pro|X-H\d|Z\s?30|Z\s?50|Zfc|R50|R10|D3\d{3}|D5\d{3}|D7\d{3}/i, 'APS-C'],
-        [/A7|A9|A1(?![0-9])|Z[6789]\b|EOS\s?R[56]\b|D8\d{2}|ILCE-7|ILCE-9/i, '全画幅'],
-        // 松下 L 卡口全画幅：S1/S1R/S1H/S5/S5M2/S5II/S9。
-        // 尾部负向断言是关键——否则「S120」「X-S10」这类紧凑机/APS-C 会被误吞。
-        [/S\s?[159](?:M2|M2E|II|R|H)?(?![0-9A-Za-z])/i, '全画幅'],
+        // X100 要带前界：索尼「DSC-RX100M7」里也藏着 X100，没后视会被误判成富士的 APS-C。
+        [/ILCE-6\d{3}|A6\d{3}|X-E\d|X-T\d|(?<![A-Za-z])X100|X-Pro|X-H\d|Z\s?30|Z\s?50|Zfc|R50|R10|R100|D3\d{3}|D5\d{3}|D7\d{3}/i, 'APS-C'],
+        // RX1/RX1R 是索尼全画幅固定镜头机，和 1 英寸的 RX100/RX10 只差一个字符；
+        // (?!0) 保证 RX100/RX10 不会被这条吞掉，仍归下面的卡片机。
+        [/A7|A9|A1(?![0-9])|RX1(?![0-9])|Z[6789]\b|EOS\s?R[56]\b|D8\d{2}|ILCE-7|ILCE-9/i, '全画幅'],
+        // 松下 L 卡口全画幅：S1/S1R/S1H/S5/S5M2/S5M2X/S5II/S5IIX/S9，
+        // 以及二代 S1：S1M2 / S1M2E / S1RM2（S1R II / S1R2）。
+        // 尾部负向断言的关键——否则「S120」「X-S10」这类紧凑机/APS-C 会被误吞。
+        // 带后缀的写法要排在短写法前面（M2X 先于 M2、IIX 先于 II），否则会先吞到一半再被断言拒掉。
+        [/S\s?[159](?:M2X|M2ES|M2E|M2|IIX|RII|II|RM2|R2|R|H)?(?![0-9A-Za-z])/i, '全画幅'],
         [/E-M\d|E-P\d|PEN|OM-1|GH\d|M43/i, 'M43'],
-        [/DSC|IXUS|COOLPIX|FINEPIX|POWERSHOT|CYBERSHOT/i, '卡片']
+        // 卡片机：索尼 RX100/RX10 系列（1 英寸）没有 DSC 前缀时也要认出来；
+        // RX1 是全画幅固定镜头机，不在此列，靠 (?!0) 挡掉。
+        [/DSC|IXUS|COOLPIX|FINEPIX|POWERSHOT|CYBERSHOT|RX100|RX10(?![0-9])/i, '卡片']
     ];
     const CATEGORIES = ['中画幅', '全画幅', 'APS-C', 'Vlog', 'M43', '卡片', '其他'];
 
@@ -154,8 +161,10 @@
         return '其他';
     }
 
-    // 别名：去空、去重、最多 8 条。EXIF 里索尼写 ILCE-6400、机型名却是 SONY A6400，
+    // 别名：去空、去重、最多 16 条。EXIF 里索尼写 ILCE-6400、机型名却是 SONY A6400，
     // 没有这层映射就永远匹配不上。
+    // 上限从 8 提到 16：尼康 Z6II 的 NIKON Z6_2 曾因排在第 10 位被静默丢掉，
+    // 导致 EXIF 匹配不上又不报任何错。16 能容纳一机型的常见写法全集。
     function normalizeAliases(value) {
         if (!Array.isArray(value)) return [];
         const seen = new Set();
@@ -165,8 +174,42 @@
             if (!s || seen.has(s)) continue;
             seen.add(s);
             out.push(s);
-            if (out.length >= 8) break;
+            if (out.length >= 16) break;
         }
+        return out;
+    }
+
+    // 名字为空时的兜底。只在「显式字段」这条路上用得到（列表标题取 name，取不到才用它）。
+    const FALLBACK_NAME = '我的机型';
+
+    // 改名前后的元数据交接：brand / model / category 里，只有「手写的」才保留，
+    // 「按旧名字推断出来的」必须让新名字重算。
+    //
+    // 为什么需要：normalizeDevice 的优先级是「显式字段 > 按名字推断」，这对内置机型是对的
+    // （它们的 model 是手写的 A6400 / ILCE-7M4 这种）。但机型名是可以改的，而早先保存时名字
+    // 允许为空、静默落成「我的机型」——一旦写进 JSON，model 就被钉死在「我的机型」上。
+    // 之后用户在「重框屏幕」里改成真名：templateName 变了，model 还是「我的机型」；
+    // 列表里的标题取的是 model（`d.model || d.name`），于是卡片标题写着 CANON R6 II、
+    // 左边列表却仍是「我的机型」——用户看到的就是「我的命名没生效」。
+    //
+    // 判据：与「旧名字的推断结果」完全一致 = 派生值，删掉让新名字重算；不一致 = 手写的，原样保留。
+    // 名字没变时重算结果相同，所以这条规则对既有内置机型是零影响（tools/test-device-meta.js 有校验）。
+    // 另外「我的机型」「其他」这两个值本身就等于「没填」，一律按派生处理，否则一旦写进去就再也改不掉。
+    function mergeDeviceMeta(base, name, id) {
+        const b = base && typeof base === 'object' ? base : {};
+        const key = str(id);
+        const oldName = str(b.templateName) || key;
+        const nextName = str(name) || oldName;
+        const meta = inferDeviceMeta(oldName, key);
+        const cat = inferCategory(oldName, key);
+        const derived = (v, inferred) => {
+            const s = str(v);
+            return !s || s === inferred || s === FALLBACK_NAME || s === '其他';
+        };
+        const out = Object.assign({}, b, { templateName: nextName });
+        if (derived(b.brand, meta.brand)) delete out.brand;
+        if (derived(b.model, meta.model)) delete out.model;
+        if (derived(b.category, cat)) delete out.category;
         return out;
     }
 
@@ -177,11 +220,15 @@
         const key = str(id);
         const name = str(t.templateName) || key;
         const meta = inferDeviceMeta(name, key);
+        // 「我的机型」不是型号，是「保存时名字空着」的兜底。它一旦写进 JSON，就会因为
+        // 「显式字段优先」把真型号永久盖住（列表标题取的正是 model），所以这里当成没填：
+        // 老条目不用等用户手动重命名，读到就能恢复成按名字推断的型号。
+        const declaredModel = str(t.model);
         return {
             id: key,
             name,
             brand: str(t.brand) || meta.brand,
-            model: str(t.model) || meta.model,
+            model: declaredModel && declaredModel !== FALLBACK_NAME ? declaredModel : meta.model,
             category: str(t.category) || inferCategory(name, key),
             color: str(t.color),
             group: str(t.group) || key,
@@ -261,7 +308,7 @@
 
     return {
         inferDeviceMeta, cleanName, findBrand, guessBrand, tidyModel,
-        inferCategory, normalizeAliases, normalizeDevice, matchDeviceByExif,
-        BRANDS, MODEL_HINTS, CATEGORIES, CATEGORY_HINTS
+        inferCategory, normalizeAliases, normalizeDevice, mergeDeviceMeta,
+        matchDeviceByExif, BRANDS, MODEL_HINTS, CATEGORIES, CATEGORY_HINTS, FALLBACK_NAME
     };
 });

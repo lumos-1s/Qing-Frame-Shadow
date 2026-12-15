@@ -109,6 +109,8 @@ contextBridge.exposeInMainWorld('qingframe', {
     openStickerImage: () => ipcRenderer.invoke('open-sticker-image'),
     listDevices: () => ipcRenderer.invoke('list-devices'),
     saveDevice: (payload) => ipcRenderer.invoke('save-device', payload),
+    // 只改名字（不重传素材、不重挖屏幕）
+    renameDevice: (payload) => ipcRenderer.invoke('rename-device', payload),
     deleteDevice: (id) => ipcRenderer.invoke('delete-device', id),
     restoreDevices: () => ipcRenderer.invoke('restore-devices'),
     promoteDevice: (id) => ipcRenderer.invoke('promote-device', id),
@@ -130,6 +132,7 @@ contextBridge.exposeInMainWorld('qingframe', {
     copyImage: (dataUrl) => ipcRenderer.invoke('copy-image', dataUrl),
     saveDiagnosticsFile: (text) => ipcRenderer.invoke('save-diagnostics', text),
     checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+    pendingUpdate: () => ipcRenderer.invoke('pending-update'),
     startUpdateDownload: () => ipcRenderer.invoke('start-update-download'),
     quitAndInstall: () => ipcRenderer.invoke('quit-and-install'),
     onUpdaterEvent: (cb) => {

@@ -2,6 +2,20 @@
  "templateName": "SONY A6400（我的）",
  "templateTag": "机型",
  "canvasRatio": "2:3",
+ "brand": "SONY",
+ "model": "A6400",
+ "color": "black",
+ "group": "sony-a6400-2",
+ "body": "sony-a6400-2",
+ "category": "APS-C",
+ "aliases": [
+  "A6400",
+  "ILCE-6400",
+  "ILCE6400",
+  "SONY A6400",
+  "索尼 A6400",
+  "Alpha 6400"
+ ],
  "layers": [
   {
    "type": "rect",

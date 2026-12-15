@@ -1,0 +1,109 @@
+{
+ "templateName": "机型卡片 · LUMIX S1R II",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "PANASONIC",
+ "model": "S1R II",
+ "color": "black",
+ "group": "panasonic-s1rm2",
+ "body": "panasonic-s1m2",
+ "category": "全画幅",
+ "aliases": [
+  "S1R II",
+  "S1RII",
+  "S1RM2",
+  "DC-S1RM2",
+  "S1R2",
+  "LUMIX S1R II",
+  "LUMIX S1RM2",
+  "松下 S1R II"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2071,
+   "text": "LUMIX S1R II",
+   "size": 0.022,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.86,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.2351,
+   "x2": 0.78,
+   "y2": 0.2351,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "x": 0.2301,
+   "y": 0.5062,
+   "w": 0.3722,
+   "h": 0.1652,
+   "radius": 0.003,
+   "fit": "cover",
+   "type": "photo"
+  },
+  {
+   "x": 0.2301,
+   "y": 0.5062,
+   "w": 0.3722,
+   "h": 0.1652,
+   "radius": 0.003,
+   "fill": "#000000",
+   "fillOpacity": 0.12,
+   "type": "rect"
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/panasonic-s1m2.png",
+   "x": 0.1,
+   "y": 0.2941,
+   "w": 0.8,
+   "h": 0.3986
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.7831,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.8111,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ]
+}

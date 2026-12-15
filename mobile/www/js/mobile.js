@@ -12,6 +12,7 @@
         tab: 'style', editSub: 'border', selectedElement: '', editingText: null,
         selectedLayers: [], layerMulti: false, snapLines: null,
         deviceQuery: '', deviceBrand: '全部', deviceLayout: 'stack', deviceStackStyle: 'split', devicePrev: null,
+        deviceDel: '',
         wbPick: false, gradeClip: null,
         filter: '全部', topic: '全部', activeSlot: 0, importing: false, exporting: false,
         query: '', favOnly: false, pendingDel: -1, panelScroll: {},
@@ -45,6 +46,15 @@
             } else { try { localStorage.removeItem(k); } catch (_) {} }
         }
     };
+
+    // ── 自建机型：内置库在 window.QF_DEVICES（构建期生成），自建机型存本机。
+    // 大图不塞进每个模板：模板里的 image.src 用 qfmdev:<id> 占位，
+    // 渲染前由 resolveDeviceTemplate 换成 assets 里的 data URL，草稿/撤销只存占位符。
+    const CUSTOM_DEVICES_KEY = 'qfm_custom_devices';
+    const CUSTOM_DEVICES_MAX = 8;
+    const customDeviceAssets = Object.create(null);
+    const builtInDevices = Array.isArray(window.QF_DEVICES) ? window.QF_DEVICES.slice() : [];
+    let customDevices = [];
 
     // 非当前照片只留 160×160 缩略图；封面缓存和调色逐像素缓存是内存大头，切走就删。
     function trimPhotoCaches(list) {
@@ -2237,8 +2247,36 @@
             obj[key] = min == null ? v : Math.max(min, v);
         }
     }
+    // 自建机型的机身图是一份大 data URL，只存在 customDeviceAssets 里；
+    // 模板/草稿里是 qfmdev:<id>。所有渲染入口都经过 renderTemplate，在这里解析，
+    // 导出、批量导出、封面与小图就都能拿到真实图，不用各自记得补一遍。
+    function resolveDeviceSrc(src) {
+        if (typeof src !== 'string' || src.indexOf('qfmdev:') !== 0) return src;
+        return customDeviceAssets[src.slice(7)] || src;
+    }
+    function resolveDeviceTemplate(tpl) {
+        if (!tpl) return tpl;
+        const key = Array.isArray(tpl.layers) ? 'layers'
+            : (Array.isArray(tpl.aiLayers) ? 'aiLayers' : '');
+        if (!key) return tpl;
+        const layers = tpl[key];
+        let hit = false;
+        const out = layers.map((l) => {
+            if (!l || l.type !== 'image') return l;
+            const next = resolveDeviceSrc(l.src);
+            if (next === l.src) return l;
+            hit = true;
+            return Object.assign({}, l, { src: next });
+        });
+        if (!hit) return tpl;
+        const copy = Object.assign({}, tpl);
+        copy[key] = out;
+        return copy;
+    }
+
     function renderTemplate(tpl, im) {
         if (!tpl) return tpl;
+        tpl = resolveDeviceTemplate(tpl);
         const k = proxyRatio(im);
         if (!(k > 0) || k >= 0.999) return tpl;
         const out = Object.assign({}, tpl);
@@ -5296,6 +5334,147 @@
         const hit = list.find((b) => b && b.brand === brand);
         return hit && hit.words && hit.words.length ? hit.words[hit.words.length - 1] : brand;
     }
+    // 自建机型排在内置库前面，新加的那台一眼能看到；数量很少，不必分组。
+    function refreshDeviceList() {
+        window.QF_DEVICES = customDevices.concat(builtInDevices);
+    }
+    function customDevicesPayload() {
+        const list = customDevices.map((d) => ({
+            id: d.id, name: d.name, brand: d.brand, model: d.model,
+            category: d.category, size: d.size, aliases: d.aliases,
+            thumb: d.thumb, template: d.template
+        }));
+        const assets = {};
+        for (const d of customDevices) assets[d.id] = customDeviceAssets[d.id] || '';
+        return JSON.stringify({ v: 1, list, assets });
+    }
+    // 先写 localStorage 才能知道有没有超配额（Store 会吞掉异常）；
+    // 成功后再镜像到原生 Preferences，iOS 清 localStorage 时还能恢复。
+    function saveCustomDevices() {
+        let json = '';
+        try { json = customDevicesPayload(); }
+        catch (_) { hint('自建机型保存失败：数据读不出来'); return false; }
+        try { localStorage.setItem(CUSTOM_DEVICES_KEY, json); }
+        catch (_) {
+            hint('本机存储不足：换一张小一点的机身图，或先删掉几台自建机型', 4600);
+            return false;
+        }
+        if (window.qfsNative && typeof window.qfsNative.persistLocal === 'function') {
+            try { window.qfsNative.persistLocal(CUSTOM_DEVICES_KEY, json); } catch (_) {}
+        }
+        return true;
+    }
+    function loadCustomDevices() {
+        let data = null;
+        try { data = JSON.parse(Store.get(CUSTOM_DEVICES_KEY, '') || 'null'); }
+        catch (_) { data = null; }
+        if (!data || !Array.isArray(data.list)) return;
+        const assets = data.assets && typeof data.assets === 'object' ? data.assets : {};
+        const seen = new Set();
+        for (const rec of data.list) {
+            const id = String((rec && rec.id) || '');
+            const asset = String(assets[id] || '');
+            if (!/^custom-[a-z0-9]+$/i.test(id) || seen.has(id) || !asset) continue;
+            const tpl = rec.template;
+            if (!tpl || !Array.isArray(tpl.layers)) continue;
+            seen.add(id);
+            customDeviceAssets[id] = asset;
+            const d = {
+                id,
+                name: String(rec.name || '我的机型'),
+                brand: String(rec.brand || '其他'),
+                model: String(rec.model || rec.name || ''),
+                color: '',
+                category: String(rec.category || '自定义'),
+                group: id,
+                body: id,
+                aliases: Array.isArray(rec.aliases) ? rec.aliases.slice() : [String(rec.name || '')],
+                size: rec.size && Number(rec.size.w) > 0 && Number(rec.size.h) > 0
+                    ? { w: Number(rec.size.w), h: Number(rec.size.h) }
+                    : { w: 1, h: 1 },
+                thumb: String(rec.thumb || ''),
+                custom: true,
+                template: tpl
+            };
+            // 只存经典模板；上下拼/左右拼按和内置机型同一套编译器现场补
+            if (window.QfsDeviceLayouts && typeof window.QfsDeviceLayouts.attachLayouts === 'function') {
+                window.QfsDeviceLayouts.attachLayouts([d], []);
+            }
+            customDevices.push(d);
+        }
+        refreshDeviceList();
+    }
+    function addCustomDevice(rec) {
+        const id = rec && rec.id;
+        if (!id || !rec.template || !Array.isArray(rec.template.layers)) return false;
+        if (customDevices.length >= CUSTOM_DEVICES_MAX) {
+            hint(`本机最多保存 ${CUSTOM_DEVICES_MAX} 台自建机型，先长按删掉一台`, 4200);
+            return false;
+        }
+        if (customDevices.some((d) => d.id === id)) return false;
+        const S = window.QfsDeviceSchema;
+        const meta = (S && typeof S.normalizeDevice === 'function')
+            ? S.normalizeDevice({ templateName: rec.name, category: '自定义' }, id, { custom: true })
+            : { id, name: rec.name, brand: '其他', model: rec.name, category: '自定义', aliases: [] };
+        const d = Object.assign({}, meta, {
+            id,
+            name: String(rec.name || meta.name || '我的机型'),
+            brand: String(meta.brand || '其他'),
+            model: String(meta.model || rec.name || ''),
+            category: '自定义',
+            group: id,
+            body: id,
+            aliases: (Array.isArray(meta.aliases) && meta.aliases.length ? meta.aliases : [rec.name])
+                .filter(Boolean),
+            size: rec.size,
+            thumb: String(rec.thumb || ''),
+            custom: true,
+            template: rec.template
+        });
+        if (window.QfsDeviceLayouts && typeof window.QfsDeviceLayouts.attachLayouts === 'function') {
+            window.QfsDeviceLayouts.attachLayouts([d], []);
+        }
+        customDevices.unshift(d);
+        customDeviceAssets[id] = String(rec.asset || '');
+        refreshDeviceList();
+        if (!saveCustomDevices()) {
+            customDevices = customDevices.filter((x) => x.id !== id);
+            delete customDeviceAssets[id];
+            refreshDeviceList();
+            return false;
+        }
+        return true;
+    }
+    function deleteCustomDevice(id) {
+        const d = customDevices.find((x) => x.id === id);
+        if (!d) return;
+        customDevices = customDevices.filter((x) => x.id !== id);
+        delete customDeviceAssets[id];
+        refreshDeviceList();
+        saveCustomDevices();
+        if (state.template && state.template.device && state.template.device.id === id) clearDevice();
+        if (state.tab === 'edit') render('edit');
+        hint(`已删除自建机型「${deviceName(d)}」`);
+    }
+    // 长按先「上膛」，3 秒内再点一下才删；误触只多一个红框，不会丢机型。
+    let deviceDelTimer = 0;
+    function disarmCustomDeviceDelete() {
+        clearTimeout(deviceDelTimer);
+        state.deviceDel = '';
+        panel.querySelectorAll('.device-card.armed').forEach((el) => el.classList.remove('armed'));
+    }
+    function armCustomDeviceDelete(id) {
+        clearTimeout(deviceDelTimer);
+        state.deviceDel = id;
+        panel.querySelectorAll('.device-card[data-custom="1"]').forEach((el) => {
+            el.classList.toggle('armed', el.dataset.device === id);
+        });
+        hint('再点一下这张卡删除自建机型（3 秒内有效）', 3000);
+        deviceDelTimer = setTimeout(() => {
+            if (state.deviceDel === id) disarmCustomDeviceDelete();
+        }, 3000);
+    }
+    loadCustomDevices();
     function currentDevice() {
         const id = state.template && state.template.device && state.template.device.id;
         return id ? deviceList().find((d) => d.id === id) || null : null;
@@ -5460,11 +5639,12 @@
         const cards = list.map((d) => {
             const name = deviceName(d);
             const active = cur && cur.id === d.id;
+            const mine = !!d.custom;
             const search = `${name} ${d.brand || ''} ${deviceBrandLabel(d.brand)} ${d.model || ''} ${d.category || ''}`.toLowerCase();
-            return `<button type="button" class="device-card${active ? ' active' : ''}" data-device="${esc(d.id)}"
-                data-brand="${esc(d.brand || '')}" data-search="${esc(search)}">
+            return `<button type="button" class="device-card${active ? ' active' : ''}${mine ? ' custom' : ''}${state.deviceDel === d.id ? ' armed' : ''}" data-device="${esc(d.id)}"
+                data-brand="${esc(d.brand || '')}" data-search="${esc(search)}" data-custom="${mine ? '1' : ''}">
                 <span class="device-thumb"><img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async"></span>
-                <span class="device-name">${esc(name)}</span>
+                <span class="device-name">${esc(name)}${mine ? '<em class="device-mine">自建</em>' : ''}</span>
                 <span class="device-meta">${esc([deviceBrandLabel(d.brand), d.category].filter(Boolean).join(' · '))}</span>
             </button>`;
         }).join('');
@@ -5473,9 +5653,13 @@
                 <label class="style-search device-search"><input id="deviceQuery" type="search" placeholder="搜品牌或型号" aria-label="搜索机型" spellcheck="false" autocomplete="off" value="${esc(state.deviceQuery)}"></label>
                 <button id="btnDeviceAuto" class="mini-act" type="button" title="按照片 EXIF 的厂商 / 型号挑一台">按 EXIF 识别</button>
             </div>
+            <div class="device-add-row">
+                <button id="btnDeviceAdd" class="device-add-btn" type="button">＋ 添加机型</button>
+                <span>白底图最好 · 点三个角框住屏幕</span>
+            </div>
             <div class="chips device-brands" id="deviceBrands">${brandChips}</div>
             <div class="style-head"><h2>机型库</h2><span class="style-count" id="deviceCount">${list.length} 台</span></div>
-            <p class="panel-note">选一台相机，照片会装进机身屏幕；机身与照片都在本机处理。</p>
+            <p class="panel-note">选一台相机，照片会装进机身屏幕；机身与照片都在本机处理。自建机型长按卡片可删除。</p>
             ${list.length ? '' : '<p class="panel-note">机型库没有加载成功，重新打开应用试试。</p>'}
             <div class="device-grid" id="deviceList">${cards}</div>`;
     }
@@ -5568,6 +5752,298 @@
         applyPlainStyle();
         if (state.tab === 'edit') render('edit');
     }
+
+    // ── 添加机型：选白底机身图 → 点屏幕三个角 → 抠底、挖洞、存本机 ─────
+    // 机位选择与桌面 app-device-panel.js 一致：三个点取外接框，框夹进机身轮廓；
+    // 差别只在输入方式（手机是手指点/拖）和持久化（手机没有安装目录，写 localStorage）。
+    const daSheet = document.getElementById('deviceAddSheet');
+    const daStage = document.getElementById('daStage');
+    const daCanvas = document.getElementById('daCanvas');
+    const daStat = document.getElementById('daStat');
+    const daTip = document.getElementById('daTip');
+    const daName = document.getElementById('daName');
+    const daPickBtn = document.getElementById('daPickImg');
+    const daSaveBtn = document.getElementById('daSave');
+    const da = { img: null, pts: [], drag: -1, s: 1, busy: false };
+
+    function daIsOpen() { return !!(daSheet && !daSheet.hidden); }
+    function daDefaultTip() {
+        return '选一张白底（或纯色底）机身图，机身背景会自动抠掉。';
+    }
+    function daReset() {
+        da.img = null;
+        da.pts = [];
+        da.drag = -1;
+        da.s = 1;
+        da.busy = false;
+        if (daName) daName.value = '';
+        if (daStat) daStat.textContent = '还没有选图';
+        if (daTip) daTip.textContent = daDefaultTip();
+        if (daSaveBtn) {
+            daSaveBtn.disabled = true;
+            daSaveBtn.textContent = '保存机型';
+        }
+        const daUndoBtn = document.getElementById('daUndo');
+        if (daUndoBtn) daUndoBtn.disabled = true;
+        const daAgain = document.getElementById('daPickAgain');
+        if (daAgain) daAgain.hidden = true;
+        if (daCanvas) {
+            daCanvas.hidden = true;
+            daCanvas.width = 10;
+            daCanvas.height = 10;
+        }
+        if (daPickBtn) {
+            daPickBtn.hidden = false;
+            daPickBtn.textContent = '选择机身图';
+        }
+    }
+    function daFit() {
+        if (!da.img) return;
+        const iw = da.img.naturalWidth || da.img.width || 0;
+        const ih = da.img.naturalHeight || da.img.height || 0;
+        if (!iw || !ih) return;
+        const box = daStage ? daStage.getBoundingClientRect() : { width: 360, height: 260 };
+        const maxW = Math.max(160, box.width - 18);
+        const maxH = Math.max(150, box.height - 18);
+        const s = Math.min(maxW / iw, maxH / ih, 1);
+        da.s = s;
+        daCanvas.width = Math.max(1, Math.round(iw * s));
+        daCanvas.height = Math.max(1, Math.round(ih * s));
+        daCanvas.hidden = false;
+        if (daPickBtn) daPickBtn.hidden = true;
+        const daAgain = document.getElementById('daPickAgain');
+        if (daAgain) daAgain.hidden = false;
+        daPaint();
+    }
+    function daBox() {
+        if (da.pts.length < 3) return null;
+        const xs = da.pts.map((p) => p.x), ys = da.pts.map((p) => p.y);
+        const x = Math.min.apply(null, xs), y = Math.min.apply(null, ys);
+        return { x, y, w: Math.max.apply(null, xs) - x, h: Math.max.apply(null, ys) - y };
+    }
+    function daPaint() {
+        if (!daCanvas || !da.img) return;
+        const g = daCanvas.getContext('2d');
+        const s = da.s;
+        const iw = da.img.naturalWidth || da.img.width;
+        const ih = da.img.naturalHeight || da.img.height;
+        g.clearRect(0, 0, daCanvas.width, daCanvas.height);
+        g.fillStyle = '#070605';
+        g.fillRect(0, 0, daCanvas.width, daCanvas.height);
+        g.drawImage(da.img, 0, 0, iw * s, ih * s);
+        const b = daBox();
+        if (b) {
+            g.save();
+            g.strokeStyle = '#E9A857';
+            g.lineWidth = 2;
+            g.strokeRect(b.x * s + .5, b.y * s + .5, b.w * s, b.h * s);
+            g.globalAlpha = .14;
+            g.fillStyle = '#E9A857';
+            g.fillRect(b.x * s, b.y * s, b.w * s, b.h * s);
+            g.globalAlpha = 1;
+            da.pts.forEach((p, i) => {
+                g.beginPath();
+                g.arc(p.x * s, p.y * s, 9, 0, Math.PI * 2);
+                g.fillStyle = '#E9A857';
+                g.fill();
+                g.fillStyle = '#0B0A09';
+                g.font = '600 12px ui-monospace, monospace';
+                g.textAlign = 'center';
+                g.textBaseline = 'middle';
+                g.fillText(String(i + 1), p.x * s, p.y * s + .5);
+            });
+            g.restore();
+        }
+        const n = da.pts.length;
+        if (daStat) {
+            daStat.textContent = !da.img ? '还没有选图'
+                : n < 3 ? `再点 ${3 - n} 个角（屏幕任意三个角即可）`
+                    : `屏幕 ${Math.round(b.w)}×${Math.round(b.h)} · 拖圆点可微调`;
+        }
+        if (daSaveBtn) daSaveBtn.disabled = !(da.img && n === 3 && !da.busy);
+        const daUndoBtn = document.getElementById('daUndo');
+        if (daUndoBtn) daUndoBtn.disabled = !(da.img && n > 0 && !da.busy);
+        if (daTip && da.img) {
+            daTip.textContent = '点屏幕的任意三个角；框小一点会露边，大一点会被机身轮廓裁齐。';
+        }
+    }
+    function daPoint(e) {
+        const r = daCanvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * (daCanvas.width / Math.max(1, r.width));
+        const y = (e.clientY - r.top) * (daCanvas.height / Math.max(1, r.height));
+        return { x: x / da.s, y: y / da.s };
+    }
+    async function pickBodyImage() {
+        if (da.busy) return;
+        const api = window.qfsNative;
+        if (!api || typeof api.pickImages !== 'function') { hint('当前环境不支持选择图片'); return; }
+        let list = [];
+        try { list = await api.pickImages(); }
+        catch (e) {
+            hint('选择图片失败：' + String((e && e.message) || e));
+            return;
+        }
+        const f = Array.isArray(list) ? list[0] : null;
+        if (!f || !f.el) {
+            if (list && list.length) hint('这张图读不出来，换一张 PNG / JPG 再试');
+            return;
+        }
+        if (!(f.el.naturalWidth || f.el.width)) {
+            hint('这张图读不出来，换一张 PNG / JPG 再试');
+            return;
+        }
+        if (list.length > 1) hint('添加机型只用第一张图');
+        // 机身图会转成 WebP 存进本机库，选图时落进 CACHE 的原件不再需要，顺手清掉。
+        const stashed = f.file && f.file.__qfsStored;
+        if (stashed && window.qfsNative && typeof window.qfsNative.removeStashed === 'function') {
+            window.qfsNative.removeStashed(stashed);
+        }
+        da.img = f.el;
+        da.pts = [];
+        da.drag = -1;
+        if (daName && !daName.value.trim()) {
+            const guess = String(f.name || '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
+            if (guess) daName.value = guess.slice(0, 30);
+        }
+        daFit();
+    }
+    function openDeviceAdd() {
+        if (!daSheet) { hint('添加机型面板未就绪'); return; }
+        if (customDevices.length >= CUSTOM_DEVICES_MAX) {
+            hint(`本机最多保存 ${CUSTOM_DEVICES_MAX} 台自建机型，先长按删掉一台`, 4200);
+            return;
+        }
+        daReset();
+        daSheet.hidden = false;
+        // 弹层刚显示时尺寸还是 0，等一帧再按实际 stage 大小铺画布
+        requestAnimationFrame(() => { if (daIsOpen()) daFit(); });
+    }
+    function closeDeviceAdd() {
+        if (!daSheet) return;
+        // 正在抠底时关掉弹层会丢掉这次生成；等「保存机型」跑完再关。
+        if (da.busy) return;
+        daSheet.hidden = true;
+        daReset();
+    }
+    async function saveDeviceFromSheet() {
+        if (da.busy) return;
+        if (!da.img) { hint('先选一张机身图'); return; }
+        if (da.pts.length < 3) { hint('还差角：点一下屏幕的另外几个角'); return; }
+        const name = String(daName && daName.value || '').trim();
+        if (!name) { hint('先给机型起个名字，如 NIKON Z6 III'); if (daName) daName.focus(); return; }
+        if (!window.QF_DeviceBuilder || typeof window.QF_DeviceBuilder.build !== 'function') {
+            hint('机型生成器未就绪，重新打开应用试试');
+            return;
+        }
+        if (customDevices.length >= CUSTOM_DEVICES_MAX) {
+            hint(`本机最多保存 ${CUSTOM_DEVICES_MAX} 台自建机型，先长按删掉一台`, 4200);
+            return;
+        }
+        da.busy = true;
+        daSaveBtn.disabled = true;
+        daSaveBtn.textContent = '处理中…';
+        // 先让「处理中」落到屏幕上，再跑抠底（1600px 图要几十到几百毫秒）
+        await new Promise((r) => setTimeout(r, 40));
+        let built = null;
+        try {
+            built = window.QF_DeviceBuilder.build({ image: da.img, pts: da.pts, name });
+        } catch (e) {
+            console.warn('[mobile] device build failed', e);
+        }
+        if (!built || !built.asset) {
+            da.busy = false;
+            daSaveBtn.textContent = '保存机型';
+            daPaint();
+            hint('生成失败：屏幕框太小或图片读不出来；换一张白底图再试', 4600);
+            return;
+        }
+        const id = 'custom-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+        const token = 'qfmdev:' + id;
+        const template = {
+            templateName: name,
+            templateTag: '机型',
+            canvasRatio: '2:3',
+            layers: built.layers.map((l) => (l && l.type === 'image'
+                ? Object.assign({}, l, { src: token }) : l))
+        };
+        const ok = addCustomDevice({
+            id, name, asset: built.asset, thumb: built.thumb,
+            size: built.size, template
+        });
+        da.busy = false;
+        daSaveBtn.textContent = '保存机型';
+        if (!ok) { daSaveBtn.disabled = false; daPaint(); return; }
+        closeDeviceAdd();
+        applyDevice(id);
+        hint(`已添加机型「${name}」 · 长按机型卡可删除`, 3800);
+    }
+
+    if (daSheet) {
+        daSheet.addEventListener('click', (e) => {
+            const t = e.target;
+            if (t.closest('[data-device-add-close]') || t.id === 'daClose') closeDeviceAdd();
+        });
+        const pick = document.getElementById('daPickImg');
+        if (pick) pick.addEventListener('click', pickBodyImage);
+        const again = document.getElementById('daPickAgain');
+        if (again) again.addEventListener('click', pickBodyImage);
+        const undo = document.getElementById('daUndo');
+        if (undo) undo.addEventListener('click', () => {
+            if (!da.pts.length) return;
+            da.pts.pop();
+            daPaint();
+            haptic(4);
+        });
+        if (daSaveBtn) daSaveBtn.addEventListener('click', saveDeviceFromSheet);
+        if (daCanvas) {
+            daCanvas.addEventListener('pointerdown', (e) => {
+                if (!da.img || da.busy) return;
+                e.preventDefault();
+                const p = daPoint(e);
+                const r = daCanvas.getBoundingClientRect();
+                const cssScale = r.width / Math.max(1, daCanvas.width);
+                const hit = 24 / (da.s * Math.max(.2, cssScale));
+                const gi = da.pts.findIndex((q) => Math.hypot(q.x - p.x, q.y - p.y) <= hit);
+                if (gi >= 0) {
+                    da.drag = gi;
+                    try { daCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+                    return;
+                }
+                if (da.pts.length >= 3) return;
+                const iw = da.img.naturalWidth || da.img.width;
+                const ih = da.img.naturalHeight || da.img.height;
+                if (p.x < 0 || p.y < 0 || p.x > iw || p.y > ih) return;
+                da.pts.push(p);
+                haptic(4);
+                daPaint();
+            });
+            daCanvas.addEventListener('pointermove', (e) => {
+                if (da.drag < 0 || !da.img) return;
+                const p = daPoint(e);
+                const iw = da.img.naturalWidth || da.img.width;
+                const ih = da.img.naturalHeight || da.img.height;
+                da.pts[da.drag] = {
+                    x: Math.max(0, Math.min(iw, p.x)),
+                    y: Math.max(0, Math.min(ih, p.y))
+                };
+                daPaint();
+            });
+            const endDrag = () => { da.drag = -1; };
+            daCanvas.addEventListener('pointerup', endDrag);
+            daCanvas.addEventListener('pointercancel', endDrag);
+        }
+        window.addEventListener('resize', () => { if (daIsOpen() && da.img) daFit(); });
+    }
+    // 测试与调试入口：只读状态，不改行为
+    window.QF_DeviceAdd = {
+        open: openDeviceAdd,
+        close: closeDeviceAdd,
+        isOpen: daIsOpen,
+        state: () => ({
+            hasImage: !!da.img, points: da.pts.length,
+            saved: customDevices.map((d) => d.id)
+        })
+    };
 
     function editPage() {
         // 旧草稿/旧入口可能还留着 photo；统一并到基础页，避免出现空面板。
@@ -5786,7 +6262,46 @@
             });
         });
         panel.querySelectorAll('[data-device]:not([data-device-layout]):not([data-device-stack]):not([data-device-row])').forEach((b) => {
-            b.addEventListener('click', () => applyDevice(b.dataset.device));
+            const id = b.dataset.device;
+            const mine = b.dataset.custom === '1';
+            let fired = false;
+            let hold = 0;
+            let sx = 0, sy = 0;
+            if (mine) {
+                b.addEventListener('pointerdown', (e) => {
+                    if (e.button && e.button !== 0) return;
+                    fired = false;
+                    sx = e.clientX; sy = e.clientY;
+                    clearTimeout(hold);
+                    hold = setTimeout(() => {
+                        fired = true;
+                        hold = 0;
+                        armCustomDeviceDelete(id);
+                    }, 650);
+                });
+                // 手指在卡片上滑动是在滚面板，不能当成「按住不松」把删除上膛
+                b.addEventListener('pointermove', (e) => {
+                    if (!hold) return;
+                    if (Math.hypot(e.clientX - sx, e.clientY - sy) > 10) {
+                        clearTimeout(hold);
+                        hold = 0;
+                    }
+                });
+                ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) =>
+                    b.addEventListener(ev, () => { clearTimeout(hold); hold = 0; }));
+            }
+            b.addEventListener('click', (e) => {
+                clearTimeout(hold);
+                if (fired) { fired = false; e.preventDefault(); return; }
+                // 长按上膛后再点这张卡 = 确认删除，不会顺手套用
+                if (mine && state.deviceDel === id) {
+                    disarmCustomDeviceDelete();
+                    deleteCustomDevice(id);
+                    return;
+                }
+                if (state.deviceDel) disarmCustomDeviceDelete();
+                applyDevice(id);
+            });
         });
         panel.querySelectorAll('[data-device-layout]').forEach((b) => {
             b.addEventListener('click', () => {
@@ -5818,6 +6333,8 @@
                 applyDevice(d.id, layout, { style });
             });
         });
+        const devAdd = document.getElementById('btnDeviceAdd');
+        if (devAdd) devAdd.addEventListener('click', openDeviceAdd);
         const devAuto = document.getElementById('btnDeviceAuto');
         if (devAuto) {
             devAuto.addEventListener('click', () => {
@@ -7281,6 +7798,7 @@
     // 返回键只做「关一层」：弹层 → 裁剪 → 退回上一页；首页返回 false 交给系统退出。
     // 暴露给原生/测试挂钩调用，避免在 WebView 里再塞一条 history 记录。
     function handleBack() {
+        if (daIsOpen()) { closeDeviceAdd(); return true; }
         if (state.editingText || (textEditor && !textEditor.hidden)) { closeTextEditor(true); return true; }
         if (styleModalEl) { closeStyleModal(); return true; }
         if (layerDrawerOpen) { closeLayerDrawer(); return true; }

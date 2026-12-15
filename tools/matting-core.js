@@ -28,21 +28,40 @@
 
     // 四边连通 flood fill：只吃与图像边缘连通、且亮度接近参考色（左上角）的像素。
     // 连通性是关键——白色机身内部不与边缘连通，所以不会被误抠成背景。
-    function backgroundMask(d, W, H, tolerance) {
+    //
+    // stepMax（可选）：每步跨越亮度台阶的上限。传 Infinity（默认）即退回原行为。
+    // maxChroma（可选）：可被当作背景的像素最大色度（max-min 通道差）。银色/白色机身
+    //   受环境光影响总带一点暖调（A6100 机身 4-8），而白底背景是中性灰（0-3）。
+    //   亮度上两者完全重叠（背景 238-255、机身高光边 220-250），只靠亮度泛洪会顺着
+    //   机身亮边钻进去咬掉一片；限住色度就等于给"白底"下了一个更严格的定义。
+    //   传 Infinity（默认）即退回原行为。
+    function backgroundMask(d, W, H, tolerance, stepMax, maxChroma) {
         const bg = new Uint8Array(W * H), stack = [];
         const ref = lumAt(d, 0);
+        const maxStep = stepMax == null ? Infinity : stepMax;
+        const chromaCap = maxChroma == null ? Infinity : maxChroma;
+        const chromaAt = (p) => {
+            const r = d[p * 4], g = d[p * 4 + 1], b = d[p * 4 + 2];
+            return Math.max(r, g, b) - Math.min(r, g, b);
+        };
         const seed = (x, y) => {
             const p = y * W + x;
-            if (!bg[p] && Math.abs(lumAt(d, p) - ref) <= tolerance) { bg[p] = 1; stack.push(p); }
+            if (!bg[p] && Math.abs(lumAt(d, p) - ref) <= tolerance && chromaAt(p) <= chromaCap) { bg[p] = 1; stack.push(p); }
+        };
+        const grow = (from, to) => {
+            if (bg[to] || Math.abs(lumAt(d, to) - ref) > tolerance) return;
+            if (Math.abs(lumAt(d, to) - lumAt(d, from)) > maxStep) return;
+            if (chromaAt(to) > chromaCap) return;
+            bg[to] = 1; stack.push(to);
         };
         for (let x = 0; x < W; x++) { seed(x, 0); seed(x, H - 1); }
         for (let y = 0; y < H; y++) { seed(0, y); seed(W - 1, y); }
         while (stack.length) {
             const p = stack.pop(), x = p % W, y = (p - x) / W;
-            if (x > 0     && !bg[p - 1] && Math.abs(lumAt(d, p - 1) - ref) <= tolerance) { bg[p - 1] = 1; stack.push(p - 1); }
-            if (x < W - 1 && !bg[p + 1] && Math.abs(lumAt(d, p + 1) - ref) <= tolerance) { bg[p + 1] = 1; stack.push(p + 1); }
-            if (y > 0     && !bg[p - W] && Math.abs(lumAt(d, p - W) - ref) <= tolerance) { bg[p - W] = 1; stack.push(p - W); }
-            if (y < H - 1 && !bg[p + W] && Math.abs(lumAt(d, p + W) - ref) <= tolerance) { bg[p + W] = 1; stack.push(p + W); }
+            if (x > 0) grow(p, p - 1);
+            if (x < W - 1) grow(p, p + 1);
+            if (y > 0) grow(p, p - W);
+            if (y < H - 1) grow(p, p + W);
         }
         return bg;
     }
@@ -109,7 +128,7 @@
      * @param {Uint8ClampedArray|Uint8Array} d RGBA 像素数据（长度 W*H*4）
      * @param {number} W 宽
      * @param {number} H 高
-     * @param {{tolerance?:number, featherPasses?:number}} [opts] 可选参数
+     * @param {{tolerance?:number, featherPasses?:number, stepMax?:number, maxChroma?:number}} [opts] 可选参数
      * @returns {{radius:number, removed:number, edgeLum:number, feathered:number}} 统计信息
      */
     function matteWhiteBackground(d, W, H, opts) {
@@ -118,7 +137,7 @@
         const featherPasses = opts.featherPasses == null ? 1 : opts.featherPasses;
 
         // 1) 连通性背景
-        const bg = backgroundMask(d, W, H, tolerance);
+        const bg = backgroundMask(d, W, H, tolerance, opts.stepMax, opts.maxChroma);
 
         // 2) 机身实心 mask（原本就透明的像素不算机身）
         const mask = new Uint8Array(W * H);

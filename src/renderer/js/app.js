@@ -4503,7 +4503,10 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         bindBtn('btnPuzzleRepuzzle', () => this.rePuzzleFill());
         bindBtn('btnPuzzleFillEmpty', () => this.fillEmptyPuzzleSlots());
         bindBtn('btnWallReflow', () => this.reflowWall());
-        if ($('tfWallYear')) $('tfWallYear').addEventListener('input', (e) => this.setWallYear(e.target.value));
+        if ($('tfWallYear')) {
+            $('tfWallYear').addEventListener('input', (e) => this.setWallYear(e.target.value));
+            $('tfWallYear').addEventListener('change', (e) => this.setWallYear(e.target.value, { commit: true }));
+        }
         if ($('chkWallAuto')) $('chkWallAuto').addEventListener('change', (e) => this.setWallAutoYear(e.target.checked));
         if ($('cpWallFrom')) $('cpWallFrom').addEventListener('input', (e) => this.setWallColor('from', e.target.value));
         if ($('cpWallTo')) $('cpWallTo').addEventListener('input', (e) => this.setWallColor('to', e.target.value));

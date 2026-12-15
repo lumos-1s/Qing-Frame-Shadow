@@ -1,0 +1,110 @@
+{
+ "templateName": "SONY A6100",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "SONY",
+ "model": "A6100",
+ "color": "black",
+ "group": "sony-a6100",
+ "body": "sony-a6000",
+ "category": "APS-C",
+ "note": "占位：真 A6100 图到位前，暂用 A6000 黑色底图（assets/devices/sony-a6000.png）与同一套屏幕槽；换真图时换成自己的 image src，并把 body 改回 sony-a6100",
+ "aliases": [
+  "A6100",
+  "ILCE-6100",
+  "ILCE6100",
+  "ILCE-6100L",
+  "SONY A6100",
+  "索尼 A6100",
+  "Alpha 6100",
+  "α6100"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "SONY A6100",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.1697,
+   "y": 0.445,
+   "w": 0.4079,
+   "h": 0.1631,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.1697,
+   "y": 0.445,
+   "w": 0.4079,
+   "h": 0.1631,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/sony-a6000.png",
+   "x": 0.1,
+   "y": 0.3571,
+   "w": 0.8,
+   "h": 0.2737
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ]
+}

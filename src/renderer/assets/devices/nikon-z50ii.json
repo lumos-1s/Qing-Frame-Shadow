@@ -2,11 +2,8 @@
  "templateName": "NIKON Z50II",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "NIKON",
- "model": "Z50II",
  "color": "black",
  "group": "nikon-z50ii",
- "category": "APS-C",
  "aliases": [
   "Z50II",
   "Z 50II",
@@ -55,19 +52,19 @@
   },
   {
    "type": "photo",
-   "x": 0.2249,
-   "y": 0.5206,
-   "w": 0.3884,
-   "h": 0.1764,
+   "x": 0.2231,
+   "y": 0.5169,
+   "w": 0.3953,
+   "h": 0.1819,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.2249,
-   "y": 0.5206,
-   "w": 0.3884,
-   "h": 0.1764,
+   "x": 0.2231,
+   "y": 0.5169,
+   "w": 0.3953,
+   "h": 0.1819,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.05
@@ -76,9 +73,9 @@
    "type": "image",
    "src": "assets/devices/nikon-z50ii.png",
    "x": 0.1,
-   "y": 0.35,
+   "y": 0.3473,
    "w": 0.8,
-   "h": 0.3769
+   "h": 0.3822
   },
   {
    "type": "text",
@@ -109,5 +106,8 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "NIKON",
+ "model": "Z50II",
+ "category": "APS-C"
 }

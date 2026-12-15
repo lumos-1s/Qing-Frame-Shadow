@@ -1,0 +1,104 @@
+{
+ "templateName": "SONY A6500",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "SONY",
+ "model": "A6500",
+ "color": "black",
+ "group": "sony-a6500",
+ "body": "sony-a6400-2",
+ "category": "APS-C",
+ "aliases": [
+  "A6500",
+  "ILCE-6500",
+  "ILCE6500",
+  "SONY A6500",
+  "索尼 A6500",
+  "Alpha 6500"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.07,
+   "text": "SONY A6500",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.24,
+   "y1": 0.098,
+   "x2": 0.76,
+   "y2": 0.098,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.1782,
+   "y": 0.3622,
+   "w": 0.4105,
+   "h": 0.1538,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.1782,
+   "y": 0.3622,
+   "w": 0.4105,
+   "h": 0.1538,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.05
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/sony-a6400-2.png",
+   "x": 0.1,
+   "y": 0.2597,
+   "w": 0.8,
+   "h": 0.2805
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.6023,
+   "text": "f/4.5 · 1/160 s · ISO 100",
+   "size": 0.014,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.6303,
+   "text": "2026.12 · 杭州",
+   "size": 0.012,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1
+  }
+ ]
+}

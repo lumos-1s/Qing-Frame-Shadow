@@ -779,6 +779,22 @@
                                     <div class="df-row"><label>垂直</label><input type="range" id="dfY" min="-100" max="100" value="0" step="1"></div>
                                     <div class="df-row"><label>缩放</label><input type="range" id="dfZoom" min="60" max="200" value="100" step="1"></div>
                                     <button id="dfReset" class="side-action" type="button">复位取景</button>
+                                    <!-- 照片旋转：上下拼 / 左右拼的两侧各转各的，只转槽里的照片，机身与槽位不动 -->
+                                    <div class="device-spin" id="deviceSpin" hidden>
+                                        <div class="df-title">照片旋转</div>
+                                        <div class="ds-row" data-spin="0">
+                                            <label id="dsLbl0">上区屏幕</label>
+                                            <button class="ds-btn" type="button" data-spin-dir="-1" title="这一侧的照片逆时针转 90°" aria-label="逆时针旋转 90°">↺</button>
+                                            <span class="ds-val" id="dsVal0">0°</span>
+                                            <button class="ds-btn" type="button" data-spin-dir="1" title="这一侧的照片顺时针转 90°" aria-label="顺时针旋转 90°">↻</button>
+                                        </div>
+                                        <div class="ds-row" data-spin="1">
+                                            <label id="dsLbl1">下区照片</label>
+                                            <button class="ds-btn" type="button" data-spin-dir="-1" title="这一侧的照片逆时针转 90°" aria-label="逆时针旋转 90°">↺</button>
+                                            <span class="ds-val" id="dsVal1">0°</span>
+                                            <button class="ds-btn" type="button" data-spin-dir="1" title="这一侧的照片顺时针转 90°" aria-label="顺时针旋转 90°">↻</button>
+                                        </div>
+                                    </div>
                                 </div>
                                 <div class="btn-row">
                                     <button id="btnReframeDevice" class="mini-btn" type="button" hidden title="重新框选屏幕的三个角；保存后直接替换当前机型的素材与模板">重框屏幕</button>
@@ -2460,11 +2476,12 @@
                     </div>
                     <!-- 更新下载源：清单始终来自 GitHub（校验用），这里只换二进制下载地址 -->
                     <div class="settings-row">
-                        <label for="tfUpdateMirror" class="settings-label" title="留空=GitHub 直连。可填镜像前缀（如 https://ghproxy.net/{url}）或自建反代地址；下载完仍按 GitHub 清单里的 sha512 校验">更新下载源</label>
+                        <label for="tfUpdateMirror" class="settings-label" title="留空=自动选源：下载前并发测速内置镜像与 GitHub 直连，择优下载，失败自动换源续传；安装包仍按 GitHub 清单里的 sha512 校验。也可固定某个镜像前缀（如 https://gh-proxy.org/{url}）或自建反代地址">更新下载源</label>
                         <div class="settings-control">
                             <div class="settings-mirror">
-                                <select id="selUpdateMirror" class="inline-select mirror-select" title="选一个现成镜像即可，或选「自定义」自己填地址" aria-label="更新下载源预设">
-                                    <option value="">直连 GitHub</option>
+                                <select id="selUpdateMirror" class="inline-select mirror-select" title="默认自动选源（测速内置镜像 + GitHub 兜底）；也可固定一个镜像或选「自定义」" aria-label="更新下载源预设">
+                                    <option value="">自动选源（推荐）</option>
+                                    <option value="https://gh-proxy.org/{url}">gh-proxy.org</option>
                                     <option value="https://ghproxy.net/{url}">ghproxy.net</option>
                                     <option value="https://gh-proxy.com/{url}">gh-proxy.com</option>
                                     <option value="https://ghfast.top/{url}">ghfast.top</option>
@@ -2472,7 +2489,7 @@
                                 </select>
                                 <div id="updateMirrorCustom" class="settings-mirror-custom" hidden>
                                     <input id="tfUpdateMirror" class="about-mirror-input" type="text" spellcheck="false" autocomplete="off"
-                                           placeholder="留空 = 直连 GitHub" />
+                                           placeholder="留空 = 自动选源" />
                                     <button id="btnSaveUpdateMirror" class="mini-btn" type="button">保存</button>
                                 </div>
                             </div>
@@ -2480,8 +2497,8 @@
                             <details class="settings-details">
                                 <summary>镜像与校验说明</summary>
                                 <div class="settings-hint">
-                                    镜像是第三方服务，速度与可用性随网络变化，可随时改回直连。
-                                    <code>{url}</code> 是占位符，会替换成真实下载地址；下载完仍按 GitHub 清单里的 sha512 校验，对不上会丢弃重下。
+                                    镜像是第三方服务，速度与可用性随网络变化。留空即「自动选源」：下载前会并发测速内置镜像与 GitHub 直连，选最快的源，失败自动换下一个并断点续传；也可随时改回固定镜像或直连。
+                                    <code>{url}</code> 是占位符，会替换成真实下载地址；下载完仍按 GitHub 清单里的 sha512 校验，对不上会丢弃换源。
                                 </div>
                             </details>
                         </div>

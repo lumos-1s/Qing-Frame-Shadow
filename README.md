@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=green" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.35-orange?style=flat-square" alt="Version 0.1.35"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.36-orange?style=flat-square" alt="Version 0.1.36"></a>
   <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square" alt="Electron 45"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows 10/11">
 </p>
@@ -74,7 +74,12 @@
 <a id="download"></a>
 ## 下载 · Download
 
-**当前版本 v0.1.35** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+**当前版本 v0.1.36** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+
+> **从 0.1.33 升级**：0.1.33 的内置更新有三处已知缺陷（点「重试」弹红色「异步错误」并显示英文 `Please check update first`；镜像下完停在 100% 不出「立即重启」；GitHub 直连很慢），已在 0.1.35 修复；但旧版无法自己修自己，请**手动下载安装一次**并覆盖安装（数据全部保留）：
+> [Qingframe-Setup-0.1.35-x64.exe](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe)（约 126 MB）·
+> 国内加速镜像：[gh-proxy.org](https://gh-proxy.org/https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe) / [gh-proxy.com](https://gh-proxy.com/https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe) / [ghfast.top](https://ghfast.top/https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe)（打不开就换一个）·
+> SHA-256：`2559e386fbfd7e2354e0c6a9e6f7c3e020fcc41c5cb926476b9dffc98d5cd4f5`。装好 0.1.35 之后，后续版本会在应用内自动测速选源下载更新。
 
 > **English** — Grab the Windows installer or portable build from Releases. Everything is rendered on your machine; no account, no upload.
 
@@ -110,6 +115,14 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 
 <a id="whats-new"></a>
 ## 最近更新 · What's New
+
+### v0.1.36 · 2026-12-16
+
+- 机型库扩充至 38 台相机与口袋云台；机型卡片两侧照片可各自旋转 90°，已保存机型可直接改名，手机端支持添加 / 删除自建机型。
+- 年度照片墙改为数字先占位，照片紧贴数字四周与字腔内排布，并按原始比例尽量完整显示每张照片。
+- 修复年度照片墙数字「2」下方空隙被拉成长条、照片越出笔画首端，以及年份输入框逐字修改被打断、清空变 0000 的问题。
+- 更新下载支持多镜像并发测速、自动选源与断点续传，已校验安装包重启后可直接安装。
+- 改善白色机型抠图的白边、啃边与阴影残留。
 
 ### v0.1.35 · 2026-12-14
 

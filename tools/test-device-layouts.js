@@ -568,6 +568,104 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
             check(brandL.font === L.BRAND_FONT && brandL.size === b2 && modelL.size === m2,
                 '⑮ 只换字体、字号保持不动');
         }
+
+        // ── ⑯ 上下拼 / 左右拼：两侧照片各自独立旋转（只转槽里的内容，机身与槽位不动） ──
+        {
+            g.window.AiLayers = A;
+            const d = devices[0];
+            const tpl = L.buildStackTemplate(d.template, d.size, d, { rows: L.ROW_KEYS });
+            const nonBg = (t) => t.layers.filter((l) => l && l.type === 'photo' && String(l.role || '').toLowerCase() !== 'bg');
+            const photos = nonBg(tpl);
+            check(photos.length === 2, '⑯ 上下拼有两个照片槽（上区屏幕 + 下区照片）');
+
+            const self = {
+                template: tpl,
+                _devicePhotoLayers: App._devicePhotoLayers,
+                rotateDevicePhoto: App.rotateDevicePhoto,
+                syncDeviceSpin: () => {},
+                scheduleRender: () => {},
+                saveCurrentTemplate: () => {}
+            };
+            check(App.rotateDevicePhoto.call(self, 0, 1) === true, '⑯ 上区照片顺时针转 90°');
+            check(photos[0].photoRot === 90 && !photos[1].photoRot, '⑯ 只动上区，下区不受影响');
+            check(App.rotateDevicePhoto.call(self, 1, -1) === true, '⑯ 下区照片逆时针转 90°');
+            check(photos[1].photoRot === 270 && photos[0].photoRot === 90, '⑯ 下区独立转向，上区仍停在 90°');
+            App.rotateDevicePhoto.call(self, 0, -1);
+            check(!('photoRot' in photos[0]) && photos[1].photoRot === 270,
+                '⑯ 转回 0° 清掉字段（默认与旧版逐像素一致）');
+            App.rotateDevicePhoto.call(self, 1, 1);
+            check(!('photoRot' in photos[1]), '⑯ 270° 再顺时针回到 0°');
+            clearTimeout(self._dsSaveTimer);
+
+            // 左右拼同理：左栏屏幕、右栏照片各一层
+            const side = L.buildSideTemplate(d.template, d.size, d, { rows: L.ROW_KEYS });
+            const sp = nonBg(side);
+            check(sp.length === 2 && sp[0].x < 0.49 && sp[1].x >= 0.49,
+                '⑯ 左右拼也有两个照片槽（左屏 + 右图）');
+
+            // 换文案行 / 换版式重编译：两侧角度按槽位顺序带走，不串位
+            photos[0].photoRot = 180;
+            photos[1].photoRot = 90;
+            const fr = App._deviceFramingOf.call({}, tpl);
+            check(fr && JSON.stringify(fr.spins) === '[180,90]', '⑯ 取景快照记下两侧各自角度',
+                JSON.stringify(fr && fr.spins));
+            const fresh = L.buildStackTemplate(d.template, d.size, d, { rows: ['brand'] });
+            const carryBox = {
+                template: fresh,
+                _devicePhotoLayers: App._devicePhotoLayers,
+                _devicePhotoLayer: App._devicePhotoLayer,
+                _syncCanvasBgControls: null
+            };
+            App._carryDeviceLook.call(carryBox, { framing: fr });
+            const np = nonBg(fresh);
+            check(np[0].photoRot === 180 && np[1].photoRot === 90, '⑯ 重编译后两侧角度原样带回');
+
+            // 引擎绘制：photoRot=90 绕槽心旋转，cover 仍铺满槽位不露底
+            const makeCtx = () => {
+                const calls = [];
+                return {
+                    calls,
+                    save() {}, restore() {},
+                    beginPath() {}, rect() {}, roundRect() {}, clip() {},
+                    translate(x, y) { calls.push(['translate', r4(x), r4(y)]); },
+                    rotate(a) { calls.push(['rotate', +a.toFixed(6)]); },
+                    drawImage(img, x, y, w, h) { calls.push(['drawImage', r4(x), r4(y), r4(w), r4(h)]); },
+                    set filter(_) {}, globalAlpha: 1
+                };
+            };
+            const img = { naturalWidth: 1000, naturalHeight: 500 };
+            const box0 = { x: 0.1, y: 0.2, w: 0.4, h: 0.3 };
+            check(A.photoSlot({ type: 'photo', photoRot: -90 }).photoRot === 270, '⑯ photoSlot 把 -90° 归一成 270°');
+            const c0 = makeCtx();
+            A.drawPhoto(c0, img, 1000, 1000, A.photoSlot(Object.assign({ type: 'photo', photoRot: 90 }, box0)));
+            const tr0 = c0.calls.find((c) => c[0] === 'translate');
+            const ro0 = c0.calls.find((c) => c[0] === 'rotate');
+            const dr0 = c0.calls.find((c) => c[0] === 'drawImage');
+            check(tr0 && Math.abs(tr0[1] - 300) < 0.01 && Math.abs(tr0[2] - 350) < 0.01,
+                '⑯ 旋转绕槽位中心（不是画布左上角）', JSON.stringify(tr0));
+            check(ro0 && Math.abs(ro0[1] - Math.PI / 2) < 1e-6, '⑯ 90° = 顺时针四分之一圈', JSON.stringify(ro0));
+            // cover：旋转后外接框 400×800，铺满 400×300 槽位（宽正好贴边）
+            check(dr0 && Math.abs(dr0[3] - 800) < 0.01 && Math.abs(dr0[4] - 400) < 0.01,
+                '⑯ 旋转后仍按 cover 放大铺满槽位（横图竖着盖满）', JSON.stringify(dr0));
+            const c1 = makeCtx();
+            A.drawPhoto(c1, img, 1000, 1000, A.photoSlot(Object.assign({ type: 'photo', photoRot: 270, fit: 'contain' }, box0)));
+            const ro1 = c1.calls.find((c) => c[0] === 'rotate');
+            const dr1 = c1.calls.find((c) => c[0] === 'drawImage');
+            check(ro1 && Math.abs(ro1[1] + Math.PI / 2) < 1e-6, '⑯ 270° = 逆时针四分之一圈', JSON.stringify(ro1));
+            check(dr1 && Math.abs(dr1[3] - 300) < 0.01 && Math.abs(dr1[4] - 150) < 0.01,
+                '⑯ contain 时整张照片缩进槽内不裁切', JSON.stringify(dr1));
+            const plain = makeCtx();
+            A.drawPhoto(plain, img, 1000, 1000, A.photoSlot(Object.assign({ type: 'photo' }, box0)));
+            check(!plain.calls.some((c) => c[0] === 'rotate'), '⑯ 没转的照片不产生旋转变换');
+
+            // 面板 UI：两个旋转控件 + 版式标签
+            const html = fs.readFileSync(path.join(ROOT, 'src/renderer/index.html'), 'utf8');
+            check(html.indexOf('id="deviceSpin"') >= 0 && (html.match(/data-spin-dir=/g) || []).length === 4,
+                '⑯ 面板给两侧各放了顺/逆时针两个旋转按钮');
+            const panelSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/js/app-device-panel.js'), 'utf8');
+            check(/rotateDevicePhoto\(idx, dir\)/.test(panelSrc) && /syncDeviceSpin\(\)/.test(panelSrc),
+                '⑯ 面板实现独立旋转与角度回显');
+        }
     } finally {
         if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
     }

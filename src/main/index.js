@@ -8,14 +8,15 @@ const zlib = require('zlib');
 const { createStateStore, writeFileAtomic } = require('./state');
 const { buildAppMenuTemplate } = require('./app-menu');
 const { safeLeafName, safeExportName, autoExportTarget, EXPORT_EXTS } = require('./export-path');
-const { normalizeMirror, mirrorUrlFor, downloadVerified, releaseAssetUrl } = require('./update-mirror');
+const { normalizeMirror, downloadVerified, releaseAssetUrl, rankSources, sha512Base64, MIRROR_PRESETS } = require('./update-mirror');
 const { normalizeAutoCheck, shouldAutoCheck } = require('./update-policy');
 const { friendlyUpdateError, createUpdateFlow } = require('./update-flow');
 const { importLogoPack } = require('./logo-pack');
 const gradePresetStore = require('./grade-preset-store');
 const { attachLayouts, VARIANTS } = require('./device-stack');
 const { deleteDeviceFiles } = require('./device-files');
-const { normalizeDevice } = require('./device-brand');
+const { renameDeviceFile } = require('./device-rename');
+const { normalizeDevice, mergeDeviceMeta } = require('./device-brand');
 const localAgent = require('./local-agent');
 const aiProvider = require('./ai-provider');
 
@@ -549,6 +550,39 @@ app.whenReady().then(() => {
     // 清单来自 GitHub（含 sha512）；镜像只替换下载地址。两者都要留到最后才用。
     let lastUpdateInfo = null;
     let mirrorInstallerPath = '';
+    const UPDATE_CACHE = path.join(app.getPath('userData'), 'update-cache');
+    const DOWNLOAD_META = path.join(UPDATE_CACHE, 'downloaded.json');
+    const pushUpdater = (type, payload) => {
+        try {
+            const w = BrowserWindow.getAllWindows()[0];
+            if (w && !w.isDestroyed()) w.webContents.send('updater:event', Object.assign({ type }, payload || {}));
+        } catch (_) { /* 窗口已关就算了 */ }
+    };
+    // 已下好并通过校验的安装包记一笔：用户关了应用/重启/重试时不用再下一遍 130MB，
+    // 再次打开直接给「立即重启」。quit-and-install 也靠它找回安装包路径。
+    const readDownloadMeta = () => {
+        try {
+            const m = JSON.parse(fs.readFileSync(DOWNLOAD_META, 'utf8'));
+            if (m && m.file && m.version && fs.existsSync(m.file)) return m;
+        } catch (_) { /* 没有/坏了都当没有 */ }
+        return null;
+    };
+    const writeDownloadMeta = (m) => {
+        try {
+            fs.mkdirSync(UPDATE_CACHE, { recursive: true });
+            fs.writeFileSync(DOWNLOAD_META, JSON.stringify(m));
+        } catch (e) { console.warn('[updater] 记录已下载安装包失败(忽略):', e && e.message); }
+    };
+    const clearDownloadMeta = () => { try { fs.unlinkSync(DOWNLOAD_META); } catch (_) { /* ignore */ } };
+    const isNewerVersion = (a, b) => {
+        const pa = String(a || '').replace(/^v/i, '').split(/[.\-+]/).map((n) => parseInt(n, 10) || 0);
+        const pb = String(b || '').replace(/^v/i, '').split(/[.\-+]/).map((n) => parseInt(n, 10) || 0);
+        for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+            const d = (pa[i] || 0) - (pb[i] || 0);
+            if (d) return d > 0;
+        }
+        return false;
+    };
     // 「检查到新版 → 才允许下载」的时序守卫见 update-flow.js：electron-updater 的 downloadUpdate
     // 要求先成功 checkForUpdates 过一次，否则抛 "Please check update first"。
     const updateFlow = createUpdateFlow({
@@ -568,14 +602,17 @@ app.whenReady().then(() => {
             const { autoUpdater } = require('electron-updater');
             updater = autoUpdater;
             autoUpdater.autoDownload = false; // 发现新版后由用户点按钮再下载
-            const pushUpdater = (type, payload) => {
-                const w = BrowserWindow.getAllWindows()[0];
-                if (w && !w.isDestroyed()) w.webContents.send('updater:event', Object.assign({ type }, payload || {}));
-            };
             autoUpdater.on('update-available', (info) => {
                 lastUpdateInfo = info || null;
                 mirrorInstallerPath = '';
                 updateFlow.markAvailable();
+                // 这个版本之前已经下好并校验过（用户重启过）→ 直接进入「已下载，立即重启」
+                const meta = readDownloadMeta();
+                if (meta && info && String(meta.version) === String(info.version) && meta.sha512) {
+                    mirrorInstallerPath = meta.file;
+                    pushUpdater('downloaded', { viaMirror: true });
+                    return;
+                }
                 pushUpdater('available', { version: info && info.version, releaseNotes: info && (info.releaseNotes || info.releaseNotesString) });
             });
             autoUpdater.on('update-not-available', () => { updateFlow.markNotAvailable(); pushUpdater('not-available'); });
@@ -628,28 +665,71 @@ app.whenReady().then(() => {
         }
     });
 
-    // 走镜像下载：地址换成镜像，校验仍用 GitHub 清单里的 sha512。
-    // 任何一步失败都抛错，由调用方回退到 electron-updater 的默认通道（GitHub 直连）。
-    const downloadViaMirror = async (mirror) => {
+    // 启动时查询：上次是不是已经下好并校验过新安装包（只认比当前版本新的）
+    handleIpc('pending-update', () => {
+        if (!updater) return { ok: false };
+        const meta = readDownloadMeta();
+        if (!meta || !isNewerVersion(meta.version, app.getVersion())) return { ok: false };
+        mirrorInstallerPath = meta.file;
+        if (!lastUpdateInfo) {
+            lastUpdateInfo = {
+                version: meta.version,
+                path: meta.fileName,
+                files: [{ url: meta.fileName, sha512: meta.sha512, size: meta.size }],
+                releaseNotes: meta.releaseNotes || ''
+            };
+        }
+        return { ok: true, version: meta.version, releaseNotes: meta.releaseNotes || '' };
+    });
+
+    // 多源下载安装包：清单与 sha512 始终来自 GitHub；安装包地址从「用户指定镜像 + 内置镜像 +
+    // GitHub 直连」里并发测速择优，一个源失败自动换下一个（已下的 .part 通过 Range 续传），
+    // 全部下完后仍按 GitHub 清单里的 sha512 校验，对不上就丢弃换源。
+    // 返回 false 表示清单里没有可用的校验值，由调用方回退 electron-updater 默认通道。
+    const downloadUpdatePackage = async (configuredMirror) => {
         const info = lastUpdateInfo;
         const file = info && Array.isArray(info.files) ? info.files[0] : null;
-        if (!info || !file || !file.sha512) throw new Error('清单里没有可用的校验值，已回退 GitHub 直连');
+        if (!info || !file || !file.sha512) return false;
         const fileName = path.basename(String(file.url || info.path || '')) || ('Qingframe-Setup-' + info.version + '.exe');
         const original = releaseAssetUrl({ owner: 'lumos-1s', repo: 'Qing-Frame-Shadow', version: info.version, file: fileName });
-        const url = mirrorUrlFor(original, mirror);
-        const dest = path.join(app.getPath('userData'), 'update-cache', fileName);
-        const w = BrowserWindow.getAllWindows()[0];
-        const push = (type, payload) => { if (w && !w.isDestroyed()) w.webContents.send('updater:event', Object.assign({ type }, payload || {})); };
-        console.log('[updater] 镜像下载:', url);
+        const dest = path.join(UPDATE_CACHE, fileName);
+        const remember = () => {
+            mirrorInstallerPath = dest;
+            const notes = (typeof info.releaseNotes === 'string' || Array.isArray(info.releaseNotes))
+                ? info.releaseNotes : (info.releaseNotesString || '');
+            writeDownloadMeta({
+                version: String(info.version || ''), file: dest, fileName,
+                sha512: file.sha512, size: Number(file.size) || 0,
+                releaseNotes: notes, downloadedAt: Date.now()
+            });
+        };
+        // 上次已经下好且校验通过（重启/重试时不用再下一遍 130MB）
+        if (fs.existsSync(dest)) {
+            try {
+                if (await sha512Base64(dest) === String(file.sha512)) {
+                    remember();
+                    console.log('[updater] 复用已下载安装包:', dest);
+                    pushUpdater('downloaded', { viaMirror: true });
+                    return true;
+                }
+            } catch (_) { /* 读不了就重下 */ }
+        }
+        const mirrors = [];
+        if (configuredMirror) mirrors.push(configuredMirror);
+        for (const m of MIRROR_PRESETS) if (mirrors.indexOf(m) < 0) mirrors.push(m);
+        console.log('[updater] 候选下载源测速中：镜像 ' + mirrors.length + ' 个 + GitHub 直连…');
+        const ordered = await rankSources(original, mirrors);
+        console.log('[updater] 下载源顺序:', ordered.join('  '));
         await downloadVerified({
-            url, sha512: file.sha512, dest, total: file.size,
-            onProgress: (p) => push('progress', { percent: p.percent, speed: p.bytesPerSecond })
+            urls: ordered, sha512: file.sha512, dest, total: Number(file.size) || 0,
+            onProgress: (p) => pushUpdater('progress', { percent: p.percent, speed: p.bytesPerSecond })
         });
-        mirrorInstallerPath = dest;
-        console.log('[updater] 镜像下载完成并通过校验:', dest);
-        // 镜像通道不经 electron-updater，不会自动 emit update-downloaded；
+        remember();
+        console.log('[updater] 安装包下载完成并通过校验:', dest);
+        // 自定义下载通道不经 electron-updater，不会自动 emit update-downloaded；
         // 不补这一发，横幅会一直停在「正在下载更新 100%」且按钮禁着，用户看不到「立即重启」。
-        push('downloaded', { viaMirror: true });
+        pushUpdater('downloaded', { viaMirror: true });
+        return true;
     };
 
     handleIpc('start-update-download', async () => {
@@ -662,23 +742,16 @@ app.whenReady().then(() => {
             const ready = await updateFlow.ensureReady();
             if (!ready.ok) return ready;
             // 先让横幅进入"下载中"状态
-            try {
-                const w = BrowserWindow.getAllWindows()[0];
-                if (w && !w.isDestroyed()) w.webContents.send('updater:event', { type: 'progress', percent: 0, speed: 0 });
-            } catch (_) { /* ignore */ }
+            pushUpdater('progress', { percent: 0, speed: 0 });
             const mirror = normalizeMirror((loadState().prefs || {}).updateMirror);
-            if (mirror.ok && mirror.value) {
-                try {
-                    await downloadViaMirror(mirror.value);
-                    return { ok: true, viaMirror: true };
-                } catch (e) {
-                    // 镜像不可用不该让用户卡死：退回 GitHub 直连（慢，但能装）
-                    console.warn('[updater] 镜像下载失败，回退直连:', e && e.message);
-                    try {
-                        const w = BrowserWindow.getAllWindows()[0];
-                        if (w && !w.isDestroyed()) w.webContents.send('updater:event', { type: 'progress', percent: 0, speed: 0, note: '镜像不可用，已回退 GitHub 直连' });
-                    } catch (_) { /* ignore */ }
-                }
+            const configured = mirror.ok ? mirror.value : '';
+            try {
+                const done = await downloadUpdatePackage(configured);
+                if (done) return { ok: true, viaMirror: true };
+            } catch (e) {
+                // 全部源都失败不该让用户卡死：回退 electron-updater 的 GitHub 直连（慢，但能装）
+                console.warn('[updater] 多源下载失败，回退 GitHub 直连:', e && e.message);
+                pushUpdater('progress', { percent: 0, speed: 0, note: '全部下载源不可用，已回退 GitHub 直连' });
             }
             await updater.downloadUpdate();
             seedCachedInstaller();
@@ -708,6 +781,7 @@ app.whenReady().then(() => {
             // 安装包被清理或启动失败：内置安装器此刻并没有可装的包，
             // 直接 quitAndInstall 只会「点了没反应」。把 UI 退回 available 让用户重新下载。
             mirrorInstallerPath = '';
+            clearDownloadMeta();
             console.warn('[updater] 镜像安装包不可用，退回重新下载');
             try {
                 const w = BrowserWindow.getAllWindows()[0];
@@ -723,7 +797,8 @@ app.whenReady().then(() => {
         return { ok: true };
     });
 
-    // 更新下载源（空 = GitHub 直连）。只允许 http(s)，http 仅限本机，其余一律拒绝。
+    // 更新下载源（空 = 自动选源：内置镜像测速 + GitHub 直连兜底）。
+    // 只允许 http(s)，http 仅限本机，其余一律拒绝。
     handleIpc('set-update-mirror', (_e, raw) => {
         const r = normalizeMirror(raw);
         if (!r.ok) return { ok: false, error: r.error, mirror: '' };
@@ -1332,8 +1407,17 @@ function readDeviceLib(dir, custom, hidden, stacks, issues) {
         }
         // 列表缩略图单独一份；asset 才是原素材，重框时要靠它（缩略图只有 200px，放大就是糊的）。
         const thumbAbs = file ? deviceThumbOf(file, custom) : '';
+        // 重框会原地重写素材和缩略图，URL 字符串却一个字不变，Chromium 按 URL 缓存位图，
+        // 于是列表还显示重框前的旧洞（画布的机身图有 forgetImage 加 ?v= 破缓存，列表没有，
+        // 这正是「重框完画布变了、缩略图不变」的根因）。带一枚缩略图 mtime 做版本号：
+        // 重新生成一次，mtime 更新一次，URL 跟着换一次，强制重新解码。
+        let thumbVer = '';
+        if (thumbAbs) {
+            try { thumbVer = String(Math.round(fs.statSync(thumbAbs).mtimeMs)); } catch (_) { /* 还没落盘就不带 */ }
+        }
+        const thumbQ = thumbVer ? (custom ? '&v=' : '?v=') + thumbVer : '';
         const thumb = thumbAbs
-            ? (custom ? qfSrcOf(thumbAbs) : 'assets/devices/' + path.basename(thumbAbs))
+            ? (custom ? qfSrcOf(thumbAbs) + thumbQ : 'assets/devices/' + path.basename(thumbAbs) + thumbQ)
             : (real ? (custom ? qfSrcOf(real) : rel) : '');
         const asset = real ? (custom ? qfSrcOf(real) : rel) : '';
         // 原件：与素材同尺寸同裁切、抠好底但屏幕没挖洞的那张。
@@ -1458,8 +1542,10 @@ handleIpc('save-device', (e, payload) => {
             return n;
         });
         // 替换内置机型时保留品牌、型号、分组、别名；否则列表会丢掉 EXIF 匹配与「经典/上下拼」关联。
-        const out = Object.assign({}, base, {
-            templateName: name,
+        // 但「保留」只对手写字段成立：model / brand / category 如果是按旧名字推断出来的，
+        // 必须让新名字重算，否则第一次存成「我的机型」之后，改名也永远显示「我的机型」
+        // （列表 label 取 model）。规则收在 shared 里，测试可以直接跑。
+        const out = Object.assign(mergeDeviceMeta(base, name, id), {
             templateTag: '机型',
             canvasRatio: base.canvasRatio || '2:3',
             layers: clean
@@ -1478,6 +1564,29 @@ handleIpc('save-device', (e, payload) => {
     } catch (err) {
         return { ok: false, error: String(err && err.message || err) };
     }
+});
+
+// 只改名字，不碰素材与版式。
+//
+// 为什么不复用 save-device：那条路要重新上传 PNG、重挖屏幕、按三个角重算槽位，
+// 改个名字却要用户对着屏幕再点三个角，等于惩罚。
+// 具体改写（templateName / 派生元数据 / 标题文本）收在 device-rename 里，水果测试可以直接跑。
+// 老用户已经存成「我的机型」的条目，用这个入口一次就能改回来。
+handleIpc('rename-device', (e, payload) => {
+    if (!isTrustedFrame(e)) return BLOCKED;
+    const p = payload || {};
+    const id = String(p.id || '').replace(/[^0-9a-z_-]/gi, '');
+    const name = String(p.name || '').trim().slice(0, 40);
+    if (!id) return { ok: false, error: '机型 id 无效' };
+    if (!name) return { ok: false, error: '名字不能为空' };
+    const inBuiltin = fs.existsSync(path.join(DEVICES_DIR, id + '.json'));
+    const file = inBuiltin
+        ? path.join(DEVICES_DIR, id + '.json')
+        : path.join(USER_DEVICES_DIR, id + '.json');
+    if (!fs.existsSync(file)) return { ok: false, error: '机型文件不存在' };
+    const res = renameDeviceFile(file, id, name);
+    if (!res.ok) return res;
+    return { ok: true, id, name: res.name, model: res.model, builtin: inBuiltin };
 });
 
 // 把自建机型转成内置：复制素材与模板进 assets/devices，改掉 image.src，

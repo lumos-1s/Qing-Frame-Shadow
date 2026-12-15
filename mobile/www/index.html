@@ -278,6 +278,32 @@
   </div>
 </div>
 
+<!-- 添加机型：白底机身图 → 点三个角框出屏幕 → 存本机 -->
+<div id="deviceAddSheet" class="modal da-modal" hidden>
+  <div class="modal-mask" data-device-add-close></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="daTitle">
+    <div class="da-head">
+      <h2 id="daTitle">添加机型</h2>
+      <button id="daClose" class="da-close" type="button" aria-label="关闭">×</button>
+    </div>
+    <p class="panel-note" id="daTip">选一张白底（或纯色底）机身图，机身背景会自动抠掉。</p>
+    <div class="da-stage" id="daStage">
+      <canvas id="daCanvas" width="10" height="10" hidden
+        aria-label="机身图：点屏幕任意三个角"></canvas>
+      <button id="daPickImg" class="da-empty-btn" type="button">选择机身图</button>
+    </div>
+    <p class="da-stat" id="daStat">还没有选图</p>
+    <label class="da-name"><span>机型名称</span>
+      <input id="daName" type="text" maxlength="30" placeholder="如 NIKON Z6 III" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="modal-acts">
+      <button id="daUndo" type="button" disabled>撤销</button>
+      <button id="daPickAgain" type="button" hidden>换一张</button>
+      <button id="daSave" class="act-btn primary" type="button" disabled>保存机型</button>
+    </div>
+  </div>
+</div>
+
 <!-- 导出选项：范围 / 长边 / 格式 / 画质；记住上次选择 -->
 <div id="exportSheet" class="modal" hidden>
   <div class="modal-mask" data-export-close></div>
@@ -418,6 +444,7 @@
 <script src="js/device-schema.js"></script>
 <script src="js/device-layouts.js"></script>
 <script src="js/device-bundle.js"></script>
+<script src="js/device-add.js"></script>
 <script src="js/color-binding.js"></script>
 <script src="js/color-schemes.js"></script>
 <script src="js/engine.js"></script>

@@ -1,0 +1,99 @@
+{
+ "templateName": "SONY A6700",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.07,
+   "text": "SONY A6700",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1,
+   "bind": "device.name"
+  },
+  {
+   "type": "line",
+   "x1": 0.24,
+   "y1": 0.098,
+   "x2": 0.76,
+   "y2": 0.098,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2271,
+   "y": 0.3565,
+   "w": 0.3999,
+   "h": 0.1619,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2271,
+   "y": 0.3565,
+   "w": 0.3999,
+   "h": 0.1619,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.05
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/sony-a6700.png",
+   "x": 0.1,
+   "y": 0.2584,
+   "w": 0.8,
+   "h": 0.2832
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.6036,
+   "text": "f/4.5 · 1/160 s · ISO 100",
+   "size": 0.014,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec",
+   "placeholder": "f/4.5 · 1/160 s · ISO 100"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.6316,
+   "text": "2026.12",
+   "size": 0.012,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "",
+   "placeholder": "2026.12"
+  }
+ ],
+ "brand": "SONY",
+ "model": "A6700",
+ "category": "APS-C"
+}

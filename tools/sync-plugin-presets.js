@@ -41,6 +41,9 @@ const EXEMPT = {
         'exifStateFor', 'drawStickerItem', 'drawLogoItem', 'drawOrderedUserElements',
         'collageTemplateOf', 'collageRectsOf', 'collageTemplateList', 'flowTextDigits',
         'flowCanvasRatio', 'flowColsOf', 'buildFlowRects', 'drawFlowYearGlyph', 'flowStemLength',
+        'flowYearGeometry', 'flowYearGlyphRects', 'flowYearRelaxedRects', 'flowFreeRectsOf',
+        'flowRowsBest', 'tileFlowRect', 'flowBlockCropCost', 'flowGlyphCutXs', 'flowSplitWideRects',
+        'buildFlowRectsAroundGlyph',
         'drawCollageBorder', 'puzzleProxyEdgeOf', 'srcPxW', 'srcPxH', 'puzzleProxyOf',
         'sw2', 'sh2', 'prewarmPuzzleProxies', '_pzBlurTmpOf'
     ],

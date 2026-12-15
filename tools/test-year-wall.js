@@ -80,7 +80,7 @@ app.whenReady().then(async () => {
     })()`);
     check(setup.uiYear === setup.year && !setup.disabled, 'UI 年份自动填当前年，输入框仍可直接编辑', JSON.stringify(setup));
     check(setup.rects === 12, '12 张（≥8）也能铺墙', String(setup.rects));
-    check(/×\s*\d+\s*列/.test(setup.hint), '提示里带实际列数', setup.hint);
+    check(/实际铺\s*\d+\s*张/.test(setup.hint) && /数字先占位/.test(setup.hint), '提示说明数字占位绕字排布与实际张数', setup.hint);
 
     const cols = await exec(`(() => {
         const p = { flowCols:10, canvasRatio:'16:9', flowCount:72 };
@@ -126,6 +126,109 @@ app.whenReady().then(async () => {
     })()`);
     check(restored.text === restored.year && restored.auto === 1 && !restored.disabled,
         '重新跟随今年恢复当前年，输入框依然可直接编辑', JSON.stringify(restored));
+
+    // 逐字输入回归：以前每次 input 都 padStart 写回 4 位并把光标扔到末尾，
+    // 输「1999」会停在「0001」，清空还会变「0000」。现在草稿保留原文，满 4 位才重排，change 时补零定稿。
+    const typing = await exec(`(() => {
+        const A = window.App;
+        A.setWallAutoYear(true);
+        const el = document.getElementById('tfWallYear');
+        const log = [];
+        const typeChar = (ch) => {
+            const s = el.selectionStart, e = el.selectionEnd;
+            let nv = el.value.slice(0, s) + ch + el.value.slice(e);
+            if (nv.length > 4) nv = nv.slice(0, 4);
+            el.value = nv;
+            const pos = Math.min(nv.length, s + 1);
+            el.setSelectionRange(pos, pos);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            log.push(el.value + '|' + A.template.puzzle.flowYear.text);
+        };
+        el.focus(); el.select();
+        for (const ch of '1999') typeChar(ch);
+        const typed = { val: el.value, text: A.template.puzzle.flowYear.text, auto: A.template.puzzle.flowYear.auto,
+                        sel: el.selectionStart, log };
+        el.value = '';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        const cleared = { val: el.value, text: A.template.puzzle.flowYear.text };
+        // 失焦/回车触发 change：不足 4 位补零定稿（空串回当前年），不留在 0000
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        const committed = { val: el.value, text: A.template.puzzle.flowYear.text, auto: A.template.puzzle.flowYear.auto };
+        // 再输入不足 4 位就失焦：按补零定稿成 4 位
+        el.focus(); el.select();
+        el.value = '202'; el.dispatchEvent(new Event('input', { bubbles: true }));
+        const three = { val: el.value, text: A.template.puzzle.flowYear.text };
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        const threeDone = { val: el.value, text: A.template.puzzle.flowYear.text };
+        return { typed, cleared, committed, three, threeDone };
+    })()`);
+    check(typing.typed.val === '1999' && typing.typed.text === '1999' && typing.typed.auto === 0 && typing.typed.sel === 4,
+        '年份逐字输入 1999 不被补零写回打断（光标留在末尾）', JSON.stringify(typing.typed));
+    check(typing.cleared.val === '' && typing.cleared.text === '',
+        '清空年份时保持空草稿，不回填 0000/今年', JSON.stringify(typing.cleared));
+    check(typing.committed.val === typing.committed.text && /^\d{4}$/.test(typing.committed.text) && typing.committed.auto === 0,
+        '年份失焦提交补全为四位并退出跟随', JSON.stringify(typing.committed));
+    check(typing.three.val === '202' && typing.threeDone.text === '0202' && typing.threeDone.val === '0202',
+        '不足四位失焦补零定稿', JSON.stringify({ three: typing.three, done: typing.threeDone }));
+
+    // 年度数字先占位：照片块只落在数字笔画之外的空隙（含字腔/字间缝），
+    // 互不重叠也不压到笔画；张数不够走粗排（字框占位），不出现黑洞也不丢张数。
+    const glyphLayout = await exec(`(() => {
+        const p = JSON.parse(JSON.stringify(window.App.presets.find(x => x.templateName === '年度照片墙').puzzle));
+        const aspects = Array.from({ length: 72 }, (_, i) => [1.5, 0.666, 1.33, 0.75, 1.77, 0.8, 1, 1.5][i % 8]);
+        const mk = (n) => aspects.slice(0, n).map(a => ({ w: a, h: 1 }));
+        const area = (r) => r[2] * r[3];
+        const hit = (a, b) => a[0] < b[0] + b[2] - 1e-6 && b[0] < a[0] + a[2] - 1e-6 && a[1] < b[1] + b[3] - 1e-6 && b[1] < a[1] + a[3] - 1e-6;
+        const analyze = (pz, n) => {
+            const ink = window.__flowYearGlyphRects(pz);
+            const rects = window.__buildFlowRects(pz, mk(n));
+            let overlaps = 0, inkHits = 0, bad = 0, maxAr = 0, maxCropDev = 0, sumCropDev = 0;
+            for (let i = 0; i < rects.length; i++) {
+                const r = rects[i];
+                if (!(r[2] > 0 && r[3] > 0) || r[0] < -1e-6 || r[1] < -1e-6 || r[0] + r[2] > 1 + 1e-6 || r[1] + r[3] > 1 + 1e-6) bad++;
+                maxAr = Math.max(maxAr, r[2] * (16 / 9) / r[3]);
+                // 槽位与照片原始比例的对数偏差：越接近 0，照片被 cover 裁掉的部分越少
+                const dev = Math.abs(Math.log(Math.max(1e-9, (r[2] * (16 / 9) / r[3]) / aspects[i])));
+                maxCropDev = Math.max(maxCropDev, dev);
+                sumCropDev += dev;
+                for (const k of ink) if (hit(r, k)) inkHits++;
+                for (let j = i + 1; j < rects.length; j++) if (hit(r, rects[j])) overlaps++;
+            }
+            // 数字 2 上横正下方的缺口（字框内、笔画之间）：只能被字框内的照片块铺满，
+            // 不能和左侧画布边距拼成一条跨过笔画首端的长条；单张照片槽也不该被拉成细长条。
+            let notchN = 0, notchCross = 0, notchA = 0;
+            for (const r of rects) {
+                if (r[1] >= 0.4143 - 1e-3 && r[1] + r[3] <= 0.4714 + 1e-3) {
+                    if (r[0] < 0.1 - 1e-3 && r[0] + r[2] > 0.1 + 1e-3) notchCross++;
+                    if (r[0] >= 0.1 - 1e-3 && r[0] + r[2] <= 0.1932 + 1e-3) { notchN++; notchA += area(r); }
+                }
+            }
+            const sum = rects.reduce((s, r) => s + area(r), 0);
+            const inkA = ink.reduce((s, r) => s + area(r), 0);
+            return { n: rects.length, inkN: ink.length, overlaps, inkHits, bad, sum, free: 1 - inkA, maxAr, notchN, notchCross, notchA, maxCropDev, meanCropDev: sumCropDev / Math.max(1, rects.length) };
+        };
+        const full = analyze(p, 72);
+        const low = analyze(p, 12);
+        const rotated = analyze(Object.assign({}, p, { canvasRatio: '4:5' }), 72);
+        const outline = analyze(Object.assign({}, p, { flowYear: Object.assign({}, p.flowYear, { outline: 1 }) }), 12);
+        return { full, low, rotated, outline };
+    })()`);
+    check(glyphLayout.full.n === 72 && glyphLayout.full.inkN > 0, '数字占位：72 张全部落位且字形有占位块', JSON.stringify(glyphLayout.full));
+    check(glyphLayout.full.inkHits === 0 && glyphLayout.full.overlaps === 0 && glyphLayout.full.bad === 0,
+        '数字占位：照片块不压笔画、互不重叠、不出画布', JSON.stringify(glyphLayout.full));
+    check(glyphLayout.full.notchCross === 0 && glyphLayout.full.notchN >= 2 && Math.abs(glyphLayout.full.notchA - 0.0932 * 0.0571) < 1e-4,
+        '数字 2 上横下的缺口：照片只在字框内排满、不越出笔画首端，且拆成多张不拉长', JSON.stringify(glyphLayout.full));
+    check(glyphLayout.full.maxAr <= 3.0,
+        '数字占位：72 张时没有 6:1 这类被拉长的照片槽', JSON.stringify(glyphLayout.full));
+    check(glyphLayout.full.maxCropDev < 0.15 && glyphLayout.full.meanCropDev < 0.05,
+        '照片尽量完整显示：72 张混排时每张槽位比例贴近原图（最大裁切偏差<15%，平均<5%）', JSON.stringify({ maxCropDev: glyphLayout.full.maxCropDev, meanCropDev: glyphLayout.full.meanCropDev }));
+    check(Math.abs(glyphLayout.full.sum - glyphLayout.full.free) < 1e-3,
+        '数字占位：空隙被照片铺满，份额=1-字形面积', JSON.stringify(glyphLayout.full));
+    check(glyphLayout.rotated.inkHits === 0 && glyphLayout.rotated.overlaps === 0 && Math.abs(glyphLayout.rotated.sum - glyphLayout.rotated.free) < 1e-3,
+        '数字占位：换画布比例（4:5）仍贴合', JSON.stringify(glyphLayout.rotated));
+    check(glyphLayout.low.n === 12 && Math.abs(glyphLayout.low.sum - 1) < 1e-3,
+        '低张数（12 张）走字框粗排：不丢张数、整幅不留空', JSON.stringify(glyphLayout.low));
+    check(glyphLayout.outline.n === 12, '只描边模式退回整幅铺底（不按字块挖空）', JSON.stringify(glyphLayout.outline));
 
     // 七段数字的 7 没有下横：竖笔必须落到字底，否则比 2/0 矮整整一笔画，
     // 手机小屏上就成了"最后一个数字显示不全"。直接测引擎里那条长度公式。

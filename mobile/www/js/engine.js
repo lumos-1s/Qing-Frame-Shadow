@@ -2230,9 +2230,369 @@ function flowColsOf(p, count) {
     return clamp(cols, 1, Math.min(12, Math.max(1, count)));
 }
 
-// 背景照片墙：错落的竖向瀑布流。每列宽度略有差异，列内按照片宽高比分配高度，
-// 列与列的横向接缝错开，形成参考图里那种大小不一、参差但有秩序的拼贴。
-// 只吃 items 里的照片，一张只出现一次；count = min(目标数量, 实际照片数)。
+// 年度数字先占位：把四个数字的笔画拆成 5 行 × 3 列（横 t / 中段 u / 横 t / 中段 u / 横 t）
+// 的互不重叠矩形，坐标是相对画布的 0..1 比例。drawFlowYearGlyph 的七段路径与这里严格等价，
+// 只是那里按像素画、这里按比例算，让排版阶段的「照片避让数字」和最终字形是同一条边界。
+function flowYearGeometry(pk) {
+    const cfg = (pk && pk.flowYear) || {};
+    if (cfg.enabled === 0) return { rects: [], boxes: [] };
+    const digits = flowTextDigits(pk);
+    const span = clamp(Number(cfg.width) || 0.8, 0.5, 0.85);
+    const R = flowCanvasRatio(pk);
+    const unit = 4 * FLOW_DIGIT_ASPECT + 3 * FLOW_DIGIT_GAP;
+    const dw = span * FLOW_DIGIT_ASPECT / unit;   // 单字宽 / 画布宽
+    const gap = span * FLOW_DIGIT_GAP / unit;     // 字间距 / 画布宽
+    const dh = span * R / unit;                   // 数字总高 / 画布高
+    // 笔画厚按像素算，但横竖落在不同比例尺上：竖笔占宽 tx 要再除画布比 R
+    const tx = span * FLOW_DIGIT_STROKE / unit;
+    const ty = dh * FLOW_DIGIT_STROKE;
+    const x0 = (1 - span) / 2;
+    const pos = cfg.pos || 'middle';
+    const rawY = pos === 'top' ? 0.10 : pos === 'bottom' ? 0.78 - dh : (1 - dh) / 2;
+    const y0 = clamp(rawY, 0, Math.max(0, 1 - dh));
+    if (dh <= 0 || dw <= 0 || tx <= 0 || ty <= 0) return { rects: [], boxes: [] };
+    const u = Math.max(0, (dh - ty * 3) / 2);
+    const rowY = [0, ty, ty + u, 2 * ty + u, 2 * ty + 2 * u].map((v) => y0 + v);
+    const rowH = [ty, u, ty, u, ty];
+    const rects = [];
+    const boxes = [];
+    for (let d = 0; d < 4; d++) {
+        const lit = FLOW_DIGIT_SEGMENTS[digits[d]] || FLOW_DIGIT_SEGMENTS['8'];
+        const has = (s) => lit.indexOf(s) >= 0;
+        const a = has('a'), b = has('b'), c = has('c'), dd = has('d');
+        const e = has('e'), f = has('f'), g = has('g');
+        const x = x0 + d * (dw + gap);
+        boxes.push([x, y0, dw, dh]);
+        for (let r = 0; r < 5; r++) {
+            const yy = rowY[r], hh = rowH[r];
+            if (hh <= 0) continue;
+            let cols;
+            if (r === 0) cols = a ? [1, 1, 1] : null;
+            else if (r === 4) cols = dd ? [1, 1, 1] : null;
+            else if (r === 2) cols = [g || (f && e) ? 1 : 0, g ? 1 : 0, g || (b && c) ? 1 : 0];
+            else if (r === 1) cols = [f ? 1 : 0, 0, b ? 1 : 0];
+            else cols = [e ? 1 : 0, 0, c ? 1 : 0];
+            if (!cols || (cols[0] + cols[1] + cols[2]) === 0) continue;
+            if (cols[0] && cols[1] && cols[2]) {
+                rects.push([x, yy, dw, hh]);
+            } else {
+                if (cols[0]) rects.push([x, yy, tx, hh]);
+                if (cols[1]) rects.push([x + tx, yy, Math.max(0, dw - 2 * tx), hh]);
+                if (cols[2]) rects.push([x + dw - tx, yy, tx, hh]);
+            }
+        }
+    }
+    return { rects, boxes, x0, y0, dw, gap, dh, span };
+}
+
+function flowYearGlyphRects(pk) {
+    return flowYearGeometry(pk).rects;
+}
+
+// 照片太少、空隙块装不下一张一块时退到「按字框占位」的粗排：
+// 上下条带、左右边条、字间缝，再加 4 个字框背后的照片块——字框块会被字形盖住大半，
+// 只从字腔/缺口露出来，保证低张数时不留下黑洞。
+function flowYearRelaxedRects(g) {
+    const out = [];
+    const top = g.y0, bottom = 1 - (g.y0 + g.dh);
+    if (top > 1e-6) out.push([0, 0, 1, top]);
+    if (bottom > 1e-6) out.push([0, g.y0 + g.dh, 1, bottom]);
+    const left = g.x0, right = 1 - (g.x0 + g.span);
+    if (left > 1e-6) out.push([0, g.y0, left, g.dh]);
+    if (right > 1e-6) out.push([g.x0 + g.span, g.y0, right, g.dh]);
+    for (let d = 0; d < 3; d++) {
+        const rx = g.x0 + d * (g.dw + g.gap) + g.dw;
+        if (g.gap > 1e-6) out.push([rx, g.y0, g.gap, g.dh]);
+    }
+    for (const b of g.boxes) out.push([b[0], b[1], b[2], b[3]]);
+    return out;
+}
+
+// 数字占位后的可用空隙：对笔画矩形做坐标压缩，把没被笔画盖住的格子按
+// 「同一行连续段、上下相同段合并」拼成互不重叠的矩形（上下条带、字间缝、字腔、缺口）。
+// cuts 是额外竖切线（字框左右边）：缺口和画布边/字间缝之间即使没有笔画隔开也不合并，
+// 避免「数字 2 上横下方的缺口」和左侧边距被拼成一条 6:1 的长条照片，缺口刚好止于笔画首端。
+function flowFreeRectsOf(ink, cuts) {
+    const xs = [0, 1], ys = [0, 1];
+    for (const r of ink) { xs.push(r[0], r[0] + r[2]); ys.push(r[1], r[1] + r[3]); }
+    const cutXs = [];
+    for (const v of (cuts || [])) {
+        if (Number.isFinite(v) && v > 1e-6 && v < 1 - 1e-6) { xs.push(v); cutXs.push(v); }
+    }
+    const uniq = (arr) => {
+        arr.sort((a, b) => a - b);
+        const out = [];
+        for (const v of arr) {
+            const cv = clamp(v, 0, 1);
+            if (!out.length || cv - out[out.length - 1] > 1e-6) out.push(cv);
+        }
+        return out;
+    };
+    const X = uniq(xs), Y = uniq(ys);
+    const nx = X.length - 1, ny = Y.length - 1;
+    if (nx <= 0 || ny <= 0) return [[0, 0, 1, 1]];
+    // 记录哪些列边界是「只切不分」的切线：跨过它的连续空白段必须断开
+    const cutAt = new Set();
+    for (let i = 0; i < X.length; i++) {
+        if (cutXs.some((c) => Math.abs(c - X[i]) < 1e-6)) cutAt.add(i);
+    }
+    const blocked = (cx, cy) => {
+        for (const r of ink) {
+            if (cx > r[0] + 1e-9 && cx < r[0] + r[2] - 1e-9 && cy > r[1] + 1e-9 && cy < r[1] + r[3] - 1e-9) return true;
+        }
+        return false;
+    };
+    let active = new Map();
+    const out = [];
+    for (let j = 0; j < ny; j++) {
+        const cy = (Y[j] + Y[j + 1]) / 2;
+        const next = new Map();
+        let i = 0;
+        while (i < nx) {
+            const cx = (X[i] + X[i + 1]) / 2;
+            if (blocked(cx, cy)) { i++; continue; }
+            let k = i;
+            while (k < nx && !blocked((X[k] + X[k + 1]) / 2, cy)) {
+                if (k > i && cutAt.has(k)) break;
+                k++;
+            }
+            const key = i + ',' + k;
+            let rec = active.get(key);
+            if (rec) rec[3] = Y[j + 1] - rec[1];
+            else { rec = [X[i], Y[j], X[k] - X[i], Y[j + 1] - Y[j]]; out.push(rec); }
+            next.set(key, rec);
+            i = k;
+        }
+        active = next;
+    }
+    return out.filter((r) => r[2] > 1e-4 && r[3] > 1e-4);
+}
+
+// 块内排照片的行划分：在「哪些照片同一行」的所有切法里挑让整块拟合系数 fit 最接近 1 的。
+// 同一行内每张按宽高比占宽（槽位像素比例 = 照片比例 / fit），整块行高再统一缩放 fit 去凑满块高；
+// fit 越接近 1，照片被 cover 裁掉的部分越少。k≤13 穷举全部 2^(k-1) 种切法，
+// 更大的块从整块一行起贪心加刀。返回 { fit, rowEnds, cost: |ln fit| }。
+function flowRowsBest(rect, photoIdxs, aspects, R) {
+    const h = rect[3];
+    const wide = rect[2] * (Number(R) > 0 ? Number(R) : 1); // 与 h 同尺度的像素宽
+    const k = photoIdxs.length;
+    const evaluate = (cuts) => {
+        let sumH = 0, rowA = 0;
+        const rowEnds = [];
+        for (let i = 0; i < k; i++) {
+            rowA += aspects[photoIdxs[i]];
+            if (i === k - 1 || cuts[i]) {
+                sumH += wide / Math.max(1e-6, rowA);
+                rowEnds.push(i + 1);
+                rowA = 0;
+            }
+        }
+        const fit = h / Math.max(1e-9, sumH);
+        return { cuts, fit, cost: Math.abs(Math.log(fit)), rowEnds };
+    };
+    if (k <= 13) {
+        let best = null;
+        const nCuts = k - 1;
+        const total = nCuts > 0 ? (1 << nCuts) : 1;
+        for (let mask = 0; mask < total; mask++) {
+            const cuts = new Array(nCuts);
+            for (let i = 0; i < nCuts; i++) cuts[i] = (mask >> i) & 1;
+            const ev = evaluate(cuts);
+            if (!best || ev.cost < best.cost - 1e-12) best = ev;
+        }
+        return best;
+    }
+    // 大块：从整块一行开始逐次挑「当前最优的那一刀」往上加，只留更优的一步
+    let cuts = new Array(k - 1).fill(0);
+    let best = evaluate(cuts);
+    let guard = 0;
+    while (guard++ < k) {
+        let next = null;
+        for (let p = 0; p < k - 1; p++) {
+            if (cuts[p]) continue;
+            const c2 = cuts.slice(); c2[p] = 1;
+            const ev = evaluate(c2);
+            if (!next || ev.cost < next.cost) next = ev;
+        }
+        if (!next || next.cost >= best.cost - 1e-12) break;
+        cuts = next.cuts; best = next;
+    }
+    return best;
+}
+
+// 块内排照片：先求最优行划分，再按行铺满整块。槽位顺序与 photoIdxs 顺序一致；
+// 槽位只是裁切窗，比例不匹配只影响 cover 的裁切，不会拉伸图片。
+function tileFlowRect(rect, photoIdxs, aspects, R) {
+    const [x, y, w, h] = rect;
+    const k = photoIdxs.length;
+    if (k <= 0) return [];
+    if (k === 1) return [[photoIdxs[0], x, y, w, h]];
+    const ratio = Number(R) > 0 ? Number(R) : 1;
+    const wide = w * ratio; // 与 h 同尺度的像素宽
+    const best = flowRowsBest(rect, photoIdxs, aspects, R);
+    const out = [];
+    let yy = y, start = 0;
+    for (const end of best.rowEnds) {
+        let rowA = 0;
+        for (let i = start; i < end; i++) rowA += aspects[photoIdxs[i]];
+        rowA = Math.max(1e-6, rowA);
+        const rh = (wide / rowA) * best.fit;
+        let xx = x;
+        for (let m = start; m < end; m++) {
+            const i = photoIdxs[m];
+            const rw = m === end - 1 ? Math.max(0, x + w - xx) : (w * aspects[i] / rowA);
+            if (rw > 0 && rh > 0) out.push([i, xx, yy, rw, rh]);
+            xx += rw;
+        }
+        yy += rh;
+        start = end;
+    }
+    return out;
+}
+
+// 某块分到这些照片时的裁切代价：块内所有槽位的裁切比例相同（= 1/fit），
+// 总代价 = 照片数 × |ln fit|，用来在「哪张照片进哪块」的交换优化里比较方案。
+function flowBlockCropCost(rect, idxs, aspects, R) {
+    const k = idxs.length;
+    if (k <= 0) return 0;
+    if (k === 1) {
+        const a = aspects[idxs[0]];
+        const blockAr = rect[2] * (Number(R) > 0 ? Number(R) : 1) / Math.max(1e-9, rect[3]);
+        return Math.abs(Math.log(Math.max(1e-9, a / blockAr)));
+    }
+    return k * flowRowsBest(rect, idxs, aspects, R).cost;
+}
+
+// 字框竖切线：每个数字左右边界处把空隙切开，缺口只落在字框里，不再和画布边距/字间缝拼成长条。
+function flowGlyphCutXs(g) {
+    const xs = [];
+    for (const b of (g && g.boxes) || []) { xs.push(b[0], b[0] + b[2]); }
+    return xs;
+}
+
+// 细长空隙（如数字 2 上横下方、字框内的缺口）：若这块本来就只摊到 1–2 张照片，
+// 单张会被裁成 6:1 的细条。竖向拆成更接近方形的几段，每段仍贴齐笔画边界；
+// 只在照片数够给每段至少 1 张时才拆，不影响面积分配与张数。
+function flowSplitWideRects(free, R, count, totalArea) {
+    const MAX_ASPECT = 2.0;
+    const rects = free.slice();
+    let blocks = rects.length;
+    let guard = 0;
+    while (blocks < count && guard++ < 64) {
+        let best = -1, bestAr = MAX_ASPECT;
+        for (let i = 0; i < rects.length; i++) {
+            const r = rects[i];
+            const est = count * r[2] * r[3] / Math.max(1e-9, totalArea);
+            const ar = r[2] * R / Math.max(1e-9, r[3]);
+            if (est <= 2 && ar > bestAr) { bestAr = ar; best = i; }
+        }
+        if (best < 0) break;
+        const r = rects[best];
+        const k = Math.min(Math.ceil(bestAr / MAX_ASPECT), count - blocks + 1);
+        if (k < 2) break;
+        rects.splice(best, 1);
+        for (let j = 0; j < k; j++) rects.push([r[0] + r[2] * j / k, r[1], r[2] / k, r[3]]);
+        blocks += k - 1;
+    }
+    return rects;
+}
+
+// 数字占位版年度墙：先放数字，照片在四周空隙/字腔里按面积分配张数、逐块铺满。
+// 每张照片仍然只出现一次；返回顺序与照片顺序一致（第 i 个矩形就是第 i 张照片的槽）。
+function buildFlowRectsAroundGlyph(p, list, count) {
+    // 只描边时字形内部本就透照片，不需要让位（退回整幅瀑布流铺底，数字描边压在上面）
+    if (p.flowYear && p.flowYear.outline === 1) return null;
+    const g = flowYearGeometry(p);
+    if (!g.rects.length) return null;
+    let free = flowFreeRectsOf(g.rects, flowGlyphCutXs(g));
+    let relaxedUsed = false;
+    if (free.length > count) {
+        const relaxed = flowYearRelaxedRects(g);
+        if (relaxed.length > count) return null;
+        free = relaxed;
+        relaxedUsed = true;
+    }
+    const totalArea = free.reduce((s, r) => s + r[2] * r[3], 0);
+    if (!free.length || totalArea <= 0) return null;
+    const R = flowCanvasRatio(p);
+    if (!relaxedUsed) free = flowSplitWideRects(free, R, count, totalArea);
+    // 阅读顺序（上→下、左→右）分块，再把照片按面积比例分过去
+    free.sort((a, b) => (Math.abs(a[1] - b[1]) > 1e-4 ? a[1] - b[1] : a[0] - b[0]));
+    const alloc = free.map((r) => Math.floor(count * (r[2] * r[3]) / totalArea));
+    let left = count - alloc.reduce((s, v) => s + v, 0);
+    const order = free.map((r, i) => ({ i, frac: count * (r[2] * r[3]) / totalArea - alloc[i] }))
+        .sort((a, b) => b.frac - a.frac);
+    for (let k = 0; left > 0; k++, left--) alloc[order[k % order.length].i]++;
+    // 张数够时每块至少 1 张，避免字腔/缺口漏成白洞；不够时按面积保大的
+    if (count >= free.length) {
+        for (let i = 0; i < free.length; i++) {
+            while (alloc[i] === 0) {
+                const donor = alloc.indexOf(Math.max.apply(null, alloc));
+                if (donor === i || alloc[donor] <= 1) break;
+                alloc[donor]--; alloc[i]++;
+            }
+        }
+    } else {
+        const spare = free.map((r, i) => ({ i, area: r[2] * r[3] })).sort((a, b) => b.area - a.area);
+        for (const it of spare) {
+            if (count <= 0) break;
+            if (alloc[it.i] === 0) {
+                const donor = alloc.indexOf(Math.max.apply(null, alloc));
+                if (alloc[donor] > 1) { alloc[donor]--; alloc[it.i] = 1; }
+            }
+        }
+    }
+    // 先把照片按顺序切成每块应得的张数，再做「交换照片」优化：
+    // 同一组照片里，竖图和横图换到更合适的块后 fit 更接近 1，照片被裁得最少。
+    const blocks = [];
+    let next = 0;
+    for (let i = 0; i < free.length; i++) {
+        const k = Math.min(alloc[i], count - next);
+        if (k <= 0) continue;
+        const idxs = [];
+        for (let m = 0; m < k; m++) idxs.push(next++);
+        blocks.push({ rect: free[i], idxs, cost: 0 });
+    }
+    const costs = blocks.map((b) => flowBlockCropCost(b.rect, b.idxs, list, R));
+    // 贪心交换：每轮在所有「跨块的两张照片互换」里挑总代价下降最多的一步，直到没有改进或 12 轮
+    for (let pass = 0; pass < 12; pass++) {
+        let bestGain = 1e-4, bi = -1, bj = -1, bii = -1, bjj = -1;
+        for (let a = 0; a < blocks.length; a++) {
+            const ba = blocks[a];
+            for (let b = a + 1; b < blocks.length; b++) {
+                const bb = blocks[b];
+                for (let x = 0; x < ba.idxs.length; x++) {
+                    for (let y = 0; y < bb.idxs.length; y++) {
+                        const ia = ba.idxs[x], ib = bb.idxs[y];
+                        if (Math.abs(list[ia] - list[ib]) < 1e-6) continue;
+                        ba.idxs[x] = ib; bb.idxs[y] = ia;
+                        const ca = flowBlockCropCost(ba.rect, ba.idxs, list, R);
+                        const cb = flowBlockCropCost(bb.rect, bb.idxs, list, R);
+                        ba.idxs[x] = ia; bb.idxs[y] = ib;
+                        const gain = costs[a] + costs[b] - ca - cb;
+                        if (gain > bestGain) { bestGain = gain; bi = a; bj = b; bii = x; bjj = y; }
+                    }
+                }
+            }
+        }
+        if (bi < 0) break;
+        const ba = blocks[bi], bb = blocks[bj];
+        const tmp = ba.idxs[bii]; ba.idxs[bii] = bb.idxs[bjj]; bb.idxs[bjj] = tmp;
+        costs[bi] = flowBlockCropCost(ba.rect, ba.idxs, list, R);
+        costs[bj] = flowBlockCropCost(bb.rect, bb.idxs, list, R);
+    }
+    const out = new Array(count);
+    for (const b of blocks) {
+        for (const t of tileFlowRect(b.rect, b.idxs, list, R)) out[t[0]] = [t[1], t[2], t[3], t[4]];
+    }
+    // 极端情况下（分配误差）剩余照片用整幅兜底，保证不丢张数
+    for (let i = 0; i < count; i++) if (!out[i]) out[i] = [0, 0, 1, 1];
+    return out;
+}
+
+// 背景照片墙：默认错落的竖向瀑布流；年度数字开启时改为「数字先占位、照片绕字排」。
+// 每列宽度略有差异，列内按照片宽高比分配高度，列与列的横向接缝错开，形成参考图里那种
+// 大小不一、参差但有秩序的拼贴。只吃 items 里的照片，一张只出现一次。
 function buildFlowRects(pk, items) {
     const p = pk || {};
     const list = (Array.isArray(items) ? items : []).map((it) => {
@@ -2244,6 +2604,8 @@ function buildFlowRects(pk, items) {
     if (!list.length) return [];
     const target = clamp(Math.round(Number(p.flowCount) || 72), 1, 120);
     const count = Math.min(target, list.length);
+    const around = buildFlowRectsAroundGlyph(p, list, count);
+    if (around) return around;
     const cols = flowColsOf(p, count);
 
     const rawW = [];
@@ -3174,6 +3536,9 @@ window.PUZZLE_LAYOUT_TYPES = PUZZLE_LAYOUT_TYPES;
 window.PUZZLE_LAYOUT_AXES = PUZZLE_LAYOUT_AXES;
 window.__buildPuzzleSlots = buildPuzzleSlots;
 window.__buildFlowRects = buildFlowRects;
+window.__flowYearGlyphRects = flowYearGlyphRects;
+window.__flowYearGeometry = flowYearGeometry;
+window.__flowFreeRectsOf = flowFreeRectsOf;
 window.__flowColsOf = flowColsOf;
 window.__flowStemLength = flowStemLength;
 window.__collageRects = collageRectsOf;

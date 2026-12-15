@@ -68,6 +68,10 @@ const filesSrc = read('src/main/device-files.js');
     check(mainSrc.indexOf('function deviceThumbOf') >= 0, 'B 缩略图生成函数存在');
     check(mainSrc.indexOf('dst.mtimeMs >= src.mtimeMs') >= 0, 'B 素材更新后缩略图自动过期重生成');
     check(mainSrc.indexOf('const thumb = thumbAbs') >= 0, 'B list-devices 回传缩略图路径');
+    // 重框会原地重写缩略图，URL 不变时 Chromium 按旧缓存还图 → 列表看着没变。
+    // 缩略图 URL 必须带 mtime 版本号（画布侧的 forgetImage 早有 ?v=，列表曾漏掉）。
+    check(mainSrc.indexOf('thumbVer') >= 0 && mainSrc.indexOf("'?v='") >= 0 && mainSrc.indexOf("'&v='") >= 0,
+        'B 缩略图 URL 带 mtime 版本号（重框后破图片缓存）');
     // 素材本身不能缩：8192 纸面导出时机身要 6500px 宽
     check(mainSrc.indexOf('素材本身不动') >= 0, 'B 原素材保持不变（注释锚点）');
     check(filesSrc.indexOf("stem + '-thumb.png'") >= 0, 'B 删除机型时清理缩略图');

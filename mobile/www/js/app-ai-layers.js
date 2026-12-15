@@ -604,6 +604,9 @@
             zoom: clamp(Number(src.zoom) || 1, 0.2, 6),
             // 槽位旋转（度，绕槽中心）：左右拼的机身倒过来时，屏幕里的照片必须一起倒。
             rotate: Number(src.rotate) || 0,
+            // 照片内容旋转（度，顺时针，只转槽位里的照片，槽位本身不动）：
+            // 上下拼 / 左右拼的每一侧可以单独转自己的照片，互不影响。
+            photoRot: ((Number(src.photoRot) || 0) % 360 + 360) % 360,
             // 模糊：做「用照片自己当背景」时用，单位画布像素
             blur: clamp(Number(src.blur) || 0, 0, 120),
             offsetX: clamp(Number(src.offsetX) || 0, -1, 1),
@@ -681,6 +684,7 @@
             ctx.filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : 'none';
             const ox = clamp(Number(slot.offsetX) || 0, -1, 1);
             const oy = clamp(Number(slot.offsetY) || 0, -1, 1);
+            const prot = ((Number(slot.photoRot) || 0) % 360 + 360) % 360;
             const draw = (dw, dh) => {
                 // 偏移按「还能挪多少」算：±1 = 照片边缘正好贴到槽边。
                 // 用槽宽比例算会挪过头，屏幕边上就漏出底色了。
@@ -694,12 +698,37 @@
                     by + (h - dh) / 2 + oy * maxOy,
                     dw, dh);
             };
-            if (slot.fit === 'contain') {
-                const s = Math.min(w / nw, h / nh) * zoom;
-                draw(nw * s, nh * s);
+            if (!prot) {
+                // 没转：与旧版逐像素一致
+                if (slot.fit === 'contain') {
+                    const s = Math.min(w / nw, h / nh) * zoom;
+                    draw(nw * s, nh * s);
+                } else {
+                    const s = Math.max(w / nw, h / nh) * zoom;
+                    draw(nw * s, nh * s);
+                }
             } else {
-                const s = Math.max(w / nw, h / nh) * zoom;
-                draw(nw * s, nh * s);
+                // 照片在槽位里绕中心转 prot 度：先按旋转后的外接框算铺满/完整显示的倍率，
+                // 保证 cover 时四角不露底、contain 时整张都在槽内，再以槽心为轴画。
+                // 270° 折成 -90° 再转，四分之一圈/半圈都是干净的弧度
+                const rad = (prot > 180 ? prot - 360 : prot) * Math.PI / 180;
+                const ca = Math.abs(Math.cos(rad));
+                const sa = Math.abs(Math.sin(rad));
+                const boxW = nw * ca + nh * sa;
+                const boxH = nw * sa + nh * ca;
+                const k = (slot.fit === 'contain'
+                    ? Math.min(w / boxW, h / boxH)
+                    : Math.max(w / boxW, h / boxH)) * zoom;
+                const dw = nw * k, dh = nh * k;
+                // 偏移分母按旋转后照片的外接框（铺在槽位平面上的实际宽高）算
+                const aw = boxW * k, ah = boxH * k;
+                const maxOx = Math.max(0, (aw - w) / 2);
+                const maxOy = Math.max(0, (ah - h) / 2);
+                slot._maxOx = maxOx;
+                slot._maxOy = maxOy;
+                ctx.translate(bx + w / 2 + ox * maxOx, by + h / 2 + oy * maxOy);
+                ctx.rotate(rad);
+                ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
             }
         } finally { ctx.restore(); }
     }

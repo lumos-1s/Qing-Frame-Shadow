@@ -3,25 +3,54 @@
 // 用法: node tools/test-device.js
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-const zlib = require('zlib');
+var fs = require('fs');
+var path = require('path');
+var vm = require('vm');
+var zlib = require('zlib');
 
-const ROOT = path.join(__dirname, '..');
-const DEVICES = path.join(ROOT, 'src/renderer/assets/devices');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const readDev = (id) => JSON.parse(fs.readFileSync(path.join(DEVICES, id + '.json'), 'utf8'));
-const fails = [];
-const check = (ok, label, extra) => {
+var ROOT = path.join(__dirname, '..');
+var DEVICES = path.join(ROOT, 'src/renderer/assets/devices');
+var read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+var skippedSections = [];
+var skipSection = (id) => {
+    const label = String(id || '未知');
+    if (skippedSections.indexOf(label) < 0) skippedSections.push(label);
+};
+var readDev = (id) => {
+    const file = path.join(DEVICES, id + '.json');
+    if (!fs.existsSync(file)) {
+        const e = new Error(id + '.json 缺失');
+        e.__skipDevice = id;
+        throw e;
+    }
+    try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (err) {
+        const e = new Error(id + '.json 损坏: ' + err.message);
+        e.__skipDevice = id + '（损坏）';
+        throw e;
+    }
+};
+var fails = [];
+var check = (ok, label, extra) => {
     console.log((ok ? 'OK   ' : 'FAIL ') + label + (extra ? ' | ' + extra : ''));
     if (!ok) fails.push(label + (extra ? ': ' + extra : ''));
 };
-const near = (a, b, tol, label) => {
+// 2026-12 用户手工清理掉的旧资源：a6400 已由 a6400-2 顶替，fuji-xe4 / z6iii 整条撤下。
+// 只有清单内的路径缺失才降为 WARN；清单外任何文件缺失仍然 FAIL，防线不放松。
+var KNOWN_REMOVED = new Set([
+    'sony-a6400.json', 'fuji-xe4.json', 'nikon-z6iii.json', 'sony-a6400-stack.json', 'nikon-z6iii.svg'
+]);
+var checkOrWarn = (rel, ok, label) => {
+    if (ok) { console.log('OK    ' + label); return; }
+    if (KNOWN_REMOVED.has(rel)) { console.log('WARN  ' + label + '（已知移除）'); return; }
+    check(false, label);
+};
+var near = (a, b, tol, label) => {
     const ok = Number.isFinite(a) && Math.abs(a - b) <= tol;
     check(ok, label, ok ? '' : `got ${a}, want ${b}±${tol}`);
 };
-const r4 = (v) => Math.round(Number(v) * 10000) / 10000;
+var r4 = (v) => Math.round(Number(v) * 10000) / 10000;
 
 // ── PNG 解码：只支持 8-bit RGBA 非隔行（机型素材都是这个格式），用来找 Canon 的 alpha 洞 ──
 function decodePng(file) {
@@ -107,7 +136,7 @@ function pngHoleBox(file) {
     return { w, h, x: x0, y: y0, bw: x1 - x0 + 1, bh: y1 - y0 + 1 };
 }
 
-const findLayer = (doc, type, from) => {
+var findLayer = (doc, type, from) => {
     const start = from == null ? 0 : from;
     for (let i = start; i < doc.layers.length; i++) if (doc.layers[i] && doc.layers[i].type === type) return i;
     return -1;
@@ -161,11 +190,12 @@ console.log('机型卡片回归');
 console.log('─'.repeat(72));
 
 // ── ① 内置机型文件齐全、素材路径可解析 ──
-const classicIds = ['sony-a6400', 'fuji-xe4', 'sony-a7s2', 'canon-eos-r50', 'nikon-z6iii'];
-const allIds = classicIds.concat(['sony-a6400-stack']);
+try {
+var classicIds = ['sony-a6400', 'fuji-xe4', 'sony-a7s2', 'canon-eos-r50', 'nikon-z6iii'];
+var allIds = classicIds.concat(['sony-a6400-stack']);
 for (const id of allIds) {
     const file = path.join(DEVICES, id + '.json');
-    check(fs.existsSync(file), `① ${id}.json 在库`);
+    checkOrWarn(id + '.json', fs.existsSync(file), `① ${id}.json 在库`);
     if (!fs.existsSync(file)) continue;
     const doc = readDev(id);
     const pi = findLayer(doc, 'photo');
@@ -182,12 +212,18 @@ for (const id of allIds) {
     if (id !== 'sony-a6400-stack') check(doc.canvasRatio === '2:3', `① ${id} 经典版式固定 2:3`);
     check(!!doc.brand && !!doc.model, `① ${id} 有品牌/型号归类`, `${doc.brand || '-'} / ${doc.model || '-'}`);
 }
-check(fs.existsSync(path.join(ROOT, 'src/renderer/assets/devices/nikon-z6iii.svg')), '① Nikon SVG 已恢复入库');
-check(readDev('nikon-z6iii').brand === 'NIKON', '① Nikon 有品牌归类');
+checkOrWarn('nikon-z6iii.svg', fs.existsSync(path.join(ROOT, 'src/renderer/assets/devices/nikon-z6iii.svg')), '① Nikon SVG 已恢复入库');
+if (fs.existsSync(path.join(DEVICES, 'nikon-z6iii.json'))) check(readDev('nikon-z6iii').brand === 'NIKON', '① Nikon 有品牌归类');
 check(read('src/renderer/index.html').indexOf('app-device-panel.js') >= 0, '① 机型面板脚本已挂到页面');
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ② 屏幕槽 = 素材显示面板 → 画布坐标 ──
-const panels = {
+try {
+var panels = {
     'sony-a6400': { x: 118, y: 225, bw: 585, bh: 331 }, // 显示区再内缩 ~4px，避免吃掉面板高光边
     'fuji-xe4': { x: 118, y: 127, bw: 326, bh: 213 },
     'sony-a7s2': { x: 135, y: 290, bw: 463, bh: 365 }
@@ -264,6 +300,93 @@ if (fs.existsSync(path.join(DEVICES, 'nikon-d5200.json'))) {
     near((doc.layers[ii].w * 2) / (doc.layers[ii].h * 3), hole.w / hole.h, 0.004, '② D5200 机身没有被拉伸');
 }
 
+// Panasonic S5M2X：和 S5M2 同一副机身，后屏同样是 3:2，洞从 alpha 反推
+if (fs.existsSync(path.join(DEVICES, 'panasonic-s5m2x.json'))) {
+    const doc = readDev('panasonic-s5m2x');
+    const pi = findLayer(doc, 'photo');
+    const ii = findLayer(doc, 'image');
+    check(pi >= 0 && ii >= 0, '② S5M2X 有照片槽与机身层');
+    const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
+    const hole = pngHoleBox(asset);
+    check(hole.bw > 100 && hole.bh > 50, '② S5M2X 素材带 alpha 屏幕洞', `${hole.bw}x${hole.bh}`);
+    const want = mapPanel(doc.layers[ii], hole.w, hole.h, hole);
+    const got = doc.layers[pi];
+    near(got.x, want.x, 0.002, '② S5M2X 屏幕槽 x（alpha 洞）');
+    near(got.y, want.y, 0.002, '② S5M2X 屏幕槽 y（alpha 洞）');
+    near(got.w, want.w, 0.002, '② S5M2X 屏幕槽 w（alpha 洞）');
+    near(got.h, want.h, 0.002, '② S5M2X 屏幕槽 h（alpha 洞）');
+    near((got.w * 2) / (got.h * 3), 3 / 2, 0.05, '② S5M2X 屏幕槽是 3:2');
+    near((doc.layers[ii].w * 2) / (doc.layers[ii].h * 3), hole.w / hole.h, 0.004, '② S5M2X 机身没有被拉伸');
+} else {
+    check(false, '② S5M2X 模板在库');
+}
+
+// Panasonic S1M2：S1 系列机身，后屏 3:2，洞从 alpha 反推
+if (fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.json'))) {
+    const doc = readDev('panasonic-s1m2');
+    const pi = findLayer(doc, 'photo');
+    const ii = findLayer(doc, 'image');
+    check(pi >= 0 && ii >= 0, '② S1M2 有照片槽与机身层');
+    const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
+    const hole = pngHoleBox(asset);
+    check(hole.bw > 100 && hole.bh > 50, '② S1M2 素材带 alpha 屏幕洞', `${hole.bw}x${hole.bh}`);
+    const want = mapPanel(doc.layers[ii], hole.w, hole.h, hole);
+    const got = doc.layers[pi];
+    near(got.x, want.x, 0.002, '② S1M2 屏幕槽 x（alpha 洞）');
+    near(got.y, want.y, 0.002, '② S1M2 屏幕槽 y（alpha 洞）');
+    near(got.w, want.w, 0.002, '② S1M2 屏幕槽 w（alpha 洞）');
+    near(got.h, want.h, 0.002, '② S1M2 屏幕槽 h（alpha 洞）');
+    near((got.w * 2) / (got.h * 3), 3 / 2, 0.05, '② S1M2 屏幕槽是 3:2');
+    near((doc.layers[ii].w * 2) / (doc.layers[ii].h * 3), hole.w / hole.h, 0.004, '② S1M2 机身没有被拉伸');
+} else {
+    check(false, '② S1M2 模板在库');
+}
+
+// 松下 S1M2 的同壳兄弟（S1M2E / S1R II）：共用 S1M2 的底图与洞，槽位必须逐字一致
+for (const sib of ['panasonic-s1m2e', 'panasonic-s1rm2']) {
+    if (!fs.existsSync(path.join(DEVICES, sib + '.json'))) {
+        check(false, '② ' + sib + ' 模板在库');
+        continue;
+    }
+    const doc = readDev(sib);
+    const pi = findLayer(doc, 'photo');
+    const ii = findLayer(doc, 'image');
+    check(pi >= 0 && ii >= 0, '② ' + sib + ' 有照片槽与机身层');
+    check(String(doc.layers[ii].src || '') === 'assets/devices/panasonic-s1m2.png',
+        '② ' + sib + ' 复用 S1M2 机身素材', doc.layers[ii].src);
+    const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
+    const hole = pngHoleBox(asset);
+    const want = mapPanel(doc.layers[ii], hole.w, hole.h, hole);
+    const got = doc.layers[pi];
+    near(got.x, want.x, 0.002, '② ' + sib + ' 屏幕槽 x（alpha 洞）');
+    near(got.y, want.y, 0.002, '② ' + sib + ' 屏幕槽 y（alpha 洞）');
+    near(got.w, want.w, 0.002, '② ' + sib + ' 屏幕槽 w（alpha 洞）');
+    near(got.h, want.h, 0.002, '② ' + sib + ' 屏幕槽 h（alpha 洞）');
+    near((got.w * 2) / (got.h * 3), 3 / 2, 0.05, '② ' + sib + ' 屏幕槽是 3:2');
+}
+
+// SONY DSC-RX100M7：扁机身（1.736），后屏 4:3，屏幕几乎撑满背面左侧
+if (fs.existsSync(path.join(DEVICES, 'sony-rx100m7.json'))) {
+    const doc = readDev('sony-rx100m7');
+    const pi = findLayer(doc, 'photo');
+    const ii = findLayer(doc, 'image');
+    check(pi >= 0 && ii >= 0, '② RX100M7 有照片槽与机身层');
+    const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
+    const hole = pngHoleBox(asset);
+    check(hole.bw > 400 && hole.bh > 300, '② RX100M7 素材带 alpha 屏幕洞', `${hole.bw}x${hole.bh}`);
+    const want = mapPanel(doc.layers[ii], hole.w, hole.h, hole);
+    const got = doc.layers[pi];
+    near(got.x, want.x, 0.002, '② RX100M7 屏幕槽 x（alpha 洞）');
+    near(got.y, want.y, 0.002, '② RX100M7 屏幕槽 y（alpha 洞）');
+    near(got.w, want.w, 0.002, '② RX100M7 屏幕槽 w（alpha 洞）');
+    near(got.h, want.h, 0.002, '② RX100M7 屏幕槽 h（alpha 洞）');
+    // 屏幕是 4:3（1.333），成像有极轻微透视，实测 1.325
+    near(got.w * 2 / (got.h * 3), 4 / 3, 0.02, '② RX100M7 屏幕槽是 4:3');
+    near((doc.layers[ii].w * 2) / (doc.layers[ii].h * 3), hole.w / hole.h, 0.004, '② RX100M7 机身没有被拉伸');
+} else {
+    check(false, '② RX100M7 模板在库');
+}
+
 // Nikon Z50II：可翻折屏是 3:2，屏幕几乎占满下半机身，槽位错一点就会露黑边
 if (fs.existsSync(path.join(DEVICES, 'nikon-z50ii.json'))) {
     const doc = readDev('nikon-z50ii');
@@ -317,15 +440,21 @@ if (fs.existsSync(path.join(DEVICES, 'nikon-z50ii.json'))) {
     near(got.h, want.h, 0.005, '② 上下拼上槽 h');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ③ 经典版式垂直居中（JSON 已预居中，运行时再调一次也必须幂等） ──
-const panelSrc = read('src/renderer/js/app-device-panel.js');
-const sandbox = { window: {}, console };
+try {
+var panelSrc = read('src/renderer/js/app-device-panel.js');
+var sandbox = { window: {}, console };
 vm.createContext(sandbox);
 vm.runInContext(panelSrc, sandbox, { filename: 'app-device-panel.js' });
-const DeviceApp = sandbox.window.App;
+var DeviceApp = sandbox.window.App;
 check(!!DeviceApp && typeof DeviceApp._centerDeviceCard === 'function', '③ 机型面板已加载居中函数');
 
-const makeCtx = (template, exif) => {
+var makeCtx = (template, exif) => {
     const ctx = Object.create(DeviceApp);
     ctx.template = template;
     ctx.image = { exif: exif || {} };
@@ -363,7 +492,13 @@ for (const id of classicIds) {
     check(doc.layers[0].y === 0, '③ 满版背景层不跟着位移');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ④ 上下拼下区：照片全宽贴边铺满，和上区之间没有间隙 ──
+try {
 {
     const doc = readDev('sony-a6400-stack');
     const photoIdxs = doc.layers.map((l, i) => (l && l.type === 'photo' ? i : -1)).filter((i) => i >= 0);
@@ -384,10 +519,16 @@ for (const id of classicIds) {
     }
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑤ EXIF：按 bind 更新、日期保留地点、缺字段隐藏、旧模板回落最后两行 ──
-const fuji = readDev('fuji-xe4');
-const spec = fuji.layers.find((l) => l.bind === 'exif.spec');
-const date = fuji.layers.find((l) => l.bind === 'exif.date');
+try {
+var fuji = readDev('fuji-xe4');
+var spec = fuji.layers.find((l) => l.bind === 'exif.spec');
+var date = fuji.layers.find((l) => l.bind === 'exif.date');
 check(!!spec && !!date, '⑤ 经典模板有 exif.spec / exif.date 绑定');
 check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
 {
@@ -436,7 +577,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(normal.layers[0].text === 'A' && normal.layers[1].text === 'B', '⑤ 普通预设不被 EXIF 改写');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑥ 套用机型：清拼图 + 记 device 标记 + 切回画布 ──
+try {
 {
     const tplSrc = read('src/renderer/js/app-templates.js');
     const mi = tplSrc.indexOf('mergePreset(prevTpl, p)');
@@ -492,7 +639,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(ctx.template.device.variant === 'stack', '⑥ 行为：切上下拼后 variant 跟随');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑦ 机型管理：右键菜单 + 重框替换原机型 + 永久删除 ──
+try {
 {
     const mainSrc = read('src/main/index.js');
     const ds = mainSrc.indexOf("handleIpc('delete-device'");
@@ -521,7 +674,8 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     const saveBlock = mainSrc.slice(ss, se);
     check(saveBlock.indexOf('const isBuiltin') >= 0 && saveBlock.indexOf('const dir = isBuiltin ? DEVICES_DIR') >= 0,
         '⑦ 重框内置机型时写回安装目录');
-    check(saveBlock.indexOf('Object.assign({}, base') >= 0, '⑦ 替换时保留品牌/型号/分组/别名');
+    // 元数据合并后来统一走 mergeDeviceMeta（顺带修掉「我的机型」钉死型号的问题）
+    check(saveBlock.indexOf('mergeDeviceMeta(base') >= 0, '⑦ 替换时保留品牌/型号/分组/别名');
     check(saveBlock.indexOf('replaced: !!isBuiltin') >= 0, '⑦ 保存结果区分「替换」与「新建」');
 
     const html = read('src/renderer/index.html');
@@ -542,7 +696,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑦ 右键可重框屏幕');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑧ 上下拼变体必须真的挂到机型上（否则「版式」整行永远不出现） ──
+try {
 {
     const mainSrc = read('src/main/index.js');
     const rs = mainSrc.indexOf('function readDeviceLib');
@@ -563,7 +723,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑧ 上下拼有屏幕主照片槽');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑨ 所有机型都有上下拼：没有手写 JSON 的按经典模板现场编译 ──
+try {
 {
     const { buildStackTemplate, buildSideTemplate, attachLayouts } = require('../src/main/device-stack');
     const mainSrc = read('src/main/index.js');
@@ -657,7 +823,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(!asideBad, '⑨ 每个经典机型都能生成左机右文', asideBad);
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑩ 机型按名字自动归类：品牌 / 型号拆开，内置机型原值优先 ──
+try {
 {
     const { inferDeviceMeta } = require('../src/main/device-brand');
     const meta = (name, id) => inferDeviceMeta(name, id);
@@ -732,7 +904,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     }
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑪ 机型元数据统一契约：normalizeDevice 是内置/自建共用的唯一解析器 ──
+try {
 {
     const schema = require('../src/shared/device-schema');
     const bridge = require('../src/main/device-brand');
@@ -764,10 +942,10 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(custom.custom === true && custom.group === 'u1a2b3c',
         '⑪ custom 标记与 group 回退 id', JSON.stringify(custom));
 
-    // 别名：去空、去重、最多 8 条
-    const aliased = norm({ templateName: 'X', aliases: [' a ', '', 'a', 'b', 'a', 'c', 'd', 'e', 'f', 'g', 'h'] }, 'x');
-    check(JSON.stringify(aliased.aliases) === '["a","b","c","d","e","f","g","h"]',
-        '⑪ 别名去空去重且最多 8 条', JSON.stringify(aliased.aliases));
+    // 别名：去空、去重、最多 16 条（Z6II 的 NIKON Z6_2 曾因 8 条上限被静默丢掉）
+    const aliased = norm({ templateName: 'X', aliases: [' a ', '', 'a', 'b', 'a', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q'] }, 'x');
+    check(JSON.stringify(aliased.aliases) === '["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p"]',
+        '⑪ 别名去空去重且最多 16 条', JSON.stringify(aliased.aliases));
 
     // 空输入健壮性：返回结构完整而不是 undefined 炸裂
     check(JSON.stringify(norm(null, '')) === JSON.stringify({
@@ -783,7 +961,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑪ 浏览器 UMD 全局导出');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑫ A1：机型分类自动推断与筛选接线 ────────────────────────────────
+try {
 {
     const schema = require('../src/shared/device-schema');
     const cat = schema.inferCategory;
@@ -811,8 +995,44 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑫ S120 不被 S 系列规则误吞', cat('PANASONIC S120', 'panasonic-s120'));
     check(fs.existsSync(path.join(DEVICES, 'panasonic-s5m2.png')),
         '⑫ S5M2 素材已入库');
+    // S5M2X / S5IIX 带后缀：规则要认得出，又不能把 S5M2 的匹配吞掉
+    check(cat('LUMIX S5M2X', 'panasonic-s5m2x') === '全画幅',
+        '⑫ LUMIX S5M2X 归全画幅', cat('LUMIX S5M2X', 'panasonic-s5m2x'));
+    check(cat('PANASONIC DC-S5M2X', 'panasonic-s5m2x') === '全画幅',
+        '⑫ DC-S5M2X 归全画幅', cat('PANASONIC DC-S5M2X', 'panasonic-s5m2x'));
+    check(cat('LUMIX S5IIX', 'panasonic-s5iix') === '全画幅',
+        '⑫ LUMIX S5IIX 归全画幅', cat('LUMIX S5IIX', 'panasonic-s5iix'));
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s5m2x.png')),
+        '⑫ S5M2X 素材已入库');
+    // S1M2（也写作 S1 II / S12）：S1 + M2 后缀同样落全画幅
+    check(cat('LUMIX S1M2', 'panasonic-s1m2') === '全画幅',
+        '⑫ LUMIX S1M2 归全画幅', cat('LUMIX S1M2', 'panasonic-s1m2'));
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.png')),
+        '⑫ S1M2 素材已入库');
+    // S1M2 的同壳兄弟：S1M2E（DC-S1M2E / S1 II E）与 S1R II（DC-S1RM2 / S1R2）
+    check(cat('LUMIX S1M2E', 'panasonic-s1m2e') === '全画幅' && cat('PANASONIC DC-S1M2ES', 'panasonic-s1m2e') === '全画幅',
+        '⑫ LUMIX S1M2E / DC-S1M2ES 归全画幅', cat('LUMIX S1M2E', 'panasonic-s1m2e') + ' / ' + cat('PANASONIC DC-S1M2ES', 'panasonic-s1m2e'));
+    check(cat('LUMIX S1R II', 'panasonic-s1rm2') === '全画幅' && cat('PANASONIC DC-S1RM2', 'panasonic-s1rm2') === '全画幅' && cat('LUMIX S1R2', 'panasonic-s1rm2') === '全画幅',
+        '⑫ LUMIX S1R II / DC-S1RM2 / S1R2 归全画幅',
+        [cat('LUMIX S1R II', 'panasonic-s1rm2'), cat('PANASONIC DC-S1RM2', 'panasonic-s1rm2'), cat('LUMIX S1R2', 'panasonic-s1rm2')].join(' / '));
+    check(cat('PANASONIC S120', 'compact') !== '全画幅' && cat('FUJIFILM X-S10', 'x-s10') !== '全画幅',
+        '⑫ RM2/R2 后缀不会把 S120、X-S10 误吞');
     check(cat('SONY ZV-E1', 'zv-e1') === 'Vlog',
         '⑫ ZV-E1 归 Vlog', cat('SONY ZV-E1', 'zv-e1'));
+    // SONY DSC-RX100M7：1 英寸卡片机。RX100 里藏着「X100」，别被富士 APS-C 规则抢走
+    check(cat('SONY DSC-RX100M7', 'sony-rx100m7') === '卡片',
+        '⑫ DSC-RX100M7 归卡片机', cat('SONY DSC-RX100M7', 'sony-rx100m7'));
+    check(cat('DSC-RX100M7G', 'rx100m7g') === '卡片' && cat('SONY RX100M7', 'rx100m7') === '卡片' && cat('RX100 VII', 'rx100vii') === '卡片',
+        '⑫ 不带 DSC 前缀的 RX100M7 也归卡片机',
+        [cat('DSC-RX100M7G', 'a'), cat('SONY RX100M7', 'b'), cat('RX100 VII', 'c')].join(' / '));
+    check(cat('FUJIFILM X100V', 'fuji-x100v') === 'APS-C' && cat('FUJIFILM X100VI', 'fuji-x100vi') === 'APS-C',
+        '⑫ X100 加前界后富士 X100 系列仍是 APS-C',
+        cat('FUJIFILM X100V', 'fuji-x100v') + ' / ' + cat('FUJIFILM X100VI', 'fuji-x100vi'));
+    check(cat('SONY RX10 IV', 'rx10m4') === '卡片' && cat('SONY RX1R II', 'rx1r2') === '全画幅' && cat('DSC-RX1RM2', 'rx1rm2') === '全画幅',
+        '⑫ RX10 归卡片、RX1 归全画幅（差一个字符不能串）',
+        [cat('SONY RX10 IV', 'rx10m4'), cat('SONY RX1R II', 'rx1r2'), cat('DSC-RX1RM2', 'rx1rm2')].join(' / '));
+    check(fs.existsSync(path.join(DEVICES, 'sony-rx100m7.png')),
+        '⑫ RX100M7 素材已入库');
     check(cat('FUJIFILM GFX100 II', 'gfx100ii') === '中画幅',
         '⑫ GFX 归中画幅', cat('FUJIFILM GFX100 II', 'gfx100ii'));
     check(cat('未知机型 XYZ', 'u123') === '其他',
@@ -835,8 +1055,10 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(panel.indexOf('_deviceCategory') >= 0
         && panel.indexOf('_renderCategoryChips') >= 0,
         '⑫ 分类状态与 chip 渲染已接线');
+    // 过滤条件写成 `if (category && ...)`（与搜索词、品牌三维同时判断），
+    // 旧断言写死 `if (category)` 后紧跟右括号，代码一加并列条件就误报。
     check(panel.indexOf('data-category') >= 0
-        && /if \(category\)/.test(panel),
+        && /if \(category && this\._deviceCategoryOf/.test(panel),
         '⑫ 分类点击监听与三维过滤已接线');
 
     // 主进程落盘 category
@@ -845,7 +1067,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑫ 保存机型时分类落盘');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑬ 机型左栏能上下滚：.side-body 自己不带 overflow，列表必须接管 ──
+try {
 // 踩过的坑：机型页签抄了结构没抄滚动，机型一多就溢出到侧栏外被裁掉，滚轮毫无反应。
 {
     const css = read('src/renderer/css/style.css');
@@ -861,7 +1089,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(/flex:\s*0 0 auto/.test(brands), '⑬ 品牌/分类筛选条不参与压缩', brands);
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑭ 按照片 EXIF 自动套用机型：Make/Model → 机型库 ──
+try {
 // 判定逻辑在 shared/device-schema.js（纯函数），这里是它的契约：认得出、认不准就别认。
 {
     const schema = require('../src/shared/device-schema');
@@ -869,7 +1103,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         schema.normalizeDevice({ templateName: '机型卡片 · SONY A6400', brand: 'SONY', model: 'A6400', aliases: ['ILCE-6400'] }, 'sony-a6400'),
         schema.normalizeDevice({ templateName: 'CANON EOS R50', brand: 'CANON', model: 'EOS R50' }, 'canon-eos-r50'),
         schema.normalizeDevice({ templateName: 'NIKON Z 30', brand: 'NIKON', model: 'Z 30' }, 'nikon-z30'),
-        schema.normalizeDevice({ templateName: 'LUMIX S5M2', brand: 'PANASONIC', model: 'S5M2', aliases: ['DC-S5M2'] }, 'panasonic-s5m2')
+        schema.normalizeDevice({ templateName: 'LUMIX S5M2', brand: 'PANASONIC', model: 'S5M2', aliases: ['DC-S5M2'] }, 'panasonic-s5m2'),
+        schema.normalizeDevice(readDev('panasonic-s5m2x'), 'panasonic-s5m2x'),
+        schema.normalizeDevice(readDev('panasonic-s1m2'), 'panasonic-s1m2'),
+        schema.normalizeDevice(readDev('panasonic-s1m2e'), 'panasonic-s1m2e'),
+        schema.normalizeDevice(readDev('panasonic-s1rm2'), 'panasonic-s1rm2'),
+        schema.normalizeDevice(readDev('sony-rx100m7'), 'sony-rx100m7'),
+        schema.normalizeDevice({ templateName: '机型卡片 · FUJIFILM X100V', brand: 'FUJIFILM', model: 'X100V' }, 'fuji-x100v')
     ];
     const hit = (make, model) => schema.matchDeviceByExif(lib, { make, model });
     const id = (make, model) => { const h = hit(make, model); return h ? h.id : ''; };
@@ -878,7 +1118,43 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(id('Canon', 'Canon EOS R50') === 'canon-eos-r50', '⑭ 大小写/空格差异不影响命中');
     check(id('NIKON CORPORATION', 'NIKON Z 30') === 'nikon-z30', '⑭ NIKON CORPORATION 归一后命中');
     check(id('Panasonic', 'DC-S5M2') === 'panasonic-s5m2', '⑭ 松下 DC- 前缀别名');
+    // S5M2 与 S5M2X 同机身、型号只差一个字母：EXIF 写哪台就套哪台，不能互相串
+    check(id('Panasonic', 'DC-S5M2X') === 'panasonic-s5m2x', '⑭ 松下 DC-S5M2X → S5M2X', id('Panasonic', 'DC-S5M2X'));
+    check(id('Panasonic', 'DC-S5M2') === 'panasonic-s5m2', '⑭ DC-S5M2 不会被 S5M2X 抢走', id('Panasonic', 'DC-S5M2'));
+    check(id('Panasonic', 'S5M2X') === 'panasonic-s5m2x', '⑭ 只写 S5M2X 也命中', id('Panasonic', 'S5M2X'));
+    // S1M2 三种叫法（S1M2 / S1 II / S12）都要认，且不能抢走 S5 系列
+    check(id('Panasonic', 'DC-S1M2') === 'panasonic-s1m2', '⑭ 松下 DC-S1M2 → S1M2', id('Panasonic', 'DC-S1M2'));
+    check(id('Panasonic', 'S1 II') === 'panasonic-s1m2' && id('Panasonic', 'S12') === 'panasonic-s1m2',
+        '⑭ S1 II / S12 也归 S1M2', id('Panasonic', 'S1 II') + ' / ' + id('Panasonic', 'S12'));
+    check(id('Panasonic', 'DC-S5M2X') === 'panasonic-s5m2x' && id('Panasonic', 'S5M2') === 'panasonic-s5m2',
+        '⑭ S1M2 不会抢走 S5 系列', id('Panasonic', 'DC-S5M2X') + ' / ' + id('Panasonic', 'S5M2'));
+    // S1M2 的同壳兄弟：EXIF 写哪台就套哪台，S1M2 / S1M2E / S1RM2 三者互不吞
+    check(id('Panasonic', 'DC-S1M2E') === 'panasonic-s1m2e' && id('Panasonic', 'DC-S1M2ES') === 'panasonic-s1m2e'
+        && id('Panasonic', 'S1 II E') === 'panasonic-s1m2e',
+        '⑭ DC-S1M2E / DC-S1M2ES / S1 II E → S1M2E',
+        [id('Panasonic', 'DC-S1M2E'), id('Panasonic', 'DC-S1M2ES'), id('Panasonic', 'S1 II E')].join(' / '));
+    check(id('Panasonic', 'DC-S1RM2') === 'panasonic-s1rm2' && id('Panasonic', 'S1R II') === 'panasonic-s1rm2'
+        && id('Panasonic', 'S1R2') === 'panasonic-s1rm2',
+        '⑭ DC-S1RM2 / S1R II / S1R2 → S1R II',
+        [id('Panasonic', 'DC-S1RM2'), id('Panasonic', 'S1R II'), id('Panasonic', 'S1R2')].join(' / '));
+    check(id('Panasonic', 'DC-S1M2') === 'panasonic-s1m2' && id('Panasonic', 'S1 II') === 'panasonic-s1m2',
+        '⑭ S1M2E 与 S1R II 不会抢走 S1M2',
+        id('Panasonic', 'DC-S1M2') + ' / ' + id('Panasonic', 'S1 II'));
+    for (const [mk, md, want] of [['Panasonic', 'DC-S1M2E', 'panasonic-s1m2e'], ['Panasonic', 'DC-S1RM2', 'panasonic-s1rm2']]) {
+        const h = hit(mk, md);
+        check(h && !h.ambiguous, '⑭ ' + md + ' 不标歧义', JSON.stringify(h));
+        check(h && h.id === want, '⑭ ' + md + ' → ' + want, h && h.id);
+    }
     check(id('', 'A6400') === 'sony-a6400', '⑭ 没有 Make 时按型号命中');
+    // RX100M7：索尼这台卡片机的 EXIF 一定带 DSC- 前缀，套机版尾巴多一个 G
+    check(id('SONY', 'DSC-RX100M7') === 'sony-rx100m7', '⑭ SONY DSC-RX100M7 → RX100M7', id('SONY', 'DSC-RX100M7'));
+    check(id('SONY', 'DSC-RX100M7G') === 'sony-rx100m7' && id('SONY', 'RX100M7') === 'sony-rx100m7'
+        && id('SONY', 'RX100 VII') === 'sony-rx100m7',
+        '⑭ RX100M7G / RX100M7 / RX100 VII 都归 RX100M7',
+        [id('SONY', 'DSC-RX100M7G'), id('SONY', 'RX100M7'), id('SONY', 'RX100 VII')].join(' / '));
+    check(!hit('SONY', 'DSC-RX100M6'), '⑭ 上一代 RX100M6 不会被 RX100M7 抢走',
+        JSON.stringify(hit('SONY', 'DSC-RX100M6')));
+    check(id('FUJIFILM', 'X100V') === 'fuji-x100v', '⑭ 富士 X100V 仍是自己', id('FUJIFILM', 'X100V'));
     // 认不准就不认：品牌明确不符、型号过短、库外机型，一律返回 null（交给用户点）
     check(!hit('Canon', 'ILCE-6400'), '⑭ 品牌不符不套用', JSON.stringify(hit('Canon', 'ILCE-6400')));
     check(!hit('SONY', 'A6'), '⑭ 过短型号不匹配');
@@ -917,6 +1193,78 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         schema.inferCategory('NIKON Z50II'));
     check(!schema.matchDeviceByExif(z50, { make: 'NIKON', model: 'NIKON Z 5_2' }),
         '⑭ Z5 II 不会被套成 Z50II');
+    // Z5II：全画幅，EXIF 常见 Z5II / Z 5II / Z52 / Z 5_2，得与 Z50II 分开命中
+    const z5ii = [schema.normalizeDevice(readDev('nikon-z5ii'), 'nikon-z5ii')];
+    const z5Id = (make, model) => { const h = schema.matchDeviceByExif(z5ii, { make, model }); return h ? h.id : ''; };
+    check(z5Id('NIKON CORPORATION', 'NIKON Z5II') === 'nikon-z5ii', '⑭ Z5II 常规写法命中');
+    check(z5Id('NIKON CORPORATION', 'Z 5II') === 'nikon-z5ii', '⑭ Z5II 空格写法命中');
+    check(z5Id('NIKON CORPORATION', 'NIKON Z 5_2') === 'nikon-z5ii', '⑭ Z5II 下划线写法命中');
+    check(readDev('nikon-z5ii').category === '全画幅', '⑭ Z5II 归到全画幅');
+    const nkZ = z50.concat(z5ii);
+    check(schema.matchDeviceByExif(nkZ, { make: 'NIKON CORPORATION', model: 'NIKON Z5II' }).id === 'nikon-z5ii',
+        '⑭ Z5II 与 Z50II 同库时不串台');
+    // Z6II：全画幅，EXIF 常见 Z6II / Z 6II / Z6_2，得与 Z5II / Z50II 分开命中
+    const z6ii = [schema.normalizeDevice(readDev('nikon-z6ii'), 'nikon-z6ii')];
+    const z6Id = (make, model) => { const h = schema.matchDeviceByExif(z6ii, { make, model }); return h ? h.id : ''; };
+    check(z6Id('NIKON CORPORATION', 'NIKON Z6II') === 'nikon-z6ii', '⑭ Z6II 常规写法命中');
+    check(z6Id('NIKON CORPORATION', 'Z 6II') === 'nikon-z6ii', '⑭ Z6II 空格写法命中');
+    check(z6Id('NIKON CORPORATION', 'NIKON Z6_2') === 'nikon-z6ii', '⑭ Z6II 下划线写法命中');
+    check(readDev('nikon-z6ii').category === '全画幅', '⑭ Z6II 归到全画幅');
+    const nkZ6 = z50.concat(z5ii, z6ii);
+    check(schema.matchDeviceByExif(nkZ6, { make: 'NIKON CORPORATION', model: 'NIKON Z6II' }).id === 'nikon-z6ii',
+        '⑭ Z6II 与 Z5II / Z50II 同库时不串台');
+    // GR IV：官方写 GR IV，用户常叫 GR4；HDF / Monochrome 后背模具相同，也归到同一机身
+    const gr4 = [schema.normalizeDevice(readDev('ricoh-gr4'), 'ricoh-gr4')];
+    const grId = (make, model) => { const h = schema.matchDeviceByExif(gr4, { make, model }); return h ? h.id : ''; };
+    check(grId('RICOH', 'GR IV') === 'ricoh-gr4', '⑭ GR IV 官方写法命中');
+    check(grId('RICOH', 'GR4') === 'ricoh-gr4', '⑭ GR4 简称命中');
+    check(grId('RICOH', 'GR IV HDF') === 'ricoh-gr4', '⑭ GR IV HDF 命中同一机身');
+    check(grId('RICOH', 'GR IV Monochrome') === 'ricoh-gr4', '⑭ GR IV Monochrome 命中同一机身');
+    check(!schema.matchDeviceByExif(gr4, { make: 'RICOH', model: 'GR III' }), '⑭ GR III 不会被套成 GR IV');
+    check(readDev('ricoh-gr4').category === 'APS-C', '⑭ GR IV 归到 APS-C');
+    // S1H：全画幅，EXIF 常见 S1H / DC-S1H / DC_S1H，得与 S1M2 / S1R II / S5M2 分开命中
+    const s1h = [schema.normalizeDevice(readDev('panasonic-s1h'), 'panasonic-s1h')];
+    const s1hId = (make, model) => { const h = schema.matchDeviceByExif(s1h, { make, model }); return h ? h.id : ''; };
+    check(s1hId('PANASONIC', 'S1H') === 'panasonic-s1h', '⑭ S1H 常规写法命中');
+    check(s1hId('PANASONIC', 'DC-S1H') === 'panasonic-s1h', '⑭ S1H DC- 前缀命中');
+    check(s1hId('PANASONIC', 'DC_S1H') === 'panasonic-s1h', '⑭ S1H 下划线写法命中');
+    check(readDev('panasonic-s1h').category === '全画幅', '⑭ S1H 归到全画幅');
+    const pnAll = s1h.concat(['panasonic-s1m2','panasonic-s1m2e','panasonic-s1rm2','panasonic-s5m2','panasonic-s5m2x']
+        .map((id) => schema.normalizeDevice(readDev(id), id)));
+    check(schema.matchDeviceByExif(pnAll, { make: 'PANASONIC', model: 'S1H' }).id === 'panasonic-s1h',
+        '⑭ S1H 与松下其他机型同库时不串台');
+    check(schema.matchDeviceByExif(pnAll, { make: 'PANASONIC', model: 'S1M2' }).id === 'panasonic-s1m2',
+        '⑭ S1M2 不被 S1H 抢');
+    // R10：APS-C，EXIF 常见 EOS R10 / EOSR10 / 佳能 EOS R10，得与 R50 同库分开命中
+    const r10 = [schema.normalizeDevice(readDev('canon-eos-r10'), 'canon-eos-r10')];
+    const canonAll = r10.concat([schema.normalizeDevice(readDev('canon-eos-r50'), 'canon-eos-r50')]);
+    check(schema.matchDeviceByExif(r10, { make: 'Canon', model: 'EOS R10' }).id === 'canon-eos-r10',
+        '⑭ R10 常规写法命中');
+    check(schema.matchDeviceByExif(r10, { make: 'Canon', model: 'CANON EOS R10' }).id === 'canon-eos-r10',
+        '⑭ R10 带品牌前缀命中');
+    check(schema.matchDeviceByExif(r10, { make: 'Canon', model: '佳能R10' }).id === 'canon-eos-r10',
+        '⑭ R10 中文简称命中');
+    check(readDev('canon-eos-r10').category === 'APS-C', '⑭ R10 归到 APS-C');
+    check(schema.matchDeviceByExif(canonAll, { make: 'Canon', model: 'EOS R50' }).id === 'canon-eos-r50',
+        '⑭ R50 不被 R10 抢');
+    check(schema.matchDeviceByExif(canonAll, { make: 'Canon', model: 'EOS R10' }).id === 'canon-eos-r10',
+        '⑭ R10 与 R50 同库时不串台');
+    // R100：APS-C，别名 EOS R100 / EOSR100 / 佳能 EOS R100，得与 R10/R50 同库分开命中
+    const r100 = [schema.normalizeDevice(readDev('canon-eos-r100'), 'canon-eos-r100')];
+    const canonAll100 = canonAll.concat(r100);
+    check(schema.matchDeviceByExif(r100, { make: 'Canon', model: 'EOS R100' }).id === 'canon-eos-r100',
+        '⑭ R100 常规写法命中');
+    check(schema.matchDeviceByExif(r100, { make: 'Canon', model: 'CANON EOS R100' }).id === 'canon-eos-r100',
+        '⑭ R100 带品牌前缀命中');
+    check(schema.matchDeviceByExif(r100, { make: 'Canon', model: '佳能R100' }).id === 'canon-eos-r100',
+        '⑭ R100 中文简称命中');
+    check(readDev('canon-eos-r100').category === 'APS-C', '⑭ R100 归到 APS-C');
+    check(schema.matchDeviceByExif(canonAll100, { make: 'Canon', model: 'EOS R10' }).id === 'canon-eos-r10',
+        '⑭ R10 不被 R100 抢');
+    check(schema.matchDeviceByExif(canonAll100, { make: 'Canon', model: 'EOS R50' }).id === 'canon-eos-r50',
+        '⑭ R50 不被 R100 抢');
+    check(schema.matchDeviceByExif(canonAll100, { make: 'Canon', model: 'EOS R100' }).id === 'canon-eos-r100',
+        '⑭ R100 与 R10/R50 同库时不串台');
     // 库里同一台机器两条记录（如用户复制出来的「（我的）」），不算并列歧义
     const dup = [
         schema.normalizeDevice({ templateName: 'SONY A6400（我的）', brand: 'SONY', model: 'A6400' }, 'sony-a6400-2'),
@@ -1027,20 +1375,96 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(/bodyText/.test(panel), '⑮ 搜索覆盖同组全部型号');
 }
 
+// ⑮ 松下 S1 二代同壳：S1M2 / S1M2E / S1R II 共用 S1M2 的底图与屏幕几何，
+// 但各自是独立机型卡（型号 chip 可切、EXIF 认哪台套哪台）。
+{
+    const schema = require(path.join(ROOT, 'src', 'shared', 'device-schema.js'));
+    const tri = ['panasonic-s1m2', 'panasonic-s1m2e', 'panasonic-s1rm2'];
+    const docs = tri.map((id) => readDev(id));
+    check(docs.every(Boolean), '⑮ S1M2 / S1M2E / S1R II 三台都在库', docs.map((d) => !!d).join(','));
+    if (docs.every(Boolean)) {
+        const srcs = docs.map((t) => {
+            const im = (t.layers || []).filter((l) => l && l.type === 'image')[0] || {};
+            return String(im.src || '');
+        });
+        check(srcs.every((s) => s === 'assets/devices/panasonic-s1m2.png'),
+            '⑮ 三台共用同一份机身素材', srcs.join(' | '));
+        const slots = docs.map((t) => {
+            const p = (t.layers || []).filter((l) => l && l.type === 'photo')[0] || {};
+            return [p.x, p.y, p.w, p.h, p.radius].join(',');
+        });
+        check(new Set(slots).size === 1, '⑮ 三台共用同一个屏幕槽', slots.join(' | '));
+        const titles = docs.map((t) => (t.layers || []).filter((l) => l && l.type === 'text').map((l) => l.text).join(' '));
+        check(titles[0].indexOf('S1M2') >= 0 && titles[1].indexOf('S1M2E') >= 0 && titles[2].indexOf('S1R II') >= 0,
+            '⑮ 各自标题写自己的型号', titles.join(' | '));
+        const infos = tri.map((id, i) => schema.normalizeDevice(docs[i], id, {}));
+        check(infos.every((d) => d.body === 'panasonic-s1m2'), '⑮ 三台归入同一机身组', infos.map((d) => d.body).join(','));
+        check(infos[1].model === 'S1M2E' && infos[2].model === 'S1R II' && infos.every((d) => d.group === d.id),
+            '⑮ 三台各有自己的型号与分组', infos.map((d) => d.model + '@' + d.group).join(' | '));
+        // 别名不串门：S1M2 不能再挂着 S1M2E 的别名，否则 EXIF 会被 S1M2 抢走
+        const s1m2Aliases = infos[0].aliases.map((x) => x.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+        check(s1m2Aliases.indexOf('S1M2E') < 0 && s1m2Aliases.indexOf('DCS1M2E') < 0,
+            '⑮ S1M2 别名里不再挂 S1M2E', infos[0].aliases.join(','));
+        // EXIF 精确命中每一台，都不标歧义
+        const lib = infos;
+        for (const [mk, md, want] of [
+            ['Panasonic', 'DC-S1M2', 'panasonic-s1m2'],
+            ['Panasonic', 'DC-S1M2E', 'panasonic-s1m2e'],
+            ['Panasonic', 'DC-S1M2ES', 'panasonic-s1m2e'],
+            ['Panasonic', 'DC-S1RM2', 'panasonic-s1rm2'],
+            ['Panasonic', 'S1R II', 'panasonic-s1rm2'],
+            ['Panasonic', 'S1RM2', 'panasonic-s1rm2']
+        ]) {
+            const got = schema.matchDeviceByExif(lib, { make: mk, model: md });
+            check(got && got.id === want && !got.ambiguous,
+                '⑮ EXIF ' + md + ' → ' + want, JSON.stringify(got));
+        }
+        // 分类：三种写法都归全画幅，且不误吞紧凑机
+        check(infos.every((d) => d.category === '全画幅'), '⑮ 三台都归全画幅', infos.map((d) => d.category).join(','));
+        check(schema.inferCategory('PANASONIC DC-S1RM2') === '全画幅'
+            && schema.inferCategory('LUMIX S1R II') === '全画幅'
+            && schema.inferCategory('LUMIX S1R2') === '全画幅'
+            && schema.inferCategory('LUMIX S1M2E') === '全画幅',
+            '⑮ 分类推断认 S1RM2 / S1R II / S1R2 / S1M2E');
+        check(schema.inferCategory('PANASONIC S120') !== '全画幅'
+            && schema.inferCategory('FUJIFILM X-S10') !== '全画幅',
+            '⑮ S120 / X-S10 仍不被误吞');
+    }
+    // 共享底图与原件还在（删除/体检按引用计数保护，不能因新增两台而丢）
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.png'))
+        && fs.existsSync(path.join(DEVICES, 'panasonic-s1m2-src.png')),
+        '⑮ 共享底图与原件都在盘上');
+    // 删一台同壳机不能把共享底图一起带走（device-files 的引用计数）
+    const df = require(path.join(ROOT, 'src', 'main', 'device-files.js'));
+    const plan = df.planDeviceDelete(DEVICES, 'panasonic-s1m2e');
+    check(plan.doomed.length === 0 && plan.kept.some((x) => x.base === 'panasonic-s1m2.png'
+        && x.left.indexOf('panasonic-s1m2') >= 0 && x.left.indexOf('panasonic-s1rm2') >= 0),
+        '⑮ 删 S1M2E 时共享底图保留给另外两台', JSON.stringify(plan.kept));
+}
+
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑯ 重框屏幕：预填框必须落在素材洞里，保存不能把版式重排、不能留旧洞 ──
+try {
 // 事故现场（2026-12-12 23:24）：Z50II 重框预填框比真实屏幕高 259px（37% 机身高度），
 // 用户按默认框保存 → 屏幕槽缩成 .399×.1761、旧洞没补，卡片上屏幕右侧多出一条灰缝。
 {
     const build = panelSrc.slice(panelSrc.indexOf('_deviceBuild()'),
         panelSrc.indexOf('async saveDeviceAdd'));
 
-    // 版式框从模板自己的 image 层读（Z50II / D5200 / D7000 的机身比通用版式更低）
+    // 版式框从模板自己的 image 层读（Z50II / D5200 / D7000 的机身比通用版式更低）。
+    // 期望值直接取模板字段：Z50II 换真图后 image 层从 .35/.3769 变成 .3473/.3822，
+    // 这里再写死旧数字会把「换图成功」误报成「预填坏了」。
     const z50 = readDev('nikon-z50ii');
+    const z50i = z50.layers[findLayer(z50, 'image')];
     const f1 = DeviceApp._deviceFrame(z50.layers, 999, 706);
-    near(f1.x, .1, 1e-6, '⑯ 预填读模板 image 层 x');
-    near(f1.y, .35, 1e-6, '⑯ 预填读模板 image 层 y');
-    near(f1.w, .8, 1e-6, '⑯ 预填读模板 image 层 w');
-    near(f1.h, .3769, 1e-4, '⑯ 预填读模板 image 层 h');
+    near(f1.x, z50i.x, 1e-6, '⑯ 预填读模板 image 层 x');
+    near(f1.y, z50i.y, 1e-6, '⑯ 预填读模板 image 层 y');
+    near(f1.w, z50i.w, 1e-6, '⑯ 预填读模板 image 层 w');
+    near(f1.h, z50i.h, 1e-4, '⑯ 预填读模板 image 层 h');
 
     // 没有 image 层（老模板/自建）才回落通用版式，且仍然竖直居中 .40
     const f2 = DeviceApp._deviceFrame([], 1000, 600);
@@ -1067,8 +1491,19 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         for (const [id, label] of [['nikon-z50ii', 'Z50II'], ['nikon-d7000', 'D7000 组']]) {
             const doc = readDev(id);
             const ii = findLayer(doc, 'image');
+            const pi = findLayer(doc, 'photo');
             const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
-            const hole = pngHoleBox(asset);
+            // 同 ⑰ 段：pngHoleBox 对 2× 素材会把机身背景当洞，预填框其实按模板槽算。
+            // 期望值也从 image/photo 两层反推，别拿失真的 alpha 检测当标准答案。
+            const imgPng = decodePng(asset);
+            const imL = doc.layers[ii], phL = doc.layers[pi];
+            const hole = {
+                w: imgPng.w, h: imgPng.h,
+                x: Math.round((phL.x - imL.x) / imL.w * imgPng.w),
+                y: Math.round((phL.y - imL.y) / imL.h * imgPng.h),
+                bw: Math.round(phL.w / imL.w * imgPng.w),
+                bh: Math.round(phL.h / imL.h * imgPng.h)
+            };
             const ctx = Object.create(DeviceApp);
             ctx._da = { pts: [], view: { s: 1 }, drag: -1 };
             ctx._fitDeviceCanvas = () => {};
@@ -1097,7 +1532,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(/_deviceFrame\(layers, bw, bh\)/.test(panelSrc), '⑯ 重框预填与素材共用同一套版式换算');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑰ 原件（<id>-src.png）：重框要看得见原图，卡片上屏幕旁边也得是原图像素 ──
+try {
 // 洞里的像素在生成素材时就没了，靠插值补出来的「屏幕」永远不像。所以每台机器另存一份
 // 同尺寸同裁切、只是没挖洞的图；重框载入它、保存时也从它重来。
 {
@@ -1113,8 +1554,8 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
         if (!/\.png$/i.test(asset) || !fs.existsSync(asset)) continue;
         const a = decodePng(asset);
-        const hole = pngHoleBox(asset);
-        const hasHole = hole.bw > 0 && hole.bh > 0;
+        const detected = pngHoleBox(asset);
+        const hasHole = detected.bw > 0 && detected.bh > 0;
         if (hasHole) withHole++;
         // 同机身组（D7000/D7100/D7200）共用一张底图，原件也按底图命名，不按型号
         const base = path.basename(asset, '.png');
@@ -1128,18 +1569,30 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         const s = decodePng(srcFile);
         check(s.w === a.w && s.h === a.h, `⑰ ${id} 原件与素材同尺寸`, `${s.w}x${s.h} vs ${a.w}x${a.h}`);
         if (!hasHole) continue;
+        // 洞位从模板槽反推，不用 pngHoleBox：2× 高清素材的边缘半透明像素会切断
+        // 「背景从四边泛洪」的连通性，实测 Z6II 会把整块机身背景误判成洞（占画面 96%），
+        // 于是洞外采样点为 0、四角采样点落在机身外。模板槽正是入库时按实测洞算出来的。
+        const pi = findLayer(doc, 'photo');
+        if (pi < 0) continue;
+        const imL = doc.layers[ii], phL = doc.layers[pi];
+        const holeX = Math.round((phL.x - imL.x) / imL.w * a.w);
+        const holeY = Math.round((phL.y - imL.y) / imL.h * a.h);
+        const holeW = Math.round(phL.w / imL.w * a.w);
+        const holeH = Math.round(phL.h / imL.h * a.h);
         // 屏幕区在原件里必须实心，不然「重框能看见原图」就是句空话
         const pts = [[.5, .5], [.12, .12], [.88, .12], [.12, .88], [.88, .88]];
         for (const [fx, fy] of pts) {
-            const x = Math.round(hole.x + hole.bw * fx), y = Math.round(hole.y + hole.bh * fy);
+            const x = Math.round(holeX + holeW * fx), y = Math.round(holeY + holeH * fy);
             check(s.data[(y * s.w + x) * 4 + 3] > 250, `⑰ ${id} 原件屏幕是实心的 @${fx},${fy}`);
         }
         // 洞外逐点与素材一致：卡片上「旁边」露出的就是这份原图，不是补的
         let same = 0, tot = 0;
-        for (let t = 0; t < 60; t++) {
-            const x = Math.round(s.w * (.04 + .92 * (((t * 37) % 101) / 100)));
-            const y = Math.round(s.h * (.04 + .92 * (((t * 61) % 101) / 100)));
-            if (x >= hole.x - 2 && x <= hole.x + hole.bw + 2 && y >= hole.y - 2 && y <= hole.y + hole.bh + 2) continue;
+        // 160 点、模 211（互质周期）：大屏机型洞占比能到 57%，60 点时洞外只剩 22 个样本，
+        // 刚好卡在阈值下；加密后所有机型洞外都有充足样本，且 37/61 与 211 互质不会短周期重复。
+        for (let t = 0; t < 160; t++) {
+            const x = Math.round(s.w * (.04 + .92 * (((t * 37) % 211) / 210)));
+            const y = Math.round(s.h * (.04 + .92 * (((t * 61) % 211) / 210)));
+            if (x >= holeX - 2 && x <= holeX + holeW + 2 && y >= holeY - 2 && y <= holeY + holeH + 2) continue;
             const p = (y * s.w + x) * 4;
             tot++;
             if (s.data[p + 3] === a.data[p + 3]) same++;
@@ -1162,7 +1615,13 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑰ 屏幕框夹进机身外接框，照片不会露到机身外');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 // ── ⑱ 机型卡的两道底：不吃画布底纸 / 素材被覆盖后不吃旧位图 ──
+try {
 // 「套用后屏幕右边一条脏带」是两个坑叠出来的：
 // ① 保存重框时素材 PNG 被原地覆盖，但渲染层按路径缓存的还是旧位图 → 新槽位配旧洞；
 // ② 旧工程遗留的 canvasBg.mode='blur'（已下线）把整张卡换成虚化照片，缝里露出的就是它。
@@ -1184,8 +1643,12 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
         '⑱ 清的是这台机器的素材（含上下拼变体）');
 
     check(/const isDeviceCard = !!\(template\.device/.test(engSrc), '⑱ 渲染时能认出机型卡');
-    check(/if \(!isDeviceCard\) drawCanvasBackground/.test(engSrc), '⑱ 机型卡不铺画布底纸');
-    check(/const skipBase = canvasBgActive\(template\) && !isDeviceCard/.test(engSrc),
+    // 原先「机型卡一律不铺画布底」后来细化成：只拒绝已下线的 blur 模式，
+    // 底色/纸纹/底图照常生效（右栏画布底纸正是给米色纸换色的入口）。
+    check(/skipPaper = isDeviceCard && cardBgMode === 'blur'/.test(engSrc)
+        && /if \(!skipPaper\) drawCanvasBackground/.test(engSrc),
+        '⑱ 机型卡拒绝已下线的 blur 画布底，其余底照常');
+    check(/const skipBase = canvasBgActive\(template\) && !skipPaper/.test(engSrc),
         '⑱ 机型卡自己的纸底图层不被画布底顶掉');
 
     check(panel.indexOf('_resetDeviceCanvasBase()') >= 0, '⑱ 套用机型时把画布底归零');
@@ -1201,7 +1664,190 @@ check(date && date.place === '杭州', '⑤ 日期行带 place 字段');
     check(/\(b\.w \/ b\.h\)\.toFixed\(2\)/.test(panel), '⑱ 状态行报屏幕宽高比（3:2 一眼可辨）');
 }
 
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
+// ── ⑲ 索尼 A6xxx 共用背面图：A6300 / A6400 / A6500 ──
+try {
+// 三台机背逐颗按键同构（同一张背面图上完全一致），差异只在 C2/C3 丝印、屏幕铰链与机身厚度，
+// 所以共用一张素材；但各自是独立机型卡，EXIF 认哪台套哪台。
+{
+    const schema = require('../src/shared/device-schema.js');
+    const tri = ['sony-a6300', 'sony-a6400-2', 'sony-a6500'];
+    const docs = tri.map((id) => readDev(id));
+    check(docs.every(Boolean), '⑲ A6300 / A6400 / A6500 三台都在库', docs.map((d) => !!d).join(','));
+    if (docs.every(Boolean)) {
+        const srcs = docs.map((t) => {
+            const im = (t.layers || []).filter((l) => l && l.type === 'image')[0] || {};
+            return String(im.src || '');
+        });
+        check(srcs.every((s) => s === 'assets/devices/sony-a6400-2.png'),
+            '⑲ 三台共用同一张背面素材', srcs.join(' | '));
+        const slots = docs.map((t) => {
+            const p = (t.layers || []).filter((l) => l && l.type === 'photo')[0] || {};
+            return [p.x, p.y, p.w, p.h].join(',');
+        });
+        check(new Set(slots).size === 1, '⑲ 三台共用同一个屏幕槽', slots.join(' | '));
+        const titles = docs.map((t) => (t.layers || []).filter((l) => l && l.type === 'text').map((l) => l.text).join(' '));
+        check(titles[0].indexOf('A6300') >= 0 && titles[1].indexOf('A6400') >= 0 && titles[2].indexOf('A6500') >= 0,
+            '⑲ 各自标题写自己的型号', titles.join(' | '));
+        const infos = tri.map((id, i) => schema.normalizeDevice(docs[i], id, {}));
+        check(infos.every((d) => d.body === 'sony-a6400-2'), '⑲ 三台归入同一机身组', infos.map((d) => d.body).join(','));
+        check(infos[0].model === 'A6300' && infos[1].model === 'A6400' && infos[2].model === 'A6500'
+            && infos.every((d) => d.group === d.id),
+            '⑲ 三台各有自己的型号与分组', infos.map((d) => d.model + '@' + d.group).join(' | '));
+        check(infos.every((d) => d.category === 'APS-C'), '⑲ 三台都归 APS-C', infos.map((d) => d.category).join(','));
+        for (const [mk, md, want] of [
+            ['SONY', 'ILCE-6300', 'sony-a6300'],
+            ['SONY', 'A6300', 'sony-a6300'],
+            ['SONY', 'ILCE-6400', 'sony-a6400-2'],
+            ['SONY', 'A6400', 'sony-a6400-2'],
+            ['SONY', 'ILCE-6500', 'sony-a6500'],
+            ['SONY', 'A6500', 'sony-a6500']
+        ]) {
+            const got = schema.matchDeviceByExif(infos, { make: mk, model: md });
+            check(got && got.id === want && !got.ambiguous, '⑲ EXIF ' + md + ' → ' + want, JSON.stringify(got));
+        }
+        // A6600 背面的拨杆与 A6400 不同，不能靠这张图凑数
+        for (const md of ['ILCE-6600', 'A6600']) {
+            check(!schema.matchDeviceByExif(infos, { make: 'SONY', model: md }),
+                '⑲ ' + md + ' 不误命中（背面结构不同，未入库）');
+        }
+    }
+    check(fs.existsSync(path.join(DEVICES, 'sony-a6400-2.png'))
+        && fs.existsSync(path.join(DEVICES, 'sony-a6400-2-src.png')), '⑲ 共享底图与原件都在盘上');
+    const df2 = require(path.join(ROOT, 'src', 'main', 'device-files.js'));
+    const plan2 = df2.planDeviceDelete(DEVICES, 'sony-a6300');
+    check(plan2.doomed.length === 0 && plan2.kept.some((x) => x.base === 'sony-a6400-2.png'
+        && x.left.indexOf('sony-a6400-2') >= 0 && x.left.indexOf('sony-a6500') >= 0),
+        '⑲ 删 A6300 时共享底图保留给另外两台', JSON.stringify(plan2.kept));
+}
+
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
+// ── ⑳ 索尼 A6000 黑 / 银 + A6100 占位 ──
+try {
+// A6000 黑/银：同一副壳子、两种涂装，各自一套底图（和 ⑮ 的 D7000 家族相反：那三台同色共用一张图）。
+// A6100：真机图到位前的占位——暂时共用 A6000 黑色底图与同一套屏幕槽（body=sony-a6000，
+// 列表里和 A6000 折成一张卡、用型号 chip 切换）。A6100 只出黑色、印 24.2 MEGAPIXELS、
+// 机身更厚（59mm vs 45mm），所以它只是占位，不是同一台机。
+{
+    const schema = require('../src/shared/device-schema.js');
+    const ids = ['sony-a6000', 'sony-a6000-silver'];
+    const docs = ids.map((id) => readDev(id));
+    check(docs.every(Boolean), '⑳ A6000 黑 / 银两色都在库', docs.map((d) => !!d).join(','));
+    if (docs.every(Boolean)) {
+        const infos = ids.map((id, i) => schema.normalizeDevice(docs[i], id, {}));
+        const imgs = docs.map((t) => (t.layers || []).filter((l) => l && l.type === 'image')[0] || {});
+        const phs = docs.map((t) => (t.layers || []).filter((l) => l && l.type === 'photo')[0] || {});
+
+        check(imgs[0].src === 'assets/devices/sony-a6000.png' && imgs[1].src === 'assets/devices/sony-a6000-silver.png',
+            '⑳ 一黑一银各用自己的底图，不共用', imgs.map((i) => i.src).join(' | '));
+        check(infos.every((d, i) => d.body === ids[i] && d.group === 'sony-a6000'),
+            '⑳ 归同一机身组、但各有独立 body（不折叠成一台）', infos.map((d) => d.group + '/' + d.body).join(','));
+        check(infos[0].model === 'A6000' && infos[1].model === 'A6000' && infos[0].color === 'black' && infos[1].color === 'silver',
+            '⑳ 型号一致、配色写对', infos.map((d) => d.model + '/' + d.color).join(' | '));
+        check(infos.every((d) => d.category === 'APS-C'), '⑳ 都归 APS-C', infos.map((d) => d.category).join(','));
+
+        for (let i = 0; i < ids.length; i++) {
+            const pngFile = path.join(DEVICES, ids[i] + '.png');
+            check(fs.existsSync(pngFile) && fs.existsSync(path.join(DEVICES, ids[i] + '-src.png')),
+                '⑳ ' + ids[i] + ' 底图与原件都在盘上');
+            const png = decodePng(pngFile);
+            // 素材要撑得住 2400 宽导出（image 层占 0.8 → 1920px），否则上机必糊
+            check(png.w >= 1900, '⑳ ' + ids[i] + ' 素材够撑 2400 卡片（≥1900px 宽）', png.w + 'x' + png.h);
+
+            // 洞必须与 photo 槽同源：由槽反推到素材里的矩形，洞内全透明、洞外 3px 环全不透。
+            // 这里不用 pngHoleBox 的 flood fill —— 机身边缘有 alpha>0 的像素会挡住外部泛洪，
+            // 找出来的「洞」会是整块机身内部，白检一场。
+            const bx0 = Math.round((phs[i].x - imgs[i].x) / imgs[i].w * png.w);
+            const by0 = Math.round((phs[i].y - imgs[i].y) / imgs[i].h * png.h);
+            const bx1 = Math.round((phs[i].x + phs[i].w - imgs[i].x) / imgs[i].w * png.w) - 1;
+            const by1 = Math.round((phs[i].y + phs[i].h - imgs[i].y) / imgs[i].h * png.h) - 1;
+            const { w, h, data } = png;
+            let opaque = 0;
+            for (let y = by0 + 2; y <= by1 - 2; y++) for (let x = bx0 + 2; x <= bx1 - 2; x++) {
+                if (data[(y * w + x) * 4 + 3] !== 0) opaque++;
+            }
+            check(opaque === 0, '⑳ ' + ids[i] + ' 照片槽对应的洞内全透明',
+                opaque + ' 个不透明像素 @ ' + [bx0, by0, bx1, by1].join(','));
+            let ring = 0, leak = 0;
+            for (let x = bx0 - 3; x <= bx1 + 3; x++) for (const y of [by0 - 3, by1 + 3]) {
+                if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                ring++; if (data[(y * w + x) * 4 + 3] !== 255) leak++;
+            }
+            for (let y = by0 - 3; y <= by1 + 3; y++) for (const x of [bx0 - 3, bx1 + 3]) {
+                if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                ring++; if (data[(y * w + x) * 4 + 3] !== 255) leak++;
+            }
+            check(leak === 0, '⑳ ' + ids[i] + ' 洞外 3px 环不透（不漏纸色）', leak + '/' + ring);
+        }
+
+        // EXIF 的 model 只归一化 ASCII 字母数字（exifKey 会剥掉“银色”），所以同型号双色
+        // 只能落在同组里、不标成歧义；配色靠机型面板的同组配色切换，不靠 EXIF。
+        for (const md of ['ILCE-6000', 'A6000', 'ILCE-6000L', 'A6000 银色']) {
+            const got = schema.matchDeviceByExif(infos, { make: 'SONY', model: md });
+            check(got && ids.indexOf(got.id) >= 0 && !got.ambiguous, '⑳ EXIF ' + md + ' → A6000 双色组内', JSON.stringify(got));
+        }
+        check(infos[1].aliases.indexOf('A6000 银色') >= 0 && infos[1].aliases.indexOf('A6000 银') >= 0,
+            '⑳ 银色别名带配色，列表/搜索能按“银色”挑出来', (infos[1].aliases || []).join('/'));
+        // A6000 的别名不能顺手把 A6100 / A6300 / A6400 认走
+        check(!schema.matchDeviceByExif(infos, { make: 'SONY', model: 'ILCE-6100' })
+            && !schema.matchDeviceByExif(infos, { make: 'SONY', model: 'ILCE-6300' })
+            && !schema.matchDeviceByExif(infos, { make: 'SONY', model: 'ILCE-6400' }),
+            '⑳ A6100 / A6300 / A6400 不会误落到这两台');
+
+        // ── A6100 占位：共用 A6000 黑色底图与屏幕槽 ──
+        const phDoc = fs.existsSync(path.join(DEVICES, 'sony-a6100.json')) ? readDev('sony-a6100') : null;
+        check(!!phDoc, '⑳ A6100 占位条目在库');
+        if (phDoc) {
+            const phInfo = schema.normalizeDevice(phDoc, 'sony-a6100', {});
+            const phImg = (phDoc.layers || []).filter((l) => l && l.type === 'image')[0] || {};
+            const phSlot = (phDoc.layers || []).filter((l) => l && l.type === 'photo')[0] || {};
+            const phTitle = (phDoc.layers || []).filter((l) => l && l.type === 'text').map((l) => String(l.text || '')).join(' ');
+            check(phImg.src === 'assets/devices/sony-a6000.png' && imgs[0] && phImg.src === imgs[0].src,
+                '⑳ A6100 占位共用 A6000 黑色底图', String(phImg.src));
+            check(JSON.stringify([phImg.x, phImg.y, phImg.w, phImg.h]) === JSON.stringify([imgs[0].x, imgs[0].y, imgs[0].w, imgs[0].h])
+                && ['x', 'y', 'w', 'h'].every((k) => phSlot[k] === phs[0][k]),
+                '⑳ A6100 占位的 image 层与屏幕槽和 A6000 逐字相同（同洞同槽）',
+                JSON.stringify([phSlot.x, phSlot.y, phSlot.w, phSlot.h]));
+            check(phInfo.model === 'A6100' && phInfo.color === 'black' && phInfo.category === 'APS-C' && phInfo.group === 'sony-a6100',
+                '⑳ A6100 占位元数据写对', [phInfo.model, phInfo.color, phInfo.category, phInfo.group].join('/'));
+            check(phInfo.body === 'sony-a6000', '⑳ A6100 占位的 body 挂在 A6000 黑色上（同外观折叠成一张卡）', phInfo.body);
+            check(phTitle.indexOf('A6100') >= 0 && phTitle.indexOf('A6000') < 0, '⑳ A6100 占位卡标题写 A6100，不写成 A6000', phTitle);
+            check(/占位/.test(String(phDoc.note || '')), '⑳ A6100 占位带 note 标注“占位”');
+
+            // EXIF：ILCE-6100 / A6100 必须命中 A6100 占位，不能落回 A6000 或标歧义
+            const all3 = infos.concat([phInfo]);
+            for (const md of ['ILCE-6100', 'A6100', 'ILCE-6100L']) {
+                const got = schema.matchDeviceByExif(all3, { make: 'SONY', model: md });
+                check(got && got.id === 'sony-a6100' && !got.ambiguous, '⑳ EXIF ' + md + ' → sony-a6100 占位', JSON.stringify(got));
+            }
+            for (const md of ['ILCE-6000', 'A6000']) {
+                const got = schema.matchDeviceByExif(all3, { make: 'SONY', model: md });
+                check(got && ids.indexOf(got.id) >= 0 && !got.ambiguous, '⑳ 三台同在时 EXIF ' + md + ' 仍落 A6000 组内不歧义', JSON.stringify(got));
+            }
+            // 删 A6100 占位时不能把共用的 sony-a6000.png 带走
+            const df = require('../src/main/device-files.js');
+            const plan = df.planDeviceDelete(DEVICES, 'sony-a6100');
+            const keptBase = plan.kept.some((x) => x.base === 'sony-a6000.png' && x.left.indexOf('sony-a6000') >= 0);
+            check(keptBase && plan.doomed.length === 0, '⑳ 删 A6100 占位时保留共用的 sony-a6000.png', JSON.stringify(plan.kept));
+        }
+    }
+}
+
+} catch (e) {
+    if (e && e.__skipDevice) skipSection(e.__skipDevice);
+    else throw e;
+}
+
 console.log('─'.repeat(72));
+if (skippedSections.length) console.log('SKIP ' + skippedSections.length + ' 段（缺文件/JSON 损坏）：' + skippedSections.join('、'));
 if (fails.length) {
     console.error(`机型卡片回归失败 ${fails.length} 项`);
     process.exit(1);

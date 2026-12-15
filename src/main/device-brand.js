@@ -6,10 +6,10 @@ const schema = require('../shared/device-schema');
 
 const {
     inferDeviceMeta, cleanName, findBrand, guessBrand, tidyModel,
-    normalizeAliases, normalizeDevice, BRANDS, MODEL_HINTS
+    normalizeAliases, normalizeDevice, mergeDeviceMeta, BRANDS, MODEL_HINTS
 } = schema;
 
 module.exports = {
     inferDeviceMeta, cleanName, findBrand, guessBrand, tidyModel,
-    normalizeAliases, normalizeDevice, BRANDS, MODEL_HINTS
+    normalizeAliases, normalizeDevice, mergeDeviceMeta, BRANDS, MODEL_HINTS
 };

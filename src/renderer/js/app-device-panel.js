@@ -220,6 +220,17 @@ window.App = Object.assign(window.App || {}, {
                 this.syncDeviceFocus();
             });
         }
+        // 两侧照片各自旋转：0 = 上区屏幕 / 左栏屏幕，1 = 下区照片 / 右栏照片
+        const spin = this.$('deviceSpin');
+        if (spin) {
+            spin.addEventListener('click', (e) => {
+                const b = e.target && e.target.closest ? e.target.closest('[data-spin-dir]') : null;
+                if (!b) return;
+                const row = b.closest('[data-spin]');
+                const idx = row ? Number(row.dataset.spin) : 0;
+                this.rotateDevicePhoto(idx, Number(b.dataset.spinDir) || 1);
+            });
+        }
         // 日期 / 地点：改的是模板里 date 层的 ym / place。输入时先重排画面，
         // 停手 400ms 再落盘——每敲一个字存一次盘没必要，也会把撤销栈刷满。
         const caption = (id, key) => {
@@ -579,8 +590,8 @@ window.App = Object.assign(window.App || {}, {
         const nm = String(d.name || '');
         if (/ZV-/i.test(nm)) return 'Vlog';
         if (/GFX|X1D/i.test(nm)) return '中画幅';
-        if (/A7|A9|Z[678]|Z6|Z7|D8\d{2}|S\s?[159](?:M2|M2E|II|R|H)?(?![0-9A-Za-z])/i.test(nm)) return '全画幅';
-        if (/A6\d{3}|R50|X-E|X-T|X100|Z\s?30|Z\s?50|D3\d{3}|D7\d{3}/i.test(nm)) return 'APS-C';
+        if (/A7|A9|Z[678]|Z6|Z7|D8\d{2}|S\s?[159](?:M2X|M2ES|M2E|M2|IIX|RII|II|RM2|R2|R|H)?(?![0-9A-Za-z])/i.test(nm)) return '全画幅';
+        if (/A6\d{3}|R50|X-E|X-T|(?<![A-Za-z])X100|Z\s?30|Z\s?50|D3\d{3}|D7\d{3}/i.test(nm)) return 'APS-C';
         return '其他';
     },
 
@@ -995,6 +1006,7 @@ window.App = Object.assign(window.App || {}, {
             menu.appendChild(btn);
         };
         add('套用机型', 'apply');
+        add('重命名', 'rename');
         add('重框屏幕（替换原机型）', 'reframe');
         if (d.custom) add('转为内置机型', 'promote');
         const sep = document.createElement('div');
@@ -1013,6 +1025,7 @@ window.App = Object.assign(window.App || {}, {
         // 右键是显式动作：允许对「已经在用」的那台强制重套（把取景/纸色恢复成库里的样子）。
         // 卡片单击才是「已经套着就别再动」。
         if (act === 'apply') this.applyDevice(id, undefined, { force: true });
+        else if (act === 'rename') this.renameDevice(id);
         else if (act === 'reframe') this.openDeviceAdd(id);
         else if (act === 'promote') this.promoteDevice(id);
         else if (act === 'delete') this.removeDevice(id);
@@ -1048,8 +1061,8 @@ window.App = Object.assign(window.App || {}, {
         // 当前画布就是这台、且版式没变 = 点的是已经套着的卡片。以前这里会重新走一遍
         // selectPreset：多压一步撤销、把取景缩放清零、把纸色抹掉，用户只看到「点了反而变了」。
         const sameDevice = !!(prevT.device && prevT.device.id === id);
-        // 换到别的机型：上一台手填的日期 / 地点不能跟过来
-        if (!sameDevice) this._deviceCaptionStash = null;
+        // 换到别的机型：上一台手填的日期 / 地点、两侧照片的旋转角度都不能跟过来
+        if (!sameDevice) { this._deviceCaptionStash = null; this._deviceSpinStash = null; }
         const layoutName = useStack ? ('（上下拼' + (nextStyle === 'aside' ? ' · 左机右文' : '') + '）')
             : (nextLayout === 'side' ? '（左右拼）' : '');
         // 文案行：用户勾的那几行（没勾过就按版式默认）。行的增减会改机身与文案的整块高度，
@@ -1074,10 +1087,21 @@ window.App = Object.assign(window.App || {}, {
             : null;
         // 同一台换版式（经典 ↔ 上下拼）：纸色 / 纸纹 / 取景都是用户对着这张卡手调的，
         // 换版式只是换排版，不该把它们清成默认。换到别的机型才重新从模板起算。
+        // 两侧照片各自转过的角度：换版式 / 重编译时按槽位顺序带走。
+        // 经典版只有一张照片，第二侧的角度先记在 stash 里，从经典切回拼图版时还能找回来。
+        const framing = sameDevice ? this._deviceFramingOf(prevT) : null;
+        if (framing && sameDevice) {
+            const prevStash = (this._deviceSpinStash && this._deviceSpinStash.id === id)
+                ? this._deviceSpinStash.spins : [];
+            const cur = Array.isArray(framing.spins) ? framing.spins.slice() : [];
+            for (let i = cur.length; i < 2; i++) if (prevStash[i] != null) cur[i] = prevStash[i];
+            framing.spins = cur;
+            this._deviceSpinStash = { id, spins: cur.slice(0, 2) };
+        }
         const carried = sameDevice ? {
             canvasColor: typeof prevT.canvasColor === 'string' ? prevT.canvasColor : '',
             canvasBg: prevT.canvasBg ? JSON.parse(JSON.stringify(prevT.canvasBg)) : null,
-            framing: this._deviceFramingOf(prevT)
+            framing
         } : null;
         // 套用机型是「换整张卡片」，不是换边框：临时告诉 mergePreset 不要沿用
         // 上一张照片的拼图状态。否则模板换了、画面还在走拼图渲染，看起来像点了没反应。
@@ -1134,7 +1158,16 @@ window.App = Object.assign(window.App || {}, {
         const pi = window.AiLayers.findPhotoIndex(layers);
         if (pi < 0) return null;
         const l = layers[pi];
-        return { zoom: Number(l.zoom) || 1, offsetX: Number(l.offsetX) || 0, offsetY: Number(l.offsetY) || 0 };
+        // 两侧照片各自转过的角度也一起记下：换版式 / 增删文案行重编译时按槽位顺序带走
+        const idxs = window.AiLayers.findPhotoIndexes ? window.AiLayers.findPhotoIndexes(layers) : [pi];
+        const spins = [];
+        for (const i of idxs) {
+            const pl = layers[i];
+            if (!pl) continue;
+            if (String(pl.role || '').toLowerCase() === 'bg') continue;
+            spins.push(Math.round((((Number(pl.photoRot) || 0) % 360) + 360) % 360));
+        }
+        return { zoom: Number(l.zoom) || 1, offsetX: Number(l.offsetX) || 0, offsetY: Number(l.offsetY) || 0, spins };
     },
 
     // 同设备换版式：把用户调过的纸色 / 纸纹 / 取景搬到新模板上。
@@ -1150,6 +1183,13 @@ window.App = Object.assign(window.App || {}, {
                 l.zoom = f.zoom;
                 l.offsetX = f.offsetX;
                 l.offsetY = f.offsetY;
+            }
+            if (Array.isArray(f.spins)) {
+                const list = this._devicePhotoLayers();
+                for (let i = 0; i < list.length && i < f.spins.length; i++) {
+                    const v = f.spins[i];
+                    if (v) list[i].photoRot = v; else delete list[i].photoRot;
+                }
             }
         }
         if (this._syncCanvasBgControls) this._syncCanvasBgControls();
@@ -1591,6 +1631,33 @@ window.App = Object.assign(window.App || {}, {
             }).catch((e) => this.setStatus('转为内置失败：' + (e && e.message || e)));
     },
 
+    // 只改名字：素材、屏幕洞、槽位、拼图版式一律不动。
+    // 改名不该让用户对着屏幕再点三个角——那是重框要做的事。
+    // 主进程会同时重算 model / brand / category（列表标题取 model，卡片标题取 templateName，
+    // 两边不同步就会出现「卡片写着 R6 II、列表还叫我的机型」）。
+    renameDevice(id) {
+        const d = this._deviceAll().find((x) => x.id === id);
+        if (!d) return;
+        const api = window.qingframe;
+        if (!api || !api.renameDevice) { this.setStatus('当前版本不支持重命名'); return; }
+        if (typeof this.promptText !== 'function') return;
+        const cur = String(d.name || '').replace(/^机型卡片\s*·\s*/, '');
+        this.promptText('机型名称（列表与卡片标题一起改）', cur).then((v) => {
+            const typed = String(v == null ? '' : v).trim();
+            if (!typed) return;
+            if (typed === cur) return;
+            return api.renameDevice({ id, name: typed });
+        }).then(async (res) => {
+            if (!res) return;
+            if (!res.ok) { this.setStatus('重命名失败：' + (res.error || '未知原因')); return; }
+            await this.refreshDevices(true);
+            // 正在用的这张卡：模板已原地换名。不 force 会被「同版式 = 空操作」挡掉，
+            // 结果库里改了名、画布上还挂着旧标题。
+            if (this._deviceApplied === id) this.applyDevice(id, undefined, { force: true });
+            this.setStatus('已重命名：' + res.name);
+        }).catch((e) => this.setStatus('重命名失败：' + (e && e.message || e)));
+    },
+
     // 参数行/日期行按模板里的 bind 找；旧模板没有 bind 时回落到最后两个 text。
     // 兼容已经存进用户工程的旧机型卡：升级不能把它们的参数行改坏。
     //
@@ -1738,6 +1805,66 @@ window.App = Object.assign(window.App || {}, {
         return pi < 0 ? null : layers[pi];
     },
 
+    // 卡片里所有「真照片」槽（跳过糊开当背景的 bg 层），按图层顺序：
+    // 上下拼 = [上区屏幕, 下区照片]；左右拼 = [左栏屏幕, 右栏照片]。
+    _devicePhotoLayers() {
+        const layers = this.template && (this.template.layers || this.template.aiLayers);
+        if (!Array.isArray(layers) || !window.AiLayers) return [];
+        const idxs = window.AiLayers.findPhotoIndexes
+            ? window.AiLayers.findPhotoIndexes(layers)
+            : [window.AiLayers.findPhotoIndex(layers)];
+        const out = [];
+        for (const i of idxs) {
+            if (!(i >= 0)) continue;
+            const l = layers[i];
+            if (!l) continue;
+            if (String(l.role || '').toLowerCase() === 'bg') continue;
+            out.push(l);
+        }
+        return out;
+    },
+
+    // 旋转某一侧的照片 90°（dir>0 顺时针，<0 逆时针）。只改那一层 photoRot，
+    // 另一侧与机身、槽位都不动。角度归一化到 0/90/180/270，回到 0 时删字段。
+    rotateDevicePhoto(idx, dir) {
+        const list = this._devicePhotoLayers();
+        const l = list[idx | 0];
+        if (!l) return false;
+        const step = dir < 0 ? -90 : 90;
+        const cur = Math.round((Number(l.photoRot) || 0) / 90) * 90;
+        const next = (((cur + step) % 360) + 360) % 360;
+        if (next) l.photoRot = next; else delete l.photoRot;
+        if (this.scheduleRender) this.scheduleRender(true);
+        this.syncDeviceSpin();
+        clearTimeout(this._dsSaveTimer);
+        this._dsSaveTimer = setTimeout(() => {
+            if (this.saveCurrentTemplate) this.saveCurrentTemplate();
+        }, 400);
+        return true;
+    },
+
+    // 旋转控件只在这张卡真有两张照片（上下拼 / 左右拼）时露面，标签跟着版式走
+    syncDeviceSpin() {
+        const box = this.$('deviceSpin');
+        if (!box) return;
+        const list = this._devicePhotoLayers();
+        const layout = this._deviceLayout
+            || (this.template && this.template.device && this.template.device.variant) || 'classic';
+        const two = this._isDeviceTemplate() && (layout === 'stack' || layout === 'side') && list.length >= 2;
+        box.hidden = !two;
+        if (!two) return;
+        const names = layout === 'side' ? ['左栏屏幕', '右栏照片'] : ['上区屏幕', '下区照片'];
+        for (let i = 0; i < 2; i++) {
+            const lbl = this.$('dsLbl' + i);
+            if (lbl) lbl.textContent = names[i];
+            const val = this.$('dsVal' + i);
+            const rot = list[i] ? Math.round((((Number(list[i].photoRot) || 0) % 360) + 360) % 360) : 0;
+            if (val) val.textContent = rot + '°';
+            const row = box.querySelector('[data-spin="' + i + '"]');
+            if (row) row.classList.toggle('on', rot !== 0);
+        }
+    },
+
     // 取景滑块的轴向：左右拼把机身（连同屏幕槽）逆时针放倒 90° 之后，
     // 「水平/垂直」要按用户**在画面上看到的方向**算——槽位坐标里的 x/y 已经转了 90°，
     // 直接套会让「水平」滑出上下移动。返回 [字段名, 正负号]。
@@ -1756,6 +1883,7 @@ window.App = Object.assign(window.App || {}, {
         if (!box) return;
         const l = this._devicePhotoLayer();
         box.hidden = !l || !this._isDeviceTemplate();
+        this.syncDeviceSpin();
         if (!l) return;
         const slot = window.AiLayers.photoSlot(l);
         const set = (id, v) => { const el = this.$(id); if (el) el.value = String(Math.round(v)); };
@@ -2481,6 +2609,14 @@ window.App = Object.assign(window.App || {}, {
     async saveDeviceAdd() {
         const api = window.qingframe;
         if (!api || !api.saveDevice) { this.setStatus('当前版本不支持保存机型'); return; }
+        // 名字就是这台机器的身份（列表标题、卡片标题、EXIF 推荐都靠它）。
+        // 以前空着会静默存成「我的机型」，之后在重框里改名还被旧 model 钉死，等于白起名。
+        const nameEl = this.$('daName');
+        if (nameEl && !String(nameEl.value || '').trim()) {
+            this.setStatus('先给机型起个名字（如 CANON EOS R6 II），再保存');
+            nameEl.focus();
+            return;
+        }
         const r = this._deviceBuild();
         if (!r) { this.setStatus('先选图片并点三个角'); return; }
         const save = this.$('daSave');
