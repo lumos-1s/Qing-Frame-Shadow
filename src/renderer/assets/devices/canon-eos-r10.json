@@ -2,12 +2,9 @@
  "templateName": "CANON EOS R10",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "CANON",
- "model": "EOS R10",
  "color": "black",
  "group": "canon-eos-r10",
  "body": "canon-eos-r10",
- "category": "APS-C",
  "aliases": [
   "EOS R10",
   "EOSR10",
@@ -49,19 +46,19 @@
   },
   {
    "type": "photo",
-   "x": 0.1892,
-   "y": 0.4564,
-   "w": 0.5003,
-   "h": 0.2173,
+   "x": 0.2443,
+   "y": 0.4739,
+   "w": 0.4188,
+   "h": 0.185,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.1892,
-   "y": 0.4564,
-   "w": 0.5003,
-   "h": 0.2173,
+   "x": 0.2443,
+   "y": 0.4739,
+   "w": 0.4188,
+   "h": 0.185,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
@@ -103,5 +100,8 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "CANON",
+ "model": "EOS R10",
+ "category": "APS-C"
 }

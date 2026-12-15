@@ -1474,7 +1474,7 @@
                             <div class="pg-title collapsible">年度照片墙</div>
                             <div class="param-row chk-row"><label>跟随今年</label><input type="checkbox" id="chkWallAuto" class="ctl-chk" checked title="跨年后自动更新为当前年份；取消后可手填任意四位数字" /></div>
                             <div class="param-row"><label>年份数字</label><input type="text" id="tfWallYear" class="ctl-tx" value="2026" maxlength="4" placeholder="四位数字" title="直接输入四位数字即可修改；输入后会自动取消「跟随今年」" /></div>
-                            <div class="param-row"><label>数字占宽</label><input type="range" id="slWallSize" class="ctl-rng" min="50" max="85" step="1" value="80" /><span class="pval" id="lblWallSize">80%</span></div>
+                            <div class="param-row"><label>数字占宽</label><input type="range" id="slWallSize" class="ctl-rng" min="50" max="100" step="1" value="90" /><span class="pval" id="lblWallSize">90%</span></div>
                             <div class="param-row"><label>位置</label><select id="selWallPos" class="ctl-sel"><option value="top">靠上</option><option value="middle" selected>居中</option><option value="bottom">靠下</option></select></div>
                             <div class="param-row"><label>不透明度</label><input type="range" id="slWallOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" /><span class="pval" id="lblWallOpacity">100%</span></div>
                             <div class="param-row chk-row"><label>只描边</label><input type="checkbox" id="chkWallOutline" class="ctl-chk" title="只留渐变轮廓，字腔透出照片" /></div>
@@ -2474,12 +2474,12 @@
                             </div>
                         </div>
                     </div>
-                    <!-- 更新下载源：清单始终来自 GitHub（校验用），这里只换二进制下载地址 -->
+                    <!-- 更新下载源：更新清单带 Ed25519 签名，任意源获取都会先验签；这里只影响清单与安装包的下载路径 -->
                     <div class="settings-row">
-                        <label for="tfUpdateMirror" class="settings-label" title="留空=自动选源：下载前并发测速内置镜像与 GitHub 直连，择优下载，失败自动换源续传；安装包仍按 GitHub 清单里的 sha512 校验。也可固定某个镜像前缀（如 https://gh-proxy.org/{url}）或自建反代地址">更新下载源</label>
+                        <label for="tfUpdateMirror" class="settings-label" title="留空=自动选源：检查更新与下载安装包都会并发尝试内置镜像与 GitHub 直连；清单先验签，安装包按清单 sha512 校验。也可固定某个镜像前缀（如 https://gh-proxy.org/{url}）或自建反代地址">更新下载源</label>
                         <div class="settings-control">
                             <div class="settings-mirror">
-                                <select id="selUpdateMirror" class="inline-select mirror-select" title="默认自动选源（测速内置镜像 + GitHub 兜底）；也可固定一个镜像或选「自定义」" aria-label="更新下载源预设">
+                                <select id="selUpdateMirror" class="inline-select mirror-select" title="默认自动选源（镜像 + GitHub 并发）；也可固定一个镜像或选「自定义」" aria-label="更新下载源预设">
                                     <option value="">自动选源（推荐）</option>
                                     <option value="https://gh-proxy.org/{url}">gh-proxy.org</option>
                                     <option value="https://ghproxy.net/{url}">ghproxy.net</option>
@@ -2497,8 +2497,9 @@
                             <details class="settings-details">
                                 <summary>镜像与校验说明</summary>
                                 <div class="settings-hint">
-                                    镜像是第三方服务，速度与可用性随网络变化。留空即「自动选源」：下载前会并发测速内置镜像与 GitHub 直连，选最快的源，失败自动换下一个并断点续传；也可随时改回固定镜像或直连。
-                                    <code>{url}</code> 是占位符，会替换成真实下载地址；下载完仍按 GitHub 清单里的 sha512 校验，对不上会丢弃换源。
+                                    更新清单由发布者用 Ed25519 私钥签名，应用内置公钥验签；验签通过才读取版本号与安装包 sha512，镜像无法伪造成可信清单。
+                                    镜像是第三方服务，速度与可用性随网络变化。留空即「自动选源」：检查更新与下载安装包时都会并发尝试内置镜像与 GitHub 直连，选最快的源，失败自动换下一个并断点续传；也可随时改回固定镜像或直连。
+                                    <code>{url}</code> 是占位符，会替换成真实下载地址；安装包下载完按验签清单里的 sha512 校验，对不上会丢弃换源。
                                 </div>
                             </details>
                         </div>

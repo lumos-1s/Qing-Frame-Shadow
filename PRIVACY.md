@@ -12,20 +12,20 @@
 
 ## Network connections
 
-The application checks GitHub Releases for updates:
+The application checks for signed release manifests to detect updates:
 
 - On startup (after a short delay), and when you choose "check for updates".
-- It requests release metadata from
-  `https://github.com/lumos-1s/Qing-Frame-Shadow/releases`.
+- It fetches `update-manifest.json` (release metadata) from Gitee (a public
+  update-manifest repository), GitHub, or update mirrors you or the app select.
+  The manifest is signed by the publisher (Ed25519); the application verifies
+  the signature with its built-in public key before trusting any version number
+  or SHA-512 digest. Failed verification causes the manifest to be discarded.
 - Update downloads are requested only after you choose to download an update.
-- These requests go directly to GitHub by default; the application does not
-  route them through third-party update mirrors on its own. They are subject to
-  GitHub's privacy policy.
-- Advanced: you may enter a download mirror under "About → 更新下载源". If set,
-  only the **installer download** goes to that host; the release metadata and
-  the SHA-512 used to verify the file still come from GitHub, so a mirror
-  cannot substitute a different binary without failing the check. Leave it
-  empty to connect to GitHub directly.
+  Installer binaries are downloaded from GitHub or the configured mirrors, and
+  are verified against the SHA-512 in the signed manifest.
+- These requests are subject to the privacy policies of Gitee, GitHub, and
+  whichever mirror host is used. Leave "更新下载源" empty for automatic source
+  selection (mirrors + GitHub); set a mirror to prefer that host.
 
 External links are opened only when you choose them.
 

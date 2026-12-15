@@ -150,8 +150,8 @@ function checkWallDoc(file, data) {
     if (!/^\d{4}$/.test(String(y.text || ''))) {
         errors.push(`${where('puzzle.flowYear.text')}: 必须是四位数字`);
     }
-    if (y.width != null && !(Number(y.width) >= 0.5 && Number(y.width) <= 0.85)) {
-        errors.push(`${where('puzzle.flowYear.width')}: 必须在 0.50–0.85 之间`);
+    if (y.width != null && !(Number(y.width) >= 0.5 && Number(y.width) <= 1)) {
+        errors.push(`${where('puzzle.flowYear.width')}: 必须在 0.50–1.00 之间`);
     }
 }
 

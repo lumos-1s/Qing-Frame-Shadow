@@ -371,8 +371,9 @@ window.App = Object.assign(window.App || {}, {
         this._deviceApplied = '';
     },
 
-    // 旧的左右拼模板 → 新几何（屏幕里的照片回正 + 右半改完整显示）。
-    // 幂等：新几何的屏幕洞不带 rotate，找不到 90° 的洞就说明已经是新版，直接返回。
+    // 旧的左右拼模板 → 新几何（屏幕里的照片回正 + 右半改完整显示）；
+    // 大疆/影石这类后来改成「不放倒」的机型，旧模板里机身还是 -90° 的，也一并重编译回正立。
+    // 幂等：新几何下屏幕洞不带 rotate、大疆机身也不再带 rotate，找不到要迁移的旧批就说明已是新版。
     // 只换图层，不动撤销栈、纸色、底纹这些用户状态；手调的取景与手改的文案要带过去。
     _migrateSideGeometry(dev) {
         const L = window.QfsDeviceLayouts;
@@ -381,9 +382,13 @@ window.App = Object.assign(window.App || {}, {
         if (!L || !src || typeof L.compileLayout !== 'function') return false;
         const oldHole = src.find((l) => l && l.type === 'photo'
             && Math.abs(Math.round(Number(l.rotate) || 0)) % 180 === 90);
-        if (!oldHole) return false;
         const d = this._deviceAll().find((x) => x.id === dev.id);
         if (!d || !d.template) return false;
+        const oldBody = src.find((l) => l && l.type === 'image');
+        const uprightBody = !oldHole && oldBody
+            && Math.abs(Math.round(Number(oldBody.rotate) || 0)) % 180 === 90
+            && typeof L.sideKeepsUpright === 'function' && L.sideKeepsUpright(d.template, d);
+        if (!oldHole && !uprightBody) return false;
         const rows = (dev.rows != null && typeof L.rowKeysFor === 'function')
             ? L.rowKeysFor(dev.rows, []) : null;
         const built = L.compileLayout(d, 'side', '', rows);
@@ -393,15 +398,22 @@ window.App = Object.assign(window.App || {}, {
         const pick = (layers, side) => layers.find((l) => l && l.type === 'photo' && !l.role
             && (side === 'hole' ? Number(l.x) < 0.49 : Number(l.x) >= 0.49));
         const oldRight = pick(src, 'right');
+        const oldHoleGeom = oldHole || pick(src, 'hole');
         const newHole = pick(built.layers, 'hole');
         const newRight = pick(built.layers, 'right');
-        if (newHole) {
-            if (oldHole.zoom != null) newHole.zoom = oldHole.zoom;
+        if (newHole && oldHoleGeom) {
+            if (oldHoleGeom.zoom != null) newHole.zoom = oldHoleGeom.zoom;
             // 旧洞是转过 90° 的槽：画面 x 原来写在 offsetY 上（取反），画面 y 写在 offsetX 上。
             // 洞回正后轴向归位，这两个值要换回来，否则用户调好的取景会歪 90°。
-            if (oldHole.offsetX != null || oldHole.offsetY != null) {
-                newHole.offsetX = -(Number(oldHole.offsetY) || 0);
-                newHole.offsetY = Number(oldHole.offsetX) || 0;
+            // 只重编译正立机身的旧卡片时，洞本来就没转过，取景值原样搬过去即可。
+            if (oldHole) {
+                if (oldHole.offsetX != null || oldHole.offsetY != null) {
+                    newHole.offsetX = -(Number(oldHole.offsetY) || 0);
+                    newHole.offsetY = Number(oldHole.offsetX) || 0;
+                }
+            } else {
+                if (oldHoleGeom.offsetX != null) newHole.offsetX = oldHoleGeom.offsetX;
+                if (oldHoleGeom.offsetY != null) newHole.offsetY = oldHoleGeom.offsetY;
             }
         }
         if (newRight && oldRight && oldRight.zoom != null) newRight.zoom = oldRight.zoom;

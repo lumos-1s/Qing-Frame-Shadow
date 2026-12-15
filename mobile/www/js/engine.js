@@ -2197,9 +2197,11 @@ const FLOW_DIGIT_SEGMENTS = {
     '8': 'abcdefg',
     '9': 'abcdfg',
 };
-const FLOW_DIGIT_ASPECT = 0.78; // 单字宽 / 数字总高
-const FLOW_DIGIT_GAP = 0.62;    // 字间距 / 数字总高
-const FLOW_DIGIT_STROKE = 0.2;  // 笔画厚 / 数字总高
+// 字宽、字间距都相对数字总高：收窄单字（瘦高电子表字）并收紧字间缝后，同样占宽下数字上下高出一大截，
+// 笔画厚度保持接近原比例，仍是顶满画幅的「厚笔画数字块」。
+const FLOW_DIGIT_ASPECT = 0.60; // 单字宽 / 数字总高
+const FLOW_DIGIT_GAP = 0.58;    // 字间距 / 数字总高
+const FLOW_DIGIT_STROKE = 0.16; // 笔画厚 / 数字总高
 
 // 通高竖笔的长度：有下横的数字停在它顶部，没有下横的 1/4/7 要落到字底。
 // 抽成函数是为了让"7 不再矮一截"这条能被单测锁住，而不是靠肉眼盯截图。
@@ -2237,7 +2239,7 @@ function flowYearGeometry(pk) {
     const cfg = (pk && pk.flowYear) || {};
     if (cfg.enabled === 0) return { rects: [], boxes: [] };
     const digits = flowTextDigits(pk);
-    const span = clamp(Number(cfg.width) || 0.8, 0.5, 0.85);
+    const span = clamp(Number(cfg.width) || 1, 0.5, 1);
     const R = flowCanvasRatio(pk);
     const unit = 4 * FLOW_DIGIT_ASPECT + 3 * FLOW_DIGIT_GAP;
     const dw = span * FLOW_DIGIT_ASPECT / unit;   // 单字宽 / 画布宽
@@ -2470,28 +2472,40 @@ function flowGlyphCutXs(g) {
     return xs;
 }
 
-// 细长空隙（如数字 2 上横下方、字框内的缺口）：若这块本来就只摊到 1–2 张照片，
-// 单张会被裁成 6:1 的细条。竖向拆成更接近方形的几段，每段仍贴齐笔画边界；
-// 只在照片数够给每段至少 1 张时才拆，不影响面积分配与张数。
+// 细长空隙（如数字 2 上横下方、字框内的缺口，或数字占宽 <100% 时两侧的竖边条）：
+// 若这块本来就只摊到 1–2 张照片，单张会被裁成细条。横向长条竖着切、纵向长条横着切，
+// 拆成接近方形的几段，每段仍贴齐笔画边界；只在照片数够给每段至少 1 张时才拆，
+// 不影响面积分配与张数。
 function flowSplitWideRects(free, R, count, totalArea) {
     const MAX_ASPECT = 2.0;
+    // 竖条（数字占宽 <100% 的两侧边条）按更窄的 0.70 下限切：单元格接近 2:3，
+    // 正好接住竖图，避免正方形格子和竖图之间 25% 的裁切差。
+    const MIN_ASPECT = 0.70;
     const rects = free.slice();
     let blocks = rects.length;
     let guard = 0;
     while (blocks < count && guard++ < 64) {
-        let best = -1, bestAr = MAX_ASPECT;
+        let best = -1, bestRatio = 1, bestAr = 1;
         for (let i = 0; i < rects.length; i++) {
             const r = rects[i];
             const est = count * r[2] * r[3] / Math.max(1e-9, totalArea);
+            if (est > 5) continue;
             const ar = r[2] * R / Math.max(1e-9, r[3]);
-            if (est <= 2 && ar > bestAr) { bestAr = ar; best = i; }
+            const ratio = ar > MAX_ASPECT ? ar / MAX_ASPECT : (ar < MIN_ASPECT ? MIN_ASPECT / ar : 1);
+            if (ratio > bestRatio + 1e-9) { bestRatio = ratio; bestAr = ar; best = i; }
         }
         if (best < 0) break;
         const r = rects[best];
-        const k = Math.min(Math.ceil(bestAr / MAX_ASPECT), count - blocks + 1);
+        // 横向长条竖切（宽 / k），纵向长条横切（高 / k），把长边缩回 [1/2, 2] 区间
+        const vertical = bestAr > MAX_ASPECT;
+        const k = Math.min(Math.ceil(bestRatio), count - blocks + 1);
         if (k < 2) break;
         rects.splice(best, 1);
-        for (let j = 0; j < k; j++) rects.push([r[0] + r[2] * j / k, r[1], r[2] / k, r[3]]);
+        for (let j = 0; j < k; j++) {
+            rects.push(vertical
+                ? [r[0] + r[2] * j / k, r[1], r[2] / k, r[3]]
+                : [r[0], r[1] + r[3] * j / k, r[2], r[3] / k]);
+        }
         blocks += k - 1;
     }
     return rects;
@@ -2555,7 +2569,7 @@ function buildFlowRectsAroundGlyph(p, list, count) {
     }
     const costs = blocks.map((b) => flowBlockCropCost(b.rect, b.idxs, list, R));
     // 贪心交换：每轮在所有「跨块的两张照片互换」里挑总代价下降最多的一步，直到没有改进或 12 轮
-    for (let pass = 0; pass < 12; pass++) {
+    for (let pass = 0; pass < 40; pass++) {
         let bestGain = 1e-4, bi = -1, bj = -1, bii = -1, bjj = -1;
         for (let a = 0; a < blocks.length; a++) {
             const ba = blocks[a];
@@ -2656,7 +2670,7 @@ function drawFlowYearGlyph(ctx, pk, W, H) {
     const cfg = (pk && pk.flowYear) || {};
     if (cfg.enabled === 0) return;
     const digits = flowTextDigits(pk);
-    const span = clamp(Number(cfg.width) || 0.8, 0.5, 0.85);
+    const span = clamp(Number(cfg.width) || 1, 0.5, 1);
     const totalW = W * span;
     const unit = 4 * FLOW_DIGIT_ASPECT + 3 * FLOW_DIGIT_GAP;
     const dh = totalW / unit;

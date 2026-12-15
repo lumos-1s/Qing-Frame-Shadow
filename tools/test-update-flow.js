@@ -25,9 +25,13 @@ const withTimeout = (p, ms, label) => new Promise((resolve, reject) => {
 // ── A：报错文案 ──
 check(/可用更新/.test(friendlyUpdateError('Please check update first')) && !/Please/.test(friendlyUpdateError('Please check update first')),
     'A1 "Please check update first" 不再原样透给用户');
-check(/GitHub 更新源/.test(friendlyUpdateError('Cannot parse releases feed')), 'A2 feed 解析错误换成网络提示');
+check(/无法连接更新源/.test(friendlyUpdateError('Cannot parse releases feed')), 'A2 feed 解析错误换成网络提示');
 check(friendlyUpdateError('') === '网络异常' && friendlyUpdateError(null) === '网络异常', 'A3 空错误回落「网络异常」');
 check(friendlyUpdateError('HTTP 500') === 'HTTP 500', 'A4 其它错误原样透传');
+check(/无法连接更新源/.test(friendlyUpdateError('net::ERR_CONNECTION_REFUSED'))
+    && /无法连接更新源/.test(friendlyUpdateError('connect ECONNREFUSED 127.0.0.1:7890'))
+    && !/ERR_CONNECTION/.test(friendlyUpdateError('net::ERR_CONNECTION_REFUSED')),
+    'A5 网络底层错误翻成可读提示');
 
 // ── B：模拟 electron-updater 的严格行为 ──
 function makeUpdater(opts) {
@@ -100,7 +104,7 @@ function make(opts) {
         let threw = false;
         let r;
         try { r = await flow.ensureReady(); } catch (_) { threw = true; }
-        check(!threw && r && r.ok === false && /GitHub 更新源/.test(r.message), 'E1 检查失败折成可读提示，不裸抛', JSON.stringify(r));
+        check(!threw && r && r.ok === false && /无法连接更新源/.test(r.message), 'E1 检查失败折成可读提示，不裸抛', JSON.stringify(r));
         check(up.state.downloads === 0, 'E2 检查失败不进入下载');
     }
 
@@ -148,7 +152,8 @@ function make(opts) {
         } catch (e) {
             r = flow.fail(e);
         }
-        check(!threw && r && r.ok === false && /ERR_CONNECTION_RESET/.test(r.message), 'I1 下载异常折成 {ok:false,message}', JSON.stringify(r));
+        check(!threw && r && r.ok === false && /无法连接更新源/.test(r.message) && !/ERR_CONNECTION_RESET/.test(r.message),
+            'I1 下载异常折成 {ok:false,message} 且网络错误已翻译', JSON.stringify(r));
         check(flow.ready === false, 'I2 下载异常后 ready 作废，下次重试会重新检查');
     }
 
@@ -171,19 +176,25 @@ function make(opts) {
     const path = require('path');
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'index.js'), 'utf8');
     const rendererSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'js', 'app-export.js'), 'utf8');
-    check(/updateFlow\.ensureReady\(\)/.test(mainSrc) && /await updater\.downloadUpdate\(\)/.test(mainSrc),
+    check(/updateFlow\.ensureReady\(\)/.test(mainSrc) && /await downloadUpdatePackage\(configured\)/.test(mainSrc),
         'K1 下载前仍经过 ensureReady 守卫');
-    check(/await downloadUpdatePackage\(configured\)/.test(mainSrc)
-        && /await rankSources\(original, mirrors\)/.test(mainSrc)
+    check(/fetchSignedManifest\(\{/.test(mainSrc)
+        && /urls: manifestUrlsFor\(configured\)/.test(mainSrc)
+        && /publicKeyPem: UPDATE_PUBLIC_KEY_PEM/.test(mainSrc),
+        'K2 检查更新走签名清单：多源候选地址 + 内置公钥验签');
+    check(/GITEE_MANIFEST_URL\s*=\s*'https:\/\/gitee\.com\/li-jiajun__6\/qingframe-update\/raw\/master\/update-manifest\.json'/.test(mainSrc)
+        && /const urls = \[GITEE_MANIFEST_URL\]/.test(mainSrc),
+        'K2b 检查更新清单候选包含 Gitee 国内源（raw/master）');
+    check(/await rankSources\(original, mirrors\)/.test(mainSrc)
         && /await downloadVerified\(\{/.test(mainSrc),
-        'K2 多源下载分支存在（测速排序 + 校验下载 + 失败回退直连）');
+        'K3 安装包多源下载分支存在（测速排序 + sha512 校验下载）');
     check(/pushUpdater\('downloaded'/.test(mainSrc)
         && /handleIpc\('pending-update'/.test(mainSrc)
         && /readDownloadMeta\(\)/.test(mainSrc),
-        'K3 自定义下载完成会补发 downloaded 事件，且重启后能恢复已下载安装包');
-    check(!/api\.startUpdateDownload\(\);/.test(rendererSrc), 'K4 渲染层不再裸调 startUpdateDownload（必须接住 Promise）');
-    check(/please check update first/i.test(mainSrc) || /friendlyUpdateError/.test(mainSrc),
-        'K5 主进程保留了可读错误映射');
+        'K4 下载完成会补发 downloaded 事件，且重启后能恢复已下载安装包');
+    check(!/api\.startUpdateDownload\(\);/.test(rendererSrc), 'K5 渲染层不再裸调 startUpdateDownload（必须接住 Promise）');
+    check(/friendlyUpdateError/.test(mainSrc) && /!updateEnabled/.test(mainSrc),
+        'K6 主进程保留可读错误映射与「不支持自动更新」出口');
 
     console.log('─'.repeat(60));
     console.log(failures.length ? `FAILED ${failures.length}/${total}` : `全部通过（${total} 项）`);

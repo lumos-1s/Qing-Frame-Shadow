@@ -1108,7 +1108,7 @@ window.App = Object.assign(window.App || {}, {
         if (nm) nm.addEventListener('click', (e) => { if (e.target === nm) this.hideUpdateNotes(); });
     },
 
-    // ── 更新下载源(镜像)：清单与校验值始终来自 GitHub，这里只换二进制下载地址 ──
+    // ── 更新下载源(镜像)：更新清单已由发布者签名，任意来源都会先验签；这里影响清单与安装包的下载路径 ──
     // 下拉预设与输入框共用同一个值：下拉=快捷选择，输入框=可查看/手改的真实地址。
     MIRROR_CUSTOM: '__custom__',
     // 「自定义」才展开输入框；直连/预设镜像只保留下拉，减少常驻表单。
@@ -1161,7 +1161,7 @@ window.App = Object.assign(window.App || {}, {
             el.value = (p && p.updateMirror) || '';
             this._syncMirrorSelect(el.value);
             if (hint) {
-                hint.textContent = el.value ? '当前优先走指定镜像；校验值仍取自 GitHub 清单' : '自动选源：下载前测速镜像与 GitHub，择优下载并校验';
+                hint.textContent = el.value ? '当前优先走指定镜像；更新清单已验签，校验值取自签名清单' : '自动选源：镜像与 GitHub 并发，清单验签后下载并校验';
                 hint.className = 'about-status about-mirror-hint';
             }
         } catch (_) { /* 读不到 prefs 就当直连 */ }
@@ -1179,7 +1179,7 @@ window.App = Object.assign(window.App || {}, {
             // 主进程可能做归一化(去空格/补尾斜杠等)，r.mirror 未必等于刚提交的值，
             // 所以按返回值重设输入框并回同步下拉，避免下拉停在「自定义」而值其实命中预设。
             this._syncMirrorSelect(el.value);
-            hint.textContent = r.mirror ? '已保存：下次下载优先走该镜像（校验值仍取自 GitHub）' : '已清空：恢复自动选源（镜像测速 + GitHub 兜底）';
+            hint.textContent = r.mirror ? '已保存：下次检查与下载优先走该镜像（清单验签，安装包按签名清单校验）' : '已清空：恢复自动选源（镜像 + GitHub 并发）';
             hint.className = 'about-status about-mirror-hint ok';
         } else {
             hint.textContent = '保存失败：' + ((r && r.error) || '未知错误');

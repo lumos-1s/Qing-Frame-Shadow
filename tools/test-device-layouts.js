@@ -55,25 +55,32 @@ const seenBox = (l) => {
 const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
     && a.x + a.w <= b.x + b.w + 1e-4 && a.y + a.h <= b.y + b.h + 1e-4;
 
-// ── ① 左右拼：机身与屏幕洞都逆时针倒 90°，洞还在机身里、照片槽一起转 ──
+// ── ① 左右拼：普通机身逆时针倒 90°，大疆/影石这类相机保持正立；洞都在机身里、右半完整 ──
 {
     let bad = '';
+    let uprightN = 0, rotatedN = 0;
     for (const d of devices) {
         const t = L.buildSideTemplate(d.template, d.size, d);
         if (!t) { bad = d.id + ' 无结果'; break; }
         const img = t.layers.find((l) => l && l.type === 'image');
         const hole = t.layers.find((l) => l && l.type === 'photo' && !l.role && (l.x || 0) < 0.49);
         if (!img || !hole) { bad = d.id + ' 缺机身/洞'; break; }
-        if (img.rotate !== -90) { bad = d.id + ' 机身没转'; break; }
+        const upright = L.sideKeepsUpright(d.template, d);
+        if (upright) uprightN++; else rotatedN++;
+        if (upright) {
+            // 大疆 / 影石 / GoPro：不放倒，机身不带 rotate，屏幕洞直接按原方向映射
+            if (img.rotate) { bad = d.id + ' 这类相机不该旋转'; break; }
+        } else if (img.rotate !== -90) { bad = d.id + ' 机身没转'; break; }
         // 屏幕里的照片要正着看：机身倒，内容不跟着倒
         if (hole.rotate != null) { bad = d.id + ' 屏幕里的照片还跟着机身转'; break; }
         if (t.canvasRatio !== '1:1' || t.variant !== 'side') { bad = d.id + ' 版式/比例不对'; break; }
         if (!inside(hole, seenBox(img))) { bad = d.id + ' 洞跑出机身'; break; }
-        // 洞的比例 = 屏幕像素比例的倒数（机身倒了 90°，屏幕变竖）
-        // canvasAspect 是「高/宽」，归一化框换像素比要乘它。
+        // 洞与屏幕比例：放倒时是屏幕像素比例的倒数（屏幕变竖），正立时就是屏幕本身的比例
         const screen = d.template.layers.find((l) => l && l.type === 'photo' && !l.role);
         const aspect = L.canvasAspect(d.template.canvasRatio) || 1;
-        const want = aspect / (screen.w / screen.h);
+        const want = upright
+            ? (screen.w / screen.h) / aspect
+            : aspect / (screen.w / screen.h);
         if (Math.abs(hole.w / hole.h / want - 1) > 0.02) { bad = d.id + ' 洞的比例与屏幕不符'; break; }
         // 右半：一张模糊纸 + 一张完整照片（顺序不能反，否则纸会盖住照片）
         const right = t.layers.filter((l) => l && l.type === 'photo' && (l.x || 0) >= 0.49);
@@ -86,7 +93,7 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
         if (body.x < 0 || body.y < 0 || body.x + body.w > 0.5001
             || body.y + body.h > 0.9999) { bad = d.id + ' 机身跑出左栏'; break; }
         // 倒过来的机身：可见框的宽高正好是旋转前那一对（宽机变竖、竖机变横）
-        if (Math.abs(body.w - img.h) > 1e-4 || Math.abs(body.h - img.w) > 1e-4) {
+        if (!upright && (Math.abs(body.w - img.h) > 1e-4 || Math.abs(body.h - img.w) > 1e-4)) {
             bad = d.id + ' 可见框不是宽高互换'; break;
         }
         // 旋转前的框必须与素材像素比例一致，否则图片会被拉伸
@@ -95,7 +102,13 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
             bad = d.id + ' 机身框比例与素材不符'; break;
         }
     }
-    check(!bad, '① 每台机型的左右拼都是逆时针 90°、洞在机身内、右半完整', bad);
+    check(!bad, '① 左右拼：普通机身逆时针 90°、大疆/影石正立，洞在机身内、右半完整', bad);
+    check(L.sideKeepsUpright({ templateName: 'DJI OSMO ACTION 4' }, {}) === true
+        && L.sideKeepsUpright({ templateName: 'INSTA360 GO 3S' }, {}) === true
+        && L.sideKeepsUpright({ templateName: '机型卡片 · 大疆 OSMO POCKET 4' }, {}) === true
+        && L.sideKeepsUpright({ templateName: 'CANON EOS R10' }, { brand: 'CANON' }) === false,
+        '① 大疆 / 影石正立判定；佳能等仍按原规则旋转');
+    check(rotatedN >= 1 && uprightN >= 1, '① 库里两类机型都存在', `rotated=${rotatedN}, upright=${uprightN}`);
 }
 
 // ── ② 左右拼文案：默认五段，顺序固定，标题按 bind 找 ──
@@ -430,6 +443,37 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
             '⑫ 手改过的文案没被冲掉');
         check(App._migrateSideGeometry.call({ template: old, _deviceAll: () => [d] },
             { id: d.id, rows: L.ROW_KEYS }) === false, '⑫ 迁移是幂等的（新版再打开不会反复重排）');
+
+        // ── ⑫bis 大疆 / 影石这类旧左右拼：机身曾逆时针放倒，打开时重编译回正立 ──
+        const uprightDev = devices.find((x) => L.sideKeepsUpright(x.template, x));
+        if (uprightDev) {
+            const fresh = L.buildSideTemplate(uprightDev.template, uprightDev.size, uprightDev, { rows: L.ROW_KEYS });
+            const oldUp = JSON.parse(JSON.stringify(fresh));
+            const oi = oldUp.layers.find((l) => l.type === 'image');
+            const ocx = oi.x + oi.w / 2, ocy = oi.y + oi.h / 2;
+            const ow = oi.w, oh = oi.h;
+            oi.w = oh; oi.h = ow; oi.x = ocx - oh / 2; oi.y = ocy - ow / 2; oi.rotate = -90;
+            const oh0 = oldUp.layers.find((l) => l.type === 'photo' && !l.role && l.x < 0.49);
+            oh0.zoom = 1.3; oh0.offsetX = 0.2; oh0.offsetY = -0.1;
+            const upMig = App._migrateSideGeometry.call({ template: oldUp, _deviceAll: () => [uprightDev] },
+                { id: uprightDev.id, rows: L.ROW_KEYS });
+            check(upMig === true, '⑫bis 大疆/影石旧放倒模板会被识别并重编译');
+            const nImg = oldUp.layers.find((l) => l.type === 'image');
+            const fImg = fresh.layers.find((l) => l.type === 'image');
+            check(nImg && !nImg.rotate && Math.abs(nImg.w - fImg.w) < 1e-4 && Math.abs(nImg.h - fImg.h) < 1e-4,
+                '⑫bis 重编译后机身回到正立几何');
+            const nHole = oldUp.layers.find((l) => l.type === 'photo' && !l.role && l.x < 0.49);
+            const fHole = fresh.layers.find((l) => l.type === 'photo' && !l.role && l.x < 0.49);
+            check(nHole && Math.abs(nHole.x - fHole.x) < 1e-4 && Math.abs(nHole.y - fHole.y) < 1e-4,
+                '⑫bis 屏幕洞与正立机身对齐');
+            near(nHole.offsetX, 0.2, 1e-6, '⑫bis 正立机身的屏幕取景原样保留（水平）');
+            near(nHole.offsetY, -0.1, 1e-6, '⑫bis 正立机身的屏幕取景原样保留（垂直）');
+            near(nHole.zoom, 1.3, 1e-6, '⑫bis 正立机身的屏幕缩放原样保留');
+            check(App._migrateSideGeometry.call({ template: oldUp, _deviceAll: () => [uprightDev] },
+                { id: uprightDev.id, rows: L.ROW_KEYS }) === false, '⑫bis 重编译后再打开不会反复重排');
+        } else {
+            console.log('SKIP ⑫bis 库里没有大疆 / 影石机型');
+        }
 
         // ── ⑬ 日期 / 地点都能手改：手填覆盖 EXIF、清空回落、清地点不被旧文案补回来 ──
         {

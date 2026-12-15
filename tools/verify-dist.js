@@ -17,9 +17,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { verifySignedManifest } = require('../src/main/update-manifest');
+const { UPDATE_PUBLIC_KEY_PEM } = require('../src/main/update-key');
 
 const ROOT = path.resolve(__dirname, '..');
-const DIST = path.join(ROOT, 'dist');
+const DIST_ARG = process.argv.indexOf('--dir');
+const DIST = DIST_ARG >= 0 && process.argv[DIST_ARG + 1]
+    ? path.resolve(ROOT, process.argv[DIST_ARG + 1])
+    : path.join(ROOT, 'dist');
 const LEAK_MARKER = 'brandlogos';
 // 应当出现在发行版里的关键内容(缺了说明打包配置把正常文件也排除了)
 const EXPECTED = [
@@ -105,6 +110,32 @@ function verifyInstallers() {
             continue;
         }
         console.log(`  ${f.url}  ${(actual / 1024 / 1024).toFixed(1)} MB  size + sha512 一致   ✓`);
+    }
+    // 若生成了签名更新清单，一并核对：必须通过内置公钥验签，且版本/文件与 latest.yml 一致。
+    const manifestPath = path.join(DIST, 'update-manifest.json');
+    if (fs.existsSync(manifestPath)) {
+        let raw = null;
+        try { raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch (_) { raw = null; }
+        const rv = raw ? verifySignedManifest(raw, UPDATE_PUBLIC_KEY_PEM) : { ok: false, error: 'JSON 解析失败' };
+        if (!rv.ok) {
+            problems.push(`update-manifest.json 验签失败：${rv.error}`);
+        } else {
+            const m = rv.manifest;
+            if (String(m.version) !== String(yml.version)) {
+                problems.push(`update-manifest.json 版本 ${m.version} 与 latest.yml ${yml.version} 不一致`);
+            }
+            for (const f of yml.files) {
+                const mf = m.files.find((x) => x.name === f.url);
+                if (!mf || mf.size !== f.size || mf.sha512 !== f.sha512) {
+                    problems.push(`update-manifest.json 中 ${f.url} 的大小/sha512 与 latest.yml 不一致`);
+                }
+            }
+            if (!problems.length) {
+                console.log(`  update-manifest.json  v${m.version}  签名有效且与安装包一致   ✓`);
+            }
+        }
+    } else {
+        console.log('  · 未找到 dist/update-manifest.json（发版前用 tools/sign-update-manifest.js 生成）');
     }
     return problems;
 }

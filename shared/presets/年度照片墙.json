@@ -7,7 +7,7 @@
     "flowCount": 72,
     "flowCols": 10,
     "flowMinPhotos": 8,
-    "gap": 1,
+    "gap": 0,
     "cornerRadius": 0,
     "bgMode": 0,
     "canvasRatio": "16:9",
@@ -16,7 +16,7 @@
     "flowYear": {
       "text": "2026",
       "auto": 1,
-      "width": 0.8,
+      "width": 0.9,
       "from": "#ff7898",
       "to": "#ffc94f",
       "pos": "middle",

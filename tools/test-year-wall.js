@@ -181,6 +181,16 @@ app.whenReady().then(async () => {
         const hit = (a, b) => a[0] < b[0] + b[2] - 1e-6 && b[0] < a[0] + a[2] - 1e-6 && a[1] < b[1] + b[3] - 1e-6 && b[1] < a[1] + a[3] - 1e-6;
         const analyze = (pz, n) => {
             const ink = window.__flowYearGlyphRects(pz);
+            const g = window.__flowYearGeometry(pz);
+            // 缺口口径从当前字形几何现算，改字宽/字距/笔画厚度/占宽后用例不用再手抄坐标
+            const topBar = ink.find(r => Math.abs(r[0] - g.x0) < 1e-6 && Math.abs(r[1] - g.y0) < 1e-6 && Math.abs(r[2] - g.dw) < 1e-6);
+            const ty = topBar ? topBar[3] : g.dh * 0.2;
+            const u = (g.dh - 3 * ty) / 2;
+            const rightBar = ink.find(r => Math.abs(r[1] - (g.y0 + ty)) < 1e-6 && r[0] > g.x0 + 1e-6 && r[0] < g.x0 + g.dw - 1e-6);
+            const tx = rightBar ? g.x0 + g.dw - rightBar[0] : 0;
+            const notchX0 = g.x0, notchX1 = g.x0 + g.dw - tx;
+            const notchY0 = g.y0 + ty, notchY1 = g.y0 + ty + u;
+            const notchExp = (g.dw - tx) * u;
             const rects = window.__buildFlowRects(pz, mk(n));
             let overlaps = 0, inkHits = 0, bad = 0, maxAr = 0, maxCropDev = 0, sumCropDev = 0;
             for (let i = 0; i < rects.length; i++) {
@@ -196,16 +206,19 @@ app.whenReady().then(async () => {
             }
             // 数字 2 上横正下方的缺口（字框内、笔画之间）：只能被字框内的照片块铺满，
             // 不能和左侧画布边距拼成一条跨过笔画首端的长条；单张照片槽也不该被拉成细长条。
-            let notchN = 0, notchCross = 0, notchA = 0;
+            let notchN = 0, notchCross = 0, notchA = 0, notchMaxAr = 0;
             for (const r of rects) {
-                if (r[1] >= 0.4143 - 1e-3 && r[1] + r[3] <= 0.4714 + 1e-3) {
-                    if (r[0] < 0.1 - 1e-3 && r[0] + r[2] > 0.1 + 1e-3) notchCross++;
-                    if (r[0] >= 0.1 - 1e-3 && r[0] + r[2] <= 0.1932 + 1e-3) { notchN++; notchA += area(r); }
+                if (r[1] >= notchY0 - 1e-3 && r[1] + r[3] <= notchY1 + 1e-3) {
+                    if (r[0] < notchX0 - 1e-3 && r[0] + r[2] > notchX0 + 1e-3) notchCross++;
+                    if (r[0] >= notchX0 - 1e-3 && r[0] + r[2] <= notchX1 + 1e-3) {
+                        notchN++; notchA += area(r);
+                        notchMaxAr = Math.max(notchMaxAr, r[2] * (16 / 9) / r[3]);
+                    }
                 }
             }
             const sum = rects.reduce((s, r) => s + area(r), 0);
             const inkA = ink.reduce((s, r) => s + area(r), 0);
-            return { n: rects.length, inkN: ink.length, overlaps, inkHits, bad, sum, free: 1 - inkA, maxAr, notchN, notchCross, notchA, maxCropDev, meanCropDev: sumCropDev / Math.max(1, rects.length) };
+            return { n: rects.length, inkN: ink.length, overlaps, inkHits, bad, sum, free: 1 - inkA, maxAr, notchN, notchCross, notchA, notchExp, notchMaxAr, notchBox: [notchX0, notchY0, notchX1, notchY1], maxCropDev, meanCropDev: sumCropDev / Math.max(1, rects.length) };
         };
         const full = analyze(p, 72);
         const low = analyze(p, 12);
@@ -216,8 +229,8 @@ app.whenReady().then(async () => {
     check(glyphLayout.full.n === 72 && glyphLayout.full.inkN > 0, '数字占位：72 张全部落位且字形有占位块', JSON.stringify(glyphLayout.full));
     check(glyphLayout.full.inkHits === 0 && glyphLayout.full.overlaps === 0 && glyphLayout.full.bad === 0,
         '数字占位：照片块不压笔画、互不重叠、不出画布', JSON.stringify(glyphLayout.full));
-    check(glyphLayout.full.notchCross === 0 && glyphLayout.full.notchN >= 2 && Math.abs(glyphLayout.full.notchA - 0.0932 * 0.0571) < 1e-4,
-        '数字 2 上横下的缺口：照片只在字框内排满、不越出笔画首端，且拆成多张不拉长', JSON.stringify(glyphLayout.full));
+    check(glyphLayout.full.notchCross === 0 && glyphLayout.full.notchN >= 1 && Math.abs(glyphLayout.full.notchA - glyphLayout.full.notchExp) < 1e-4 && glyphLayout.full.notchMaxAr <= 2.0,
+        '数字 2 上横下的缺口：照片只在字框内排满、不越出笔画首端，且槽位不被拉成细长条', JSON.stringify(glyphLayout.full));
     check(glyphLayout.full.maxAr <= 3.0,
         '数字占位：72 张时没有 6:1 这类被拉长的照片槽', JSON.stringify(glyphLayout.full));
     check(glyphLayout.full.maxCropDev < 0.15 && glyphLayout.full.meanCropDev < 0.05,

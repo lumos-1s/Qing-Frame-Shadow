@@ -1,13 +1,10 @@
 {
- "templateName": "机型卡片 · NIKON D7000",
+ "templateName": "NIKON D7000",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "NIKON",
- "model": "D7000",
  "color": "black",
  "group": "nikon-d7000",
  "body": "nikon-d7000",
- "category": "APS-C",
  "aliases": [
   "D7000",
   "NIKON D7000",
@@ -50,25 +47,25 @@
   {
    "type": "photo",
    "x": 0.2285,
-   "y": 0.5117,
-   "w": 0.3828,
-   "h": 0.1925,
-   "radius": 0.003,
+   "y": 0.5112,
+   "w": 0.3833,
+   "h": 0.193,
+   "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
    "x": 0.2285,
-   "y": 0.5117,
-   "w": 0.3828,
-   "h": 0.1925,
-   "radius": 0.003,
+   "y": 0.5112,
+   "w": 0.3833,
+   "h": 0.193,
+   "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.05
   },
   {
    "type": "image",
-   "src": "assets/devices/nikon-d7000-body.png",
+   "src": "assets/devices/nikon-d7000.png",
    "x": 0.1,
    "y": 0.335,
    "w": 0.8,
@@ -103,5 +100,8 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "NIKON",
+ "model": "D7000",
+ "category": "APS-C"
 }

@@ -49,6 +49,11 @@ mobile/www/.tmp-raw-full.ARW
 # AI 边框工作流：预览图是产物，SKILL.md / frame.json 是作品（入库）
 frames/*.png
 
+# 发布签名私钥（绝不入库；默认存放在 ~/.qingframe/update-signing-key.pem）
+.keys/
+*update-signing-key*.pem
+.update-key.pem
+
 # PS 插件打包产物与 Adobe 签名工具（后者由 npm run ps:poc:fetch-signer 下载）
 build/zxp-stage/
 build/qingframe-ps-poc.zxp

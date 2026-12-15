@@ -1,10 +1,48 @@
 # 发布与自动更新流程（RELEASE 指南）
 
-清框影的自动更新走 **electron-updater + GitHub Releases**（同 yt-dlp 的"查版本→下载→替换"思路）：
+清框影的自动更新走**自建签名更新清单 + 镜像多源下载**（0.1.37 起）：
 
-- 启动 3 秒后主进程静默 `checkForUpdates()`，发现新版本通过 `updater:event` 推送渲染层横幅（"发现新版本 vX.Y.Z，点击更新"）。
-- 用户点"立即更新"→ `downloadUpdate()` 下载新安装包并显示进度条 → 下载完"立即重启"→ `quitAndInstall()` 安装生效。
-- 版本源是 GitHub Releases 上的 `latest.yml`（由 electron-builder 在打包 NSIS 安装版时自动生成）。
+- 启动 3 秒后主进程静默检查，发现新版本通过 `updater:event` 推送渲染层横幅（"发现新版本 vX.Y.Z，点击更新"）。
+- 更新清单 `update-manifest.json` 由发布者用 Ed25519 私钥签名，应用内置公钥验签；版本号、安装包文件名/大小/sha512 都来自验签后的清单。
+- 检查更新的清单从「Gitee 国内源 + 用户指定镜像 + 内置镜像 + GitHub 直连」并发获取，任意来源验签通过即可用（国内无 GitHub 连接时由 Gitee 清单发现新版）；安装包下载仍走「用户指定镜像 + 内置镜像 + GitHub 直连」多源测速，按清单 sha512 校验。
+- 用户点"立即更新"→ 多源下载安装包并按清单 sha512 校验 → 显示进度条 → 下载完"立即重启"→ 主进程静默运行 `/S` 安装并退出。
+- 旧字段 `latest.yml` 仍随 GitHub Release 发布，供 0.1.22～0.1.36 旧版检查更新；0.1.37+ 不再读取它。
+
+**签名私钥与生成新密钥**：默认保存在发布者本机 `~/.qingframe/update-signing-key.pem`（可用 `--key` 或 `QINGFRAME_UPDATE_KEY` 指定），**绝不提交到仓库**；丢失后无法签发可被已发布版本信任的清单。重新生成用 `node tools/update-keygen.js`，并把新公钥填进 `src/main/update-key.js`（需要旧密钥签发的过渡版本才能无缝轮换）。
+
+## 发版补充步骤（0.1.37 起）：生成签名清单
+
+打包产出 `dist/Qingframe-Setup-<version>-x64.exe`、`latest.yml` 后、上传 Release 前执行：
+
+```bash
+node tools/sign-update-manifest.js --notes-file <更新说明.txt>
+# 等价于 npm run update:manifest -- --notes "本次更新说明"
+# 读取 dist/latest.yml 核对安装包 size/sha512，签名写入 dist/update-manifest.json，
+# 并用应用内置公钥自检（私钥与内置公钥不匹配会直接失败）。
+node tools/verify-dist.js --installers   # 同时核对签名清单与安装包一致
+```
+
+把 `dist/update-manifest.json` 与 `latest.yml`、Setup、Portable、blockmap 一起上传到对应 GitHub Release。清单里的版本必须与 `package.json` 一致。
+
+## 同步签名清单到 Gitee（国内检查更新源，0.1.37 起）
+
+0.1.37+ 检查更新时会并发读取以下固定地址（公开仓库，只放清单、不放源码和私钥）：
+
+`https://gitee.com/li-jiajun__6/qingframe-update/raw/master/update-manifest.json`
+
+每次发版生成 `dist/update-manifest.json` 后，把它同步到该仓库：
+
+```powershell
+npm run gitee:manifest
+# 等价于 node tools/publish-gitee-manifest.js；默认目标 li-jiajun__6/qingframe-update@master:update-manifest.json
+# 未设置 GITEE_TOKEN 时用本机 git 凭据推送；也可设置 Gitee 私人令牌（勾选 projects 权限）走 API：
+#   $env:GITEE_TOKEN = "你的 Gitee 私人令牌"
+# 上传前会先用内置公钥验签并核对清单版本与 package.json 一致；支持 --dry-run 只检查不上传
+```
+
+也可以直接在 Gitee 仓库页面手动上传/替换 `update-manifest.json`。发布完后可用 `curl -L https://gitee.com/li-jiajun__6/qingframe-update/raw/master/update-manifest.json` 确认版本号已更新（Gitee raw 有约 60～300 秒缓存）。**漏更新 Gitee 清单时，能连 GitHub 的客户端仍会从 GitHub 清单源发现新版，但不能直连 GitHub 的用户会检查失败。**
+
+Gitee 仓库免费版单附件上限 100MB，安装包（约 200MB）**不放 Gitee**，仍通过 GitHub Release 与镜像下载；Gitee 只存几 KB 的清单。
 
 ## 一、为什么现在不能一键更新（缺什么）
 
@@ -74,6 +112,7 @@ GitHub Releases 里没有 `latest.yml` + 新版安装包，旧版就永远查不
    - `latest.yml` / `latest-mac.yml`（更新源元数据，必须随 release 一起存在）
    - `Qingframe-Setup-<version>-x64.exe.blockmap`（**差量更新用，必须上传**：老版本升级时只下载与旧版不同的数据块——
      实测 0.1.10→0.1.11 只差 1.7MB（全量 75MB）；漏传不会把更新装坏，但所有旧版升级都会退化成全量下载）
+   - `update-manifest.json`（0.1.37 起：**必须上传**，签名更新清单；用 `node tools/sign-update-manifest.js` 生成）
 
 4. **验证**：
    - 打开 GitHub Releases 页面，确认 tag 与 package.json 版本一致；资产齐全：`latest.yml`、Setup、Portable、
@@ -88,7 +127,7 @@ GitHub Releases 里没有 `latest.yml` + 新版安装包，旧版就永远查不
 - **发布无需本地跑**：`release:publish` 也可以在 GitHub Actions 上跑（配 GH_TOKEN secret），本地发布即可。
 - **token 权限**：Personal Access Token 需要 `repo` 权限（创建 Release、上传 asset）。不要提交到 git。
 - **差量更新（blockmap）**：electron-updater 会对比新旧安装包的数据块，只下载变化部分。三个前提：① 新版发布时上传 `.blockmap`（见上一步产物清单）；② 旧版发布时也上传过 `.blockmap`（否则查不到差量基准，退化为全量）；③ 本机更新缓存里有旧版安装包 `%LOCALAPPDATA%\qingframe-web-updater\installer.exe` —— 0.1.12 起应用会在每次下载完成后自动"留种"它，更早的版本需手工放入。任一前提缺失只会退化为全量下载，不会把更新装坏。
-- **不再使用第三方更新镜像（自下一版起）**：更新清单 `latest.yml` 与安装包必须来自同一个受 TLS 保护的源。旧版把 github.com 请求（含 `latest.yml`）改写到 ghproxy 等镜像，镜像同时提供清单和二进制，清单里的 sha512 校验形同虚设；在产物未签名时等于把任意代码执行权交给镜像运营者。现在只走 GitHub 直连：国内网络慢请配置系统代理，或到 Releases 手动下载。排障日志不再有 `[updater] 镜像测速` 行。
+- **更新渠道安全模型（0.1.37 起）**：旧版把 `github.com` 请求（含 `latest.yml`）改写到 ghproxy 等镜像，镜像可同时伪造清单与安装包；中间版本又改成清单必须直连 GitHub，导致国内/系统代理失效时无法检查更新。0.1.37 起改为签名清单：私钥签名 `update-manifest.json`，应用内置公钥验签，验签通过才读 sha512，因此清单和安装包都可以安全地走镜像；漏传 `update-manifest.json` 会导致 0.1.37+ 检查更新失败，必须随 Release 上传。
 
 ## 五、macOS 构建（准备中）
 

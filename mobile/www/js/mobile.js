@@ -3773,7 +3773,7 @@
 
     // 年份是巨大厚笔画渐变数字，笔画镂空处透出照片；width = 数字块占画布宽比例。
     function defaultFlowYear() {
-        return { text: '2026', width: 0.8, from: '#ff7898', to: '#ffc94f' };
+        return { text: '2026', width: 0.9, from: '#ff7898', to: '#ffc94f' };
     }
 
     function rebuildFlowRects() {
@@ -3861,7 +3861,7 @@
                     return `至少导入 ${min} 张；当前 ${state.images.length} 张，实际铺 ${actual} 张。`;
                 })()}</p>
                 <div class="ctl-row"><label>年份数字</label><input type="text" id="wallYear" maxlength="4" value="${esc((state.puzzle.flowYear || {}).text || '2026')}"></div>
-                <div class="ctl-row"><label>数字占宽</label><input type="range" id="wallSize" min="50" max="85" step="1" value="${Math.max(50, Math.min(85, Math.round(((state.puzzle.flowYear || {}).width || 0.8) * 100)))}"><output id="outWallSize">${Math.max(50, Math.min(85, Math.round(((state.puzzle.flowYear || {}).width || 0.8) * 100)))}%</output></div>
+                <div class="ctl-row"><label>数字占宽</label><input type="range" id="wallSize" min="50" max="100" step="1" value="${Math.max(50, Math.min(100, Math.round(((state.puzzle.flowYear || {}).width == null ? 0.9 : state.puzzle.flowYear.width) * 100)))}"><output id="outWallSize">${Math.max(50, Math.min(100, Math.round(((state.puzzle.flowYear || {}).width == null ? 0.9 : state.puzzle.flowYear.width) * 100)))}%</output></div>
                 <div class="ctl-row"><label>最多用图</label><input type="range" id="wallCount" min="20" max="120" step="1" value="${Number(state.puzzle.flowCount) || 72}"><output id="outWallCount">${Array.isArray(state.puzzle.flowRects) && state.puzzle.flowRects.length ? state.puzzle.flowRects.length : (Number(state.puzzle.flowCount) || 72)}</output></div>
                 <div class="ctl-row"><label>最多列数</label><input type="range" id="wallCols" min="4" max="12" step="1" value="${Number(state.puzzle.flowCols) || 10}"><output id="outWallCols">${Number(state.puzzle.flowCols) || 10}</output></div>
                 <button id="btnWallReflow" type="button">按照片重排照片墙</button>
@@ -3907,7 +3907,7 @@
             if (!state.puzzle.flowCols) state.puzzle.flowCols = 10;
             if (!state.puzzle.flowMinPhotos) state.puzzle.flowMinPhotos = 20;
             if (!state.puzzle.canvasRatio || state.puzzle.canvasRatio === 'auto') state.puzzle.canvasRatio = '16:9';
-            if (state.puzzle.gap == null || state.puzzle.gap > 8) state.puzzle.gap = 1;
+            if (state.puzzle.gap == null || state.puzzle.gap > 8) state.puzzle.gap = 0;
             if (state.puzzle.borderColor == null) state.puzzle.borderColor = '000000';
             if (!state.puzzle.flowYear) state.puzzle.flowYear = defaultFlowYear();
             rebuildFlowRects();
@@ -6421,7 +6421,7 @@
         const wallSize = document.getElementById('wallSize');
         if (wallSize) wallSize.addEventListener('input', () => {
             if (!state.puzzle.flowYear) state.puzzle.flowYear = defaultFlowYear();
-            const pct = Math.max(50, Math.min(85, Number(wallSize.value) || 70));
+            const pct = Math.max(50, Math.min(100, Number(wallSize.value) || 90));
             state.puzzle.flowYear.width = pct / 100;
             rebuildFlowRects();
             const out = document.getElementById('outWallSize');

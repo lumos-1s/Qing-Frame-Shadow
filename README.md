@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=green" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.36-orange?style=flat-square" alt="Version 0.1.36"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.37-orange?style=flat-square" alt="Version 0.1.37"></a>
   <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square" alt="Electron 45"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows 10/11">
 </p>
@@ -74,7 +74,9 @@
 <a id="download"></a>
 ## 下载 · Download
 
-**当前版本 v0.1.36** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+**当前版本 v0.1.37** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+
+> **从 0.1.36 及更早版本升级**：首次升级仍需能连上 GitHub 检查更新，或手动下载 0.1.37 覆盖安装（数据全部保留）。0.1.37 起检查更新改用带 Ed25519 签名的更新清单，可从 Gitee、镜像与 GitHub 并发获取并先验签，不再要求本机直连 GitHub。
 
 > **从 0.1.33 升级**：0.1.33 的内置更新有三处已知缺陷（点「重试」弹红色「异步错误」并显示英文 `Please check update first`；镜像下完停在 100% 不出「立即重启」；GitHub 直连很慢），已在 0.1.35 修复；但旧版无法自己修自己，请**手动下载安装一次**并覆盖安装（数据全部保留）：
 > [Qingframe-Setup-0.1.35-x64.exe](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe)（约 126 MB）·
@@ -115,6 +117,14 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 
 <a id="whats-new"></a>
 ## 最近更新 · What's New
+
+### v0.1.37 · 2026-12-16
+
+- 年度照片墙的年份数字更大更饱满，数字占宽可调范围放宽到 50%–100%（默认 90%），格子间距默认贴紧不留缝。
+- 机型卡片「左右拼」里大疆、影石（Insta360）、GoPro 等运动相机保持正立摆放，不再逆时针旋转 90°；已保存的这类卡片重新打开会自动更新。
+- 检查更新改用带 Ed25519 签名的更新清单：检查更新可从 Gitee、镜像与 GitHub 并发获取清单并验签，安装包下载继续走镜像与 GitHub 多源，不再要求本机能直连 GitHub；清单先验签，篡改内容会被拒绝。
+- 系统代理失效或网络不可用时的报错改为可读中文提示，不再直接显示 `net::ERR_` 英文错误码。
+- 修复检查更新阶段不使用镜像、必须直连 GitHub 导致无法发现新版本的问题。
 
 ### v0.1.36 · 2026-12-16
 
@@ -176,7 +186,7 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 | 渲染 | 原生 HTML / CSS / JavaScript + Canvas 2D 离屏合成 |
 | RAW 解码 | LibRaw（`libraw-wasm`，主进程独立线程；LGPL-2.1 / CDDL） |
 | 打包分发 | electron-builder（NSIS + 便携版） |
-| 自动更新 | electron-updater + GitHub Releases |
+| 自动更新 | 签名更新清单（Ed25519，Gitee + 镜像 + GitHub 多源）+ 镜像多源下载 |
 
 没有前端框架，也没有后端服务；边框、光影、文字与导出都在渲染进程的 Canvas 2D 里完成。
 

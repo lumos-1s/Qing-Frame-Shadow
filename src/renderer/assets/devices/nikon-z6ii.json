@@ -2,8 +2,6 @@
  "templateName": "NIKON Z6II",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "NIKON",
- "model": "Z6II",
  "color": "black",
  "group": "nikon-z6ii",
  "body": "nikon-z6ii",
@@ -51,19 +49,19 @@
   },
   {
    "type": "photo",
-   "x": 0.1336,
-   "y": 0.4566,
-   "w": 0.5017,
-   "h": 0.2093,
+   "x": 0.2024,
+   "y": 0.4751,
+   "w": 0.3931,
+   "h": 0.17,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.1336,
-   "y": 0.4566,
-   "w": 0.5017,
-   "h": 0.2093,
+   "x": 0.2024,
+   "y": 0.4751,
+   "w": 0.3931,
+   "h": 0.17,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
@@ -105,5 +103,7 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "NIKON",
+ "model": "Z6II"
 }

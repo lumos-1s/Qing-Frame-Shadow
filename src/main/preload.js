@@ -99,7 +99,7 @@ contextBridge.exposeInMainWorld('qingframe', {
     // 设置页的本地缓存统计与清理（草稿外置图片 + .qfs 临时文件）
     getStorageInfo: () => ipcRenderer.invoke('get-storage-info'),
     clearStorageCache: () => ipcRenderer.invoke('clear-storage-cache'),
-    // 更新下载源（空 = GitHub 直连）；清单与校验值始终来自 GitHub
+    // 更新下载源（空 = 自动选源：镜像 + GitHub 并发）；更新清单已签名，任意来源先验签
     setUpdateMirror: (url) => ipcRenderer.invoke('set-update-mirror', url),
     readExif: (filePath) => ipcRenderer.invoke('read-exif', filePath),
     // ACR 实测查找表（调色管线 ground truth，见 app-acr.js）

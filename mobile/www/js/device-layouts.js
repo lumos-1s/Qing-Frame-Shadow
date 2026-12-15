@@ -170,6 +170,18 @@
     const SIDE_MAX_H = 0.40;
     const SIDE_GAP = 0.045;            // 机身与文案之间的间距
     const SIDE_ROT = -90;              // 逆时针 90°（canvas 口径：负角度 = 逆时针）
+    // 大疆（DJI / OSMO）、影石（Insta360）这类运动相机 / 口袋云台不参与「放倒」：
+    // 它们本来就有竖持的机身，逆时针转 90° 反而把屏幕和造型拧歪了，保持正立。
+    const SIDE_UPRIGHT_BRANDS = ['DJI', '大疆', 'OSMO', 'INSTA360', '影石', 'GOPRO'];
+    function sideKeepsUpright(base, info) {
+        const raw = [
+            info && info.brand, info && info.name, info && info.model,
+            base && base.templateName
+        ].filter(Boolean).join(' ');
+        const s = compactBrand(raw);
+        if (!s) return false;
+        return SIDE_UPRIGHT_BRANDS.some((k) => s.indexOf(compactBrand(k)) >= 0);
+    }
     // 底是照片糊开的，深浅不可控：文字统一用浅色，保证在最亮的模糊块上也读得清。
     const SIDE_INK = { brand: '#EFEADF', model: '#FFFFFF', lens: '#DCD6C8', spec: '#FFFFFF', date: '#CFC9BC' };
     const SIDE_PLACEHOLDER = { spec: 'f/4.5 · 1/160s · ISO 100', date: '2026.12' };
@@ -547,14 +559,16 @@
             ? bh / bw
             : (imgH * canvasAspect(base.canvasRatio)) / imgW / SIDE_ASPECT;
 
-        // 倒下来之后宽高互换：放倒的机身是「高/宽 = 1/assetAspect」的竖块。
-        // 先按半栏放，超高就压到 SIDE_MAX_H 再回推宽度（和上下拼同一套回退）。
-        const rotAspect = assetAspect > 0 ? 1 / assetAspect : 1;
+        // 默认把机身逆时针放倒 90°：倒下来之后宽高互换，成为「高/宽 = 1/assetAspect」的竖块。
+        // 大疆 / 影石这类相机保持正立（不放倒）：直接按素材原比例（高/宽 = assetAspect）摆。
+        // 两种都先按半栏放，超高就压到 SIDE_MAX_H 再回推宽度（和上下拼同一套回退）。
+        const upright = sideKeepsUpright(base, info);
+        const boxAspect = upright ? assetAspect : (assetAspect > 0 ? 1 / assetAspect : 1);
         let iw = SIDE_MAX_W;
-        let ih = (iw * rotAspect) / SIDE_ASPECT;
+        let ih = (iw * boxAspect) / SIDE_ASPECT;
         if (ih > SIDE_MAX_H) {
             ih = SIDE_MAX_H;
-            iw = (ih * SIDE_ASPECT) / rotAspect;
+            iw = (ih * SIDE_ASPECT) / boxAspect;
         }
 
         const defs = rowDefs(layers, base, info);
@@ -569,12 +583,14 @@
         const ix = SIDE_CX - iw / 2;
         const tY = iy + ih + SIDE_GAP + over;
 
-        // 机身层要「先画正的、再整体转」：绘制框的宽高是显示框反过来的一对，
-        // 绕中心转 90° 之后正好落回 (ix, iy, iw, ih)。
-        const body = Object.assign({}, img, {
-            x: r4(ix + iw / 2 - ih / 2), y: r4(iy + ih / 2 - iw / 2),
-            w: r4(ih), h: r4(iw), rotate: SIDE_ROT
-        });
+        // 机身层：放倒的要「先画正的、再整体转」——绘制框的宽高是显示框反过来的一对，
+        // 绕中心转 90° 之后正好落回 (ix, iy, iw, ih)；正立的直接按 (ix, iy, iw, ih) 摆。
+        const body = upright
+            ? Object.assign({}, img, { x: r4(ix), y: r4(iy), w: r4(iw), h: r4(ih) })
+            : Object.assign({}, img, {
+                x: r4(ix + iw / 2 - ih / 2), y: r4(iy + ih / 2 - iw / 2),
+                w: r4(ih), h: r4(iw), rotate: SIDE_ROT
+            });
 
         // 屏幕洞：先换成机身内的归一化坐标，再按「上→左、左→下」的逆时针映射搬过去：
         // 机身的 v（上到下）变成画面的 x（左到右），机身的 u（左到右）反过来变成画面的 y（下到上）。
@@ -586,10 +602,11 @@
         const v0 = (num(screen.y, 0) - imgY) / imgH;
         const u1 = u0 + num(screen.w, 0) / imgW;
         const v1 = v0 + num(screen.h, 0) / imgH;
-        const dx = ix + v0 * iw;
-        const dy = iy + (1 - u1) * ih;
-        const dw = (v1 - v0) * iw;
-        const dh = (u1 - u0) * ih;
+        // 正立的机身不做 90° 映射：屏幕在机身里的归一化位置直接落回 (ix, iy, iw, ih)。
+        const dx = upright ? ix + u0 * iw : ix + v0 * iw;
+        const dy = upright ? iy + v0 * ih : iy + (1 - u1) * ih;
+        const dw = (upright ? (u1 - u0) : (v1 - v0)) * iw;
+        const dh = (upright ? (v1 - v0) : (u1 - u0)) * ih;
         const hole = Object.assign({}, screen, {
             x: r4(dx), y: r4(dy), w: r4(dw), h: r4(dh), fit: 'cover'
         });
@@ -688,7 +705,7 @@
         buildStackTemplate, buildStackAsideTemplate, buildSideTemplate, attachLayouts, compileLayout,
         canvasAspect, splitBrandModel, rowKeysFor, normalizeRows, rowsSignature, rowOffsets, lastRow,
         ROW_KEYS, ROW_DY, ROW_DELTA, DEFAULT_ROWS, SIDE_INK, ROW_FONT, rowFont, MONO, BRAND_FONT,
-        NAME_SCALE, LEGACY_NAME_SCALE, brandInk,
+        NAME_SCALE, LEGACY_NAME_SCALE, brandInk, sideKeepsUpright,
         STACK_RATIO, STACK_ASPECT, BODY_SCALE, BODY_SCALE_ROWS, SIDE_RATIO, SIDE_ASPECT, SIDE_ROT,
         VARIANTS, STACK_STYLES, SPLIT, TOP_MAX_H, TOP_MAX_W
     };

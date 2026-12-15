@@ -21,7 +21,11 @@ function friendlyUpdateError(msg) {
         return '尚未获取到可用更新，请先检查更新';
     }
     if (m.includes('Cannot parse releases feed') || m.includes('Unable to find latest version') || m.includes('ERR_UPDATER_INVALID_RELEASE_FEED')) {
-        return '无法连接 GitHub 更新源。请检查系统代理后重试，或到 GitHub Releases 手动下载新版';
+        return '无法连接更新源（Gitee / GitHub / 镜像均不可用）。请检查系统代理后重试，或手动下载新版';
+    }
+    // Chromium / Node 的网络底层错误（net::ERR_CONNECTION_REFUSED、ENOTFOUND 等）不直接展示给用户
+    if (/net::ERR_|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up|getaddrinfo/i.test(m)) {
+        return '无法连接更新源（网络或系统代理可能不可用），请检查网络后重试';
     }
     return m || '网络异常';
 }

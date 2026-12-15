@@ -375,7 +375,7 @@ window.App = Object.assign(window.App || {}, {
             if (!pk.flowCols) pk.flowCols = 10;
             if (!pk.flowMinPhotos) pk.flowMinPhotos = 8;
             if (!pk.canvasRatio || pk.canvasRatio === 'auto') pk.canvasRatio = '16:9';
-            if (pk.gap == null || pk.gap > 8) pk.gap = 1;
+            if (pk.gap == null || pk.gap > 8) pk.gap = 0;
             if (pk.borderColor == null) pk.borderColor = '000000';
             if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
             this.rebuildFlowRects(pk);
@@ -514,10 +514,10 @@ window.App = Object.assign(window.App || {}, {
     },
 
     // 年度照片墙的年份是巨大厚笔画渐变数字，笔画镂空处透出照片。
-    // width = 数字块占画布宽的比例（0.50–0.85，留出四周照片）；text 可随时改。
+    // width = 数字块占画布宽的比例（0.50–1.00，默认 0.90）；text 可随时改。
     defaultFlowYear() {
         return {
-            text: String(new Date().getFullYear()), auto: 1, width: 0.8,
+            text: String(new Date().getFullYear()), auto: 1, width: 0.9,
             from: '#ff7898', to: '#ffc94f', pos: 'middle', opacity: 100, outline: 0
         };
     },
@@ -586,7 +586,7 @@ window.App = Object.assign(window.App || {}, {
         const pk = this.tplPuzzle && this.tplPuzzle();
         if (!pk || pk.layout !== 'flow') return;
         if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
-        const pct = Math.max(50, Math.min(85, Math.round(Number(value) || 70)));
+        const pct = Math.max(50, Math.min(100, Math.round(Number(value) || 90)));
         pk.flowYear.width = pct / 100;
         this.rebuildFlowRects(pk);
         this.updateLabel('lblWallSize', pct + '%');
@@ -950,7 +950,7 @@ window.App = Object.assign(window.App || {}, {
                     : '输入四位数字即可修改年份';
             }
             if ($('slWallSize')) {
-                const pct = Math.max(50, Math.min(85, Math.round((year.width || 0.8) * 100)));
+                const pct = Math.max(50, Math.min(100, Math.round((year.width == null ? 90 : year.width) * 100)));
                 $('slWallSize').value = String(pct);
                 this.updateLabel('lblWallSize', pct + '%');
             }
@@ -1579,7 +1579,7 @@ window.App = Object.assign(window.App || {}, {
         const r = this.slotRectPx(pk, i);
         if (!r) return { x: 0, y: 0 };
         const sc = pk.slots[i] || (pk.slots[i] = {});
-        const gap = (this.template && this.template.puzzle && this.template.puzzle.gap) || 6;
+        const gap = (this.template && this.template.puzzle && this.template.puzzle.gap != null) ? this.template.puzzle.gap : 6;
         const W = this.dom.canvas.width, H = this.dom.canvas.height;
         const gapPx = Math.max(0, gap * (Math.min(W, H) / 1000) * 0.5);
         const cw = Math.max(1, r.w - gapPx * 2), chh = Math.max(1, r.h - gapPx * 2);

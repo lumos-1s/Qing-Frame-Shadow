@@ -76,7 +76,7 @@ for (const c of ['open-images', 'open-sticker-image', 'import-template', 'open-q
     'pick-export-location', 'write-export-files', 'read-exif', 'open-image']) ipcMain.handle(c, () => ({ canceled: true }));
 ipcMain.handle('get-prefs', () => ({ fontScale: 1, theme: 'dark', autoCheck: 'off' }));
 ipcMain.handle('get-user', () => null);
-ipcMain.handle('get-app-info', () => ({ version: '0.1.36', electron: '45', chrome: '1', node: '1',
+ipcMain.handle('get-app-info', () => ({ version: '0.1.37', electron: '45', chrome: '1', node: '1',
     platform: 'win32', arch: 'x64', packaged: false, portable: false, userData: process.env.TEMP, appPath: ROOT }));
 ipcMain.handle('list-devices', () => devList());
 

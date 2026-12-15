@@ -1,14 +1,14 @@
-// 更新镜像：清单仍来自 GitHub（sha512 可信），只有**二进制下载地址**换成镜像。
+// 更新镜像：清单由发布者 Ed25519 签名（见 update-manifest.js），应用内置公钥验签；
+// 这里负责按清单里的 sha512 校验安装包，并替换安装包的下载地址。
 //
-// 为什么这样拆分是安全的：electron-updater 的 latest.yml 由 GitHub 提供，里面有每个产物的
-// sha512；改走镜像只是替换下载 URL，下载完仍按 GitHub 的 sha512 校验。镜像能做的坏事只剩
-// "给一个对不上的文件"，而那种情况下校验会失败、文件被丢弃。
-// 反过来，如果清单也从镜像取（旧版把整个 github.com 改写到 ghproxy），镜像就能同时伪造清单和
-// 二进制，校验形同虚设 —— 那是这次去掉镜像的原因。
+// 为什么这样拆分是安全的：清单（含 sha512）的签名只能由发布者私钥生成，第三方镜像无法
+// 伪造清单与安装包；改走镜像只是替换安装包 URL，下载完仍按验签清单的 sha512 校验。
+// 反过来，如果清单也不验签、直接信任镜像（旧版把整个 github.com 改写到 ghproxy），镜像就
+// 能同时伪造清单和二进制，校验形同虚设 —— 所以新版加上了签名清单。
 //
 // 多源下载：国内直连 GitHub 下载 100MB+ 的安装包经常只有几十 KB/s。downloadVerified 支持
 // 传入多个候选地址（镜像 + 直连）：按顺序尝试，失败的源保留已落盘的 .part 供下一个源
-// HTTP Range 续传；任何一个源下完，最终都按 GitHub 清单里的 sha512 校验，对不上就删掉该源
+// HTTP Range 续传；任何一个源下完，最终都按清单里的 sha512 校验，对不上就删掉该源
 // 的产物并换下一个源。rankSources 负责在下载前并发测速，把快的源排前面。
 //
 // 本模块刻意不依赖 electron，便于用 node 直接单测（tools/test-update-mirror.js）。
@@ -335,7 +335,7 @@ async function downloadVerified(opts) {
                 const hash = await sha512Base64(part);
                 if (hash !== String(sha512)) {
                     try { await fs.promises.unlink(part); } catch (_) { /* ignore */ }
-                    throw new Error('校验失败：文件与 GitHub 清单不符（镜像可能被替换），已丢弃');
+                    throw new Error('校验失败：文件与更新清单不符（下载源内容可能被替换），已丢弃');
                 }
                 await fs.promises.rename(part, dest);
                 if (typeof o.onProgress === 'function') {
