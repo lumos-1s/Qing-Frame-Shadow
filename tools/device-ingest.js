@@ -16,6 +16,7 @@
 //   --tol <n>            抠白底容差（默认 26）
 //   --chroma <n>         色度门（默认 12；银色机身可调大）
 //   --white-lum <n>      白边清理亮度阈值（默认 160，0 关闭）
+//   --trim-bottom        清掉暗色机身底缘下方的浅色/投影残影（需机身底缘为暗像素，白色/银色机身勿用）
 //   --alpha <png>        复用已算好的 alpha 蒙版（与原图同尺寸，白=保留）；跳过自动抠底与白边清理
 //   --probe              只量图：打印尺寸/背景/梯度峰，不写任何文件
 //   --replace            原地重做：沿用现有条目的品牌/型号/分类/别名/分组，只换素材与槽位
@@ -33,6 +34,7 @@ const ROOT = path.join(__dirname, '..');
 const DEV = path.join(ROOT, 'src', 'renderer', 'assets', 'devices');
 const TMP = path.join(ROOT, '.tmp');
 const matting = require(path.join(ROOT, 'tools', 'matting-core.js'));
+const layouts = require(path.join(ROOT, 'src', 'shared', 'device-layouts.js'));
 
 const BRANDS = {
     nikon: 'NIKON', sony: 'SONY', canon: 'Canon', ricoh: 'RICOH', panasonic: 'PANASONIC',
@@ -53,7 +55,7 @@ function parseArgs(argv) {
         const a = argv[i];
         if (!a.startsWith('--')) { o._.push(a); continue; }
         const key = a.slice(2);
-        if (key === 'probe' || key === 'no-render' || key === 'no-sync' || key === 'replace') { o[key] = true; continue; }
+        if (key === 'probe' || key === 'no-render' || key === 'no-sync' || key === 'replace' || key === 'trim-bottom') { o[key] = true; continue; }
         if (i + 1 >= argv.length) usage('缺少参数值: ' + a);
         o[key] = argv[++i];
     }
@@ -168,6 +170,12 @@ function build(cfg, holeArg) {
             }
         }
     }
+    if (cfg.trimBottom) {
+        // 底部浅色残影（原图接触投影/羽化残留）：裁到暗色机身底缘（只适用于暗色底缘机身）
+        const t = matting.trimBottom(d, W, H);
+        console.log('trimBottom baseY', t.baseY, 'cols', t.validCols, t.skipped ? '| 跳过: ' + t.skipped : '');
+        console.log('trimBottom gone', t.removed);
+    }
     // 清孤块：保留最大的一块连通机身
     const seen = new Uint8Array(W * H), stack = new Int32Array(W * H), blocks = [];
     for (let p0 = 0; p0 < W * H; p0++) {
@@ -222,14 +230,21 @@ function build(cfg, holeArg) {
     fs.writeFileSync(path.join(TMP, cfg.id + '-hole.json'), JSON.stringify(hole));
     console.log('hole', [HX0, HY0, HX1, HY1].join(','), hw + 'x' + hh, '| 物理比', (hw / hh).toFixed(4), '| cut', cutN);
 
-    const RATIO_H = 1.5, IX = 0.1, IW = 0.8;
-    const ih = (IW * (ah / aw)) / RATIO_H, IY = r4(0.494 - ih / 2);
+    const RATIO_H = 1.5;
+    // 机身框：常规经典卡用共享函数限制高度，素材接近正方形时等比缩小，
+    // 免得机身顶穿标题线 / 压住参数行（1DX 踩过）。异形机（Luna / GO3S / Pocket）
+    // 参数行下移到 .85~.93、机身本就撑满中段，属配套设计，走原来的满宽公式不收。
+    const isCompact = /luna|go3s|osmo-pocket|action/i.test(cfg.id);
+    const frame = isCompact
+        ? { x: 0.1, y: r4(0.494 - ((0.8 * (ah / aw)) / RATIO_H) / 2), w: 0.8, h: r4((0.8 * (ah / aw)) / RATIO_H) }
+        : layouts.classicBodyFrame(aw / ah, { width: 0.8, centerY: 0.494 });
+    const { x: IX, y: IY, w: IW, h: ih } = frame;
     const slot = {
         x: r4(IX + (HX0 / aw) * IW), y: r4(IY + (HY0 / ah) * ih),
         w: r4((hw / aw) * IW), h: r4((hh / ah) * ih)
     };
-    const imgLayer = { type: 'image', src: 'assets/devices/' + cfg.id + '.png', x: IX, y: IY, w: IW, h: r4(ih) };
-    console.log('slot', JSON.stringify(slot), '| 槽物理比', (slot.w / (slot.h * RATIO_H)).toFixed(4));
+    const imgLayer = { type: 'image', src: 'assets/devices/' + cfg.id + '.png', x: IX, y: IY, w: IW, h: ih };
+    console.log('机身框', JSON.stringify(frame), '| 槽物理比', (slot.w / (slot.h * RATIO_H)).toFixed(4));
     const tpl = {
         templateName: cfg.title, templateTag: '机型', canvasRatio: '2:3',
         brand: cfg.brand, model: cfg.model, color: cfg.color, group: cfg.group || cfg.id, body: cfg.body || cfg.id,
@@ -389,6 +404,7 @@ function main() {
         aliases: autoAliases(brand, model, o.aliases),
         tol: Number(o.tol || 26), chroma: Number(o.chroma || 12), whiteLum: Number(o['white-lum'] === undefined ? 160 : o['white-lum']),
         alphaPath: o.alpha ? path.resolve(o.alpha) : null,
+        trimBottom: !!o['trim-bottom'],
         decoded: path.join(TMP, 'device-ingest-' + (o.id || slug(brand, model)) + '-decoded.png')
     };
     if (o.replace) {

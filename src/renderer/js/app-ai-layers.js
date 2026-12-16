@@ -587,7 +587,25 @@
         return idx;
     }
 
-    function photoSlot(layer) {
+    // 背景层能否完整显示：contain 时照片面积 / 槽位面积 = min(rp/rs, rs/rp)。
+    // 低于 0.6 说明照片会被缩成一小条、四周露白太多，改走 cover 裁切铺满。
+    const BG_AUTO_MIN_COVERAGE = 0.6;
+    function resolvePhotoFit(slot, nw, nh, w, h) {
+        const fit = slot && slot.fit;
+        if (fit !== 'auto') return fit === 'contain' ? 'contain' : 'cover';
+        if (!(nw > 0) || !(nh > 0) || !(w > 0) || !(h > 0)) return 'cover';
+        const rp = nw / nh;
+        // fitBasis：指定判定用的槽位比例（归一化 [w,h]），而不是各层自己的槽位。
+        // 上下拼的上半背景（整张画布）和下半前景（半高横条）槽位比例不同，
+        // 各自判 auto 会一个 contain 一个 cover；统一按画布比例判定，两处就必然一致。
+        const basis = slot && slot.fitBasis;
+        const rs = basis && basis[0] > 0 && basis[1] > 0 ? basis[0] / basis[1] : w / h;
+        return Math.min(rp / rs, rs / rp) >= BG_AUTO_MIN_COVERAGE ? 'contain' : 'cover';
+    }
+
+    // blurScale 只作用于 role:'bg' 的虚化底片：机型卡背景模糊滑块用它把
+    // 编译器写死的 blur 倍率化（100% = 1 倍 = 原样）。其它照片槽不受影响。
+    function photoSlot(layer, blurScale) {
         const src = layer || {};
         let x = clamp01(src.x != null ? src.x : 0.08);
         let y = clamp01(src.y != null ? src.y : 0.08);
@@ -598,7 +616,9 @@
         return {
             x, y, w, h,
             radius: Number(src.radius) || 0,
-            fit: src.fit === 'contain' ? 'contain' : 'cover',
+            fit: src.fit === 'auto' ? 'auto' : (src.fit === 'contain' ? 'contain' : 'cover'),
+            fitBasis: Array.isArray(src.fitBasis) && src.fitBasis.length === 2 ? src.fitBasis : null,
+            isBg: String(src.role || '').toLowerCase() === 'bg',
             // 照片在槽位内部的取景：缩放倍数 + 相对槽宽高的偏移（0 = 居中）。
             // 相机卡片最需要这个——用户想把屏幕里的照片往上挪一点、露出更多天空。
             zoom: clamp(Number(src.zoom) || 1, 0.2, 6),
@@ -607,8 +627,10 @@
             // 照片内容旋转（度，顺时针，只转槽位里的照片，槽位本身不动）：
             // 上下拼 / 左右拼的每一侧可以单独转自己的照片，互不影响。
             photoRot: ((Number(src.photoRot) || 0) % 360 + 360) % 360,
-            // 模糊：做「用照片自己当背景」时用，单位画布像素
-            blur: clamp(Number(src.blur) || 0, 0, 120),
+            // 模糊：做「用照片自己当背景」时用，单位画布像素（<=1 按画布高比例）
+            blur: clamp(Number(src.blur) || 0, 0, 120)
+                * (String(src.role || '').toLowerCase() === 'bg' && isFinite(blurScale)
+                    ? Math.max(0, blurScale) : 1),
             offsetX: clamp(Number(src.offsetX) || 0, -1, 1),
             offsetY: clamp(Number(src.offsetY) || 0, -1, 1)
         };
@@ -625,6 +647,32 @@
         if (!m) return 0;
         const a = Number(m[1]), b = Number(m[2]);
         return (a > 0 && b > 0) ? a / b : 0;
+    }
+
+    // 机型卡片画布框：卡片按固有条幅（baseW × baseH）构图，用户另选画布比例时
+    // 只向外延展纸面，卡片内容仍按原尺寸居中（返回实际画布、基准框与居中偏移）。
+    // 这样相机/文字/屏幕照片不会随画布宽高变化被拉伸。
+    function deviceCanvasBox(baseW, baseH, targetRatio, maxBase) {
+        let bw = Math.max(1, Math.round(Number(baseW) || 1));
+        let bh = Math.max(1, Math.round(Number(baseH) || 1));
+        let W = bw, H = bh;
+        const r = parseCanvasRatio(targetRatio);
+        const baseA = bw / bh;
+        if (r > 0 && Math.abs(r - baseA) > 0.001) {
+            if (r > baseA) W = Math.round(bh * r);
+            else H = Math.round(bw / r);
+        }
+        const cap = Number(maxBase) || 0;
+        if (cap > 0 && Math.max(W, H) > cap) {
+            const k = cap / Math.max(W, H);
+            W = Math.max(1, Math.round(W * k));
+            H = Math.max(1, Math.round(H * k));
+            bw = Math.max(1, Math.round(bw * k));
+            bh = Math.max(1, Math.round(bh * k));
+        }
+        const offX = Math.max(0, Math.round((W - bw) / 2));
+        const offY = Math.max(0, Math.round((H - bh) / 2));
+        return { W, H, baseW: bw, baseH: bh, offX, offY };
     }
 
     function computeFrameSize(photoW, photoH, layers, opts) {
@@ -657,6 +705,61 @@
         };
     }
 
+    // 虚化底片的离屏画布：反复重绘时复用同一张，省得每帧分配几 MB 内存
+    let _clampCv = null;
+    // 带模糊的 cover 照片：先在离屏画布上按原取景画好照片，再把四周用图像边缘像素
+    // 延展成实底，最后带着 ctx.filter=blur 整体贴回槽位。
+    // 为什么：ctx.filter 的 blur 会把图像外沿的 alpha 一起虚化，而虚化底片的槽位
+    // 和图像外沿是重合的——衰减带里半透明的像素把底下的米色纸露出来，虚化背景
+    // 四周就泛出一圈白雾。离屏画布向外多铺 m 像素（实测 Chromium 的 canvas blur
+    // 羽化能延伸到 ~3.5×blurPx，取 4×+2 保险），衰减带全落在槽位裁剪区之外，
+    // 槽内每一像素都是不透明的照片色；取景、offset 换算（_maxOx/_maxOy）
+    // 一像素不动，上下半区仍是同一张照片同一套几何。
+    function drawBlurCoverClamped(ctx, img, nw, nh, dx, dy, dw, dh, sx, sy, sw, sh, m) {
+        let kx = 1, ky = 1;
+        try {
+            const t = ctx.getTransform();
+            kx = Math.hypot(t.a, t.b) || 1;
+            ky = Math.hypot(t.c, t.d) || 1;
+        } catch (_) {}
+        const rx = sx - m, ry = sy - m, rw = sw + 2 * m, rh = sh + 2 * m;
+        const ow = Math.max(1, Math.ceil(rw * kx)), oh = Math.max(1, Math.ceil(rh * ky));
+        let octx = null;
+        try {
+            if (!_clampCv) _clampCv = document.createElement('canvas');
+            if (_clampCv.width !== ow || _clampCv.height !== oh) {
+                _clampCv.width = ow; _clampCv.height = oh;
+            } else {
+                const c0 = _clampCv.getContext('2d');
+                c0.setTransform(1, 0, 0, 1, 0, 0);
+                c0.clearRect(0, 0, ow, oh);
+            }
+            octx = _clampCv.getContext('2d');
+        } catch (_) { octx = null; }
+        if (!octx) return false;
+        // 离屏坐标直接沿用主画布坐标（平移 + 等比缩放），省得两边换算
+        octx.setTransform(kx, 0, 0, ky, -rx * kx, -ry * ky);
+        if ('imageSmoothingQuality' in octx) octx.imageSmoothingQuality = 'high';
+        // 1) 照片本体：与原 cover + offset 完全一致的取景
+        octx.drawImage(img, dx, dy, dw, dh);
+        // 2) 四边 + 四角：用图像最外一圈像素拉成实底（9 宫格外扩），保证离屏画布
+        //    在整个 [rx,ry,rw,rh] 里不透明，模糊时往外采样的都是照片自己的延展色
+        const ix0 = Math.max(rx, dx), ix1 = Math.min(rx + rw, dx + dw);
+        const iy0 = Math.max(ry, dy), iy1 = Math.min(ry + rh, dy + dh);
+        const pad = 0.5; // 相邻块多叠半像素，避免小数坐标的亚像素缝
+        if (dx > rx) octx.drawImage(img, 0, 0, 1, nh, rx, iy0, dx - rx + pad, iy1 - iy0);
+        if (dx + dw < rx + rw) octx.drawImage(img, nw - 1, 0, 1, nh, dx + dw - pad, iy0, rx + rw - (dx + dw) + pad, iy1 - iy0);
+        if (dy > ry) octx.drawImage(img, 0, 0, nw, 1, ix0, ry, ix1 - ix0, dy - ry + pad);
+        if (dy + dh < ry + rh) octx.drawImage(img, 0, nh - 1, nw, 1, ix0, dy + dh - pad, ix1 - ix0, ry + rh - (dy + dh) + pad);
+        if (dx > rx && dy > ry) octx.drawImage(img, 0, 0, 1, 1, rx, ry, dx - rx + pad, dy - ry + pad);
+        if (dx + dw < rx + rw && dy > ry) octx.drawImage(img, nw - 1, 0, 1, 1, dx + dw - pad, ry, rx + rw - (dx + dw) + pad, dy - ry + pad);
+        if (dx > rx && dy + dh < ry + rh) octx.drawImage(img, 0, nh - 1, 1, 1, rx, dy + dh - pad, dx - rx + pad, ry + rh - (dy + dh) + pad);
+        if (dx + dw < rx + rw && dy + dh < ry + rh) octx.drawImage(img, nw - 1, nh - 1, 1, 1, dx + dw - pad, dy + dh - pad, rx + rw - (dx + dw) + pad, ry + rh - (dy + dh) + pad);
+        // 3) 带着当前 ctx 的 blur 滤镜贴回槽位（槽位 clip 仍在）
+        ctx.drawImage(_clampCv, rx, ry, ow / kx, oh / ky);
+        return true;
+    }
+
     // 把照片 cover/contain 画进槽位（带圆角裁剪）
     function drawPhoto(ctx, img, W, H, slot) {
         if (!img) return;
@@ -665,6 +768,13 @@
         if (!nw || !nh) return;
         const x = slot.x * W, y = slot.y * H, w = slot.w * W, h = slot.h * H;
         if (w <= 0 || h <= 0) return;
+        // 背景 auto：照片放得下就整张显示，放不下（会缩成一条）就裁切铺满。
+        const fit = resolvePhotoFit(slot, nw, nh, w, h);
+        // 完整显示时四周可能留一点白：先用同一张照片铺一层同倍虚化的延展垫底，
+        // 留白处就是同图的柔和外沿，不是画布底色。cover 时本来就铺满，无需垫底。
+        if (slot.isBg && fit === 'contain') {
+            drawPhoto(ctx, img, W, H, Object.assign({}, slot, { fit: 'cover', isBg: false }));
+        }
         // 槽位带 rotate 时（左右拼的倒置机身），整槽绕中心转，照片跟着倒过去。
         // 转了之后槽内坐标从 (0,0) 起算，后面的 cover/偏移公式原样可用。
         const rot = Number(slot.rotate) || 0;
@@ -698,37 +808,53 @@
                     by + (h - dh) / 2 + oy * maxOy,
                     dw, dh);
             };
-            if (!prot) {
-                // 没转：与旧版逐像素一致
-                if (slot.fit === 'contain') {
-                    const s = Math.min(w / nw, h / nh) * zoom;
-                    draw(nw * s, nh * s);
-                } else {
-                    const s = Math.max(w / nw, h / nh) * zoom;
-                    draw(nw * s, nh * s);
-                }
-            } else {
-                // 照片在槽位里绕中心转 prot 度：先按旋转后的外接框算铺满/完整显示的倍率，
-                // 保证 cover 时四角不露底、contain 时整张都在槽内，再以槽心为轴画。
-                // 270° 折成 -90° 再转，四分之一圈/半圈都是干净的弧度
-                const rad = (prot > 180 ? prot - 360 : prot) * Math.PI / 180;
-                const ca = Math.abs(Math.cos(rad));
-                const sa = Math.abs(Math.sin(rad));
-                const boxW = nw * ca + nh * sa;
-                const boxH = nw * sa + nh * ca;
-                const k = (slot.fit === 'contain'
-                    ? Math.min(w / boxW, h / boxH)
-                    : Math.max(w / boxW, h / boxH)) * zoom;
-                const dw = nw * k, dh = nh * k;
-                // 偏移分母按旋转后照片的外接框（铺在槽位平面上的实际宽高）算
-                const aw = boxW * k, ah = boxH * k;
-                const maxOx = Math.max(0, (aw - w) / 2);
-                const maxOy = Math.max(0, (ah - h) / 2);
+            let done = false;
+            // 虚化底片（cover + blur，未旋转）：走边缘延展的离屏路径，避免四周泛白
+            if (blurPx > 0 && !rot && !prot && fit !== 'contain' && typeof document !== 'undefined') {
+                const s = Math.max(w / nw, h / nh) * zoom;
+                const dw = nw * s, dh = nh * s;
+                const maxOx = Math.max(0, (dw - w) / 2);
+                const maxOy = Math.max(0, (dh - h) / 2);
                 slot._maxOx = maxOx;
                 slot._maxOy = maxOy;
-                ctx.translate(bx + w / 2 + ox * maxOx, by + h / 2 + oy * maxOy);
-                ctx.rotate(rad);
-                ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+                const dx = bx + (w - dw) / 2 + ox * maxOx;
+                const dy = by + (h - dh) / 2 + oy * maxOy;
+                const m = Math.ceil(blurPx * 4) + 2;
+                done = drawBlurCoverClamped(ctx, img, nw, nh, dx, dy, dw, dh, bx, by, w, h, m);
+            }
+            if (!done) {
+                if (!prot) {
+                    // 没转：与旧版逐像素一致
+                    if (fit === 'contain') {
+                        const s = Math.min(w / nw, h / nh) * zoom;
+                        draw(nw * s, nh * s);
+                    } else {
+                        const s = Math.max(w / nw, h / nh) * zoom;
+                        draw(nw * s, nh * s);
+                    }
+                } else {
+                    // 照片在槽位里绕中心转 prot 度：先按旋转后的外接框算铺满/完整显示的倍率，
+                    // 保证 cover 时四角不露底、contain 时整张都在槽内，再以槽心为轴画。
+                    // 270° 折成 -90° 再转，四分之一圈/半圈都是干净的弧度
+                    const rad = (prot > 180 ? prot - 360 : prot) * Math.PI / 180;
+                    const ca = Math.abs(Math.cos(rad));
+                    const sa = Math.abs(Math.sin(rad));
+                    const boxW = nw * ca + nh * sa;
+                    const boxH = nw * sa + nh * ca;
+                    const k = (fit === 'contain'
+                        ? Math.min(w / boxW, h / boxH)
+                        : Math.max(w / boxW, h / boxH)) * zoom;
+                    const dw = nw * k, dh = nh * k;
+                    // 偏移分母按旋转后照片的外接框（铺在槽位平面上的实际宽高）算
+                    const aw = boxW * k, ah = boxH * k;
+                    const maxOx = Math.max(0, (aw - w) / 2);
+                    const maxOy = Math.max(0, (ah - h) / 2);
+                    slot._maxOx = maxOx;
+                    slot._maxOy = maxOy;
+                    ctx.translate(bx + w / 2 + ox * maxOx, by + h / 2 + oy * maxOy);
+                    ctx.rotate(rad);
+                    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+                }
             }
         } finally { ctx.restore(); }
     }
@@ -757,7 +883,8 @@
 
     return {
         TYPES, normalize, withAlpha, drawLayer, drawText, textLayout, render, loadImage, forgetImage,
-        findPhotoIndex, findPhotoIndexes, fallbackPhotoIndex, photoSlot, computeFrameSize, drawPhoto, renderToCanvas, parseCanvasRatio, preloadImages,
+        findPhotoIndex, findPhotoIndexes, fallbackPhotoIndex, photoSlot, resolvePhotoFit, BG_AUTO_MIN_COVERAGE,
+        computeFrameSize, deviceCanvasBox, drawPhoto, renderToCanvas, parseCanvasRatio, preloadImages,
         layerBounds, hitTest, layerCenter, moveLayer, setLayerCenter, scaleLayer
     };
 });

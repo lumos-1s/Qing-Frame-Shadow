@@ -2,11 +2,8 @@
  "templateName": "SONY A9 III",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "SONY",
- "model": "A9 III",
  "color": "black",
  "group": "sony-a9m3",
- "category": "全画幅",
  "aliases": [
   "A9 III",
   "A9III",
@@ -51,29 +48,29 @@
   {
    "radius": 0.002,
    "fit": "cover",
-   "x": 0.2025,
-   "y": 0.5033,
-   "w": 0.391,
-   "h": 0.174,
+   "x": 0.2061,
+   "y": 0.5045,
+   "w": 0.3874,
+   "h": 0.1745,
    "type": "photo"
   },
   {
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.05,
-   "x": 0.2025,
-   "y": 0.5033,
-   "w": 0.391,
-   "h": 0.174,
+   "x": 0.2061,
+   "y": 0.5045,
+   "w": 0.3874,
+   "h": 0.1745,
    "type": "rect"
   },
   {
    "type": "image",
    "src": "assets/devices/sony-a9m3.png",
    "x": 0.1,
-   "y": 0.35,
+   "y": 0.3512,
    "w": 0.8,
-   "h": 0.3686
+   "h": 0.3663
   },
   {
    "type": "text",
@@ -104,5 +101,8 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "SONY",
+ "model": "A9 III",
+ "category": "全画幅"
 }

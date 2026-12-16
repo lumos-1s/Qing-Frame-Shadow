@@ -422,10 +422,10 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 .mask-del { color: var(--danger); }
 .mask-opts { margin-top: 6px; }
 .mask-params { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 6px; }
-/* 参考线按钮：和撤销/重做分居两边，不抢中间的画面 */
+/* 参考线浮标目前收进「更多工具」，样式保留；44px 是触控底线。 */
 .grid-toggle {
   position: absolute; left: 10px; bottom: 10px; z-index: 7;
-  width: 40px; height: 40px; padding: 0; border-radius: 12px;
+  width: 44px; height: 44px; padding: 0; border-radius: 12px;
   border: 1px solid var(--border); background: rgba(19, 21, 19, .82);
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   color: var(--text-3); display: flex; align-items: center; justify-content: center;
@@ -437,6 +437,26 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
 }
 .grid-toggle.on { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 #stage.cropping .grid-toggle { display: none; }
+#stage.rulers-on .layer-fab { bottom: 28px; }
+#stage.rulers-on #historyDock { bottom: 28px; }
+
+/* 画布标尺：纯屏幕覆盖层，只画四条边；开启时把画布往里让，标尺不压照片。
+   坐标口径是成品像素，缩放/平移由 JS 跟着 previewCanvas 的显示框重画。 */
+#stage.rulers-on { padding: 25px 22px; }
+.ruler-box {
+  position: absolute; inset: 0; z-index: 6;
+  overflow: hidden; pointer-events: none;
+}
+.ruler-box[hidden] { display: none; }
+.ruler { position: absolute; display: block; }
+.ruler-t { left: 18px; top: 0; width: calc(100% - 18px); height: 18px; }
+.ruler-l { left: 0; top: 18px; width: 18px; height: calc(100% - 18px); }
+.ruler-r { right: 0; top: 18px; width: 18px; height: calc(100% - 18px); }
+.ruler-b { left: 18px; bottom: 0; width: calc(100% - 18px); height: 18px; }
+.ruler-corner {
+  position: absolute; left: 0; top: 0; width: 18px; height: 18px;
+  background: var(--surface-alt);
+}
 
 /* 图层入口：画布左下角，和右下角撤销/重做分居两侧 */
 .layer-fab {

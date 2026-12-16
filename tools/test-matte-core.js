@@ -13,7 +13,7 @@
 //   ② 传 maxChroma 后机身完整、背景依旧清干净；
 //   ③ maxChroma 不能把真正的白底判成机身（四角必须 alpha=0）。
 'use strict';
-const { matteWhiteBackground } = require('./matting-core.js');
+const { matteWhiteBackground, trimBottom, trimBottomCap } = require('./matting-core.js');
 
 const fails = [];
 const check = (ok, label, extra) => {
@@ -103,6 +103,71 @@ check(fixed.bodyEaten < old.bodyEaten, '② 被吃掉的机身边缘像素显著
 const plain = run();
 check(plain.corner.every((a) => a === 0), '③ 默认参数下背景照常去掉（老调用点零影响）', plain.corner.join(','));
 check(plain.bodyFace === 255, '③ 默认参数下机身正面完整', `alpha=${plain.bodyFace}`);
+
+// ④ trimBottom：裁掉暗色机身底缘下方的浅色接触影；白/银机身自动跳过
+(function () {
+    const W = 200, H = 120;
+    const mk = (bodyLum) => {
+        const d = new Uint8ClampedArray(W * H * 4);
+        const put = (x, y, lum) => { const i = (y * W + x) * 4; d[i] = d[i + 1] = d[i + 2] = lum; d[i + 3] = 255; };
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const inBody = x >= 20 && x < W - 20 && y >= 30 && y < 90;
+            const inCorner = (x < 26 || x >= W - 26) && y >= 30 && y < 84; // 圆角列底缘更高
+            if (inBody || inCorner) put(x, y, bodyLum);
+        }
+        // 机身下方 8px 浅色接触影（圆角列也从各自底缘往下延伸）
+        for (let x = 20; x < W - 20; x++) {
+            const edge = (x < 26 || x >= W - 26) ? 84 : 90;
+            for (let y = edge; y < edge + 8; y++) put(x, y, 190);
+        }
+        return d;
+    };
+    const A = (d, x, y) => d[(y * W + x) * 4 + 3];
+
+    const dark = mk(25);
+    const r1 = trimBottom(dark, W, H);
+    check(!r1.skipped && r1.baseY >= 86 && r1.baseY <= 90, '④ 黑色机身识别到底缘 baseY', r1.baseY + ' cov=' + r1.coverage.toFixed(2));
+    check(A(dark, 100, 88) === 255 && A(dark, 100, 91) === 0, '④ 机身保留、下方浅色接触影清零',
+        `y88=${A(dark, 100, 88)} y91=${A(dark, 100, 91)}`);
+    check(A(dark, 22, 83) === 255 && A(dark, 22, 85) === 0, '④ 圆角列按本列底缘裁，不吃圆角机身',
+        `y83=${A(dark, 22, 83)} y85=${A(dark, 22, 85)}`);
+    const r2 = trimBottom(dark, W, H);
+    check(r2.removed === 0, '④ 重复执行幂等', 'removed=' + r2.removed);
+
+    const white = mk(235);
+    const rw = trimBottom(white, W, H);
+    check(!!rw.skipped && rw.removed === 0 && A(white, 100, 95) === 255, '④ 白/银机身暗边覆盖率不足，自动跳过不动 alpha',
+        String(rw.skipped));
+})();
+
+// ⑤ trimBottomCap：圆角矩形底帽裁掉整块底部投影（含机身两侧外溢的阴影翼）
+(function () {
+    const W = 120, H = 90, cap = { straightY: 50, xL: 30, xR: 90, bottomY: 64 };
+    const d = new Uint8ClampedArray(W * H * 4);
+    const R = cap.bottomY - cap.straightY;
+    const setA = (x, y, a, lum) => { const i = (y * W + x) * 4; d[i] = d[i + 1] = d[i + 2] = lum == null ? 200 : lum; d[i + 3] = a; };
+    // 机身主体：直边 + 圆角底帽
+    for (let y = 0; y <= cap.bottomY; y++) for (let x = 0; x < W; x++) {
+        let inside = x >= cap.xL && x <= cap.xR;
+        if (inside && y > cap.straightY) {
+            if (x < cap.xL + R) { const dx = x - (cap.xL + R), dy = y - cap.straightY; inside = dx * dx + dy * dy <= R * R; }
+            else if (x > cap.xR - R) { const dx = x - (cap.xR - R), dy = y - cap.straightY; inside = dx * dx + dy * dy <= R * R; }
+        }
+        if (inside) setA(x, y, 255, 180);
+    }
+    // 机身外溢阴影翼 + 机身下方投影（都在 straightY 以下）
+    const shadow = [];
+    for (const [x, y] of [[10, 52], [18, 58], [105, 55], [112, 60], [60, 66], [60, 70], [34, 62]]) {
+        setA(x, y, 255, 120); shadow.push([x, y]);
+    }
+    setA(22, 40, 255, 120); // straightY 以上的像素不应被底帽清理碰到
+    const caps = trimBottomCap(d, W, H, cap);
+    check(caps.radius === R && caps.removed === shadow.length, '⑤ 只清 straightY 以下的投影像素', 'R=' + caps.radius + ' removed=' + caps.removed);
+    check(shadow.every(([x, y]) => d[(y * W + x) * 4 + 3] === 0), '⑤ 两侧外溢阴影翼与机身下方投影都清掉');
+    check(d[(30 * W + 50) * 4 + 3] === 255 && d[(52 * W + 35) * 4 + 3] === 255 && d[(64 * W + 60) * 4 + 3] === 255,
+        '⑤ 直边与圆角底帽机身完整保留', `y52x35=${d[(52 * W + 35) * 4 + 3]} y64x60=${d[(64 * W + 60) * 4 + 3]}`);
+    check(d[(40 * W + 22) * 4 + 3] === 255, '⑤ straightY 以上的像素不受底帽影响');
+})();
 
 console.log(fails.length ? `\n共 ${fails.length} 项失败` : '\n全部通过');
 process.exit(fails.length ? 1 : 0);

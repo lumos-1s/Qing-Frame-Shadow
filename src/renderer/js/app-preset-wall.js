@@ -975,7 +975,7 @@ window.App = Object.assign(window.App || {}, {
                 const dist = Math.hypot(ddx, ddy);
                 const u = Math.min(1, dist / distNorm);
                 const s = maxScale - u * (maxScale - minScale);
-                const o = 1 - u * 0.65;
+                const o = 1 - u * 0.32;
                 const os = o.toFixed(3);
                 const z = String(Math.max(1, Math.round(100 - u * 95)));
                 // 同一格在 4 份拷贝里共用同一套值（倾斜只作用于指针下那一张）。
@@ -1020,7 +1020,7 @@ window.App = Object.assign(window.App || {}, {
             }
             t.__s = 0.72;
             const inner = t.__inner || (t.__inner = t.firstElementChild);
-            if (inner) { inner.style.opacity = '0.5'; t.__op = '0.5'; }
+            if (inner) { inner.style.opacity = '0.68'; t.__op = '0.5'; }
             t.style.zIndex = '1'; t.__z = '1';
         }
         for (const t of active) {
@@ -1575,7 +1575,7 @@ window.App = Object.assign(window.App || {}, {
                     tile.style.transform = 'scale(0.72)';
                     tile.__s = 0.72;
                     const inner = tile.__inner;
-                    if (inner) inner.style.opacity = '0.5';
+                    if (inner) inner.style.opacity = '0.68';
                     tile.style.zIndex = '1';
                     const key = r + '_' + c;
                     (cells[key] || (cells[key] = [])).push(tile);

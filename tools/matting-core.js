@@ -166,5 +166,91 @@
         return { radius, removed, feathered, edgeLum: Math.round(edgeLuminance(d, solid, W, H)) };
     }
 
-    return { matteWhiteBackground, backgroundMask, erodeMask, edgeLuminance, feather };
+    /**
+     * 裁掉暗色机身底缘下方的浅色/投影残影（白底商品图的接触影）：原地修改 alpha。
+     *
+     * 做法：从每列底部向上找连续 3 个暗像素行作为机身底缘；取所有列检测值的全局中位数
+     * 作基准底缘 baseY（机身底缘应是一条平缓横线，个别列被阴影/噪点拉低时统一裁到基准），
+     * 每列裁到 min(本列底缘, baseY) 以下全部清零（圆角列本列底缘更高，保持弧形）。
+     *
+     * 仅适用于底缘为暗色的黑色机身；白色/银色机身底缘不是暗像素，暗边覆盖率低，
+     * 返回 skipped 而不动 alpha。opts.noMutate=true 时只算裁切线不写回。
+     * @returns {{baseY:number, coverage:number, validCols:number, opaqueCols:number,
+     *            colCut:Int32Array, removed:number, skipped:string|null}}
+     */
+    function trimBottom(d, W, H, opts) {
+        opts = opts || {};
+        const DARK = opts.dark == null ? 65 : opts.dark;
+        const minCoverage = opts.minCoverage == null ? 0.5 : opts.minCoverage;
+        const isOpaque = (p) => d[p * 4 + 3] > 8;
+        const isDark = (p) => isOpaque(p) && lumAt(d, p) < DARK;
+        const rawEdge = new Int32Array(W).fill(-1);
+        let opaqueCols = 0;
+        for (let x = 0; x < W; x++) {
+            let bottom = -1;
+            for (let y = H - 1; y >= 0; y--) if (isOpaque(y * W + x)) { bottom = y; break; }
+            if (bottom < 0) continue;
+            opaqueCols++;
+            for (let y = Math.min(bottom, H - 3); y >= 2; y--) {
+                const p = y * W + x;
+                if (isDark(p) && isDark(p - W) && isDark(p - 2 * W)) { rawEdge[x] = y; break; }
+            }
+        }
+        const valid = [];
+        for (let x = 0; x < W; x++) if (rawEdge[x] >= 0) valid.push(rawEdge[x]);
+        valid.sort((a, b) => a - b);
+        const baseY = valid.length ? valid[valid.length >> 1] : -1;
+        const coverage = opaqueCols ? valid.length / opaqueCols : 0;
+        const colCut = new Int32Array(W).fill(-1);
+        let removed = 0, skipped = null;
+        if (baseY < 0) skipped = 'no-dark-edge';
+        else if (coverage < minCoverage) skipped = 'dark-edge-coverage ' + coverage.toFixed(2);
+        for (let x = 0; x < W && !skipped; x++) {
+            const cut = Math.min(rawEdge[x] >= 0 ? rawEdge[x] : baseY, baseY);
+            if (cut < 0) continue;
+            colCut[x] = cut;
+            if (opts.noMutate) continue;
+            for (let y = cut + 1; y < H; y++) {
+                const p = (y * W + x) * 4;
+                if (d[p + 3] !== 0) { d[p + 3] = 0; removed++; }
+            }
+        }
+        return { baseY, coverage, validCols: valid.length, opaqueCols, colCut, removed, skipped };
+    }
+
+    /**
+     * 按「圆角矩形底帽」裁掉机身底部阴影：适合直边机身 + 底部接触投影向两侧外溢的素材
+     * （如 Insta360 Luna 这类 Vlog 机身）。trimBottom 只能裁暗色底缘以下的列，
+     * 遇到机身底缘本身被投影包裹/白色机身时不可靠，需手动给出底帽几何：
+     *   straightY 直边结束行（此上方原样保留），xL/xR 该行机身左右边界，
+     *   bottomY 机身底缘最低行；圆角半径 R = bottomY - straightY。
+     * 只清 straightY 以下的蒙版外像素；原地修改 alpha。
+     * @returns {{removed:number, radius:number}}
+     */
+    function trimBottomCap(d, W, H, opt) {
+        const xL = opt.xL, xR = opt.xR, straightY = opt.straightY, bottomY = opt.bottomY;
+        const R = bottomY - straightY;
+        if (!(R > 0) || !(xR - xL > 2 * R)) throw new Error('trimBottomCap 参数不合法');
+        let removed = 0;
+        for (let y = straightY + 1; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+                let inside = false;
+                if (y <= bottomY && x >= xL && x <= xR) {
+                    if (x < xL + R) {
+                        const dx = x - (xL + R), dy = y - straightY;
+                        inside = dx * dx + dy * dy <= R * R;
+                    } else if (x > xR - R) {
+                        const dx = x - (xR - R), dy = y - straightY;
+                        inside = dx * dx + dy * dy <= R * R;
+                    } else inside = true;
+                }
+                if (inside) continue;
+                const p = (y * W + x) * 4 + 3;
+                if (d[p] !== 0) { d[p] = 0; removed++; }
+            }
+        }
+        return { removed, radius: R };
+    }
+
+    return { matteWhiteBackground, trimBottom, trimBottomCap, backgroundMask, erodeMask, edgeLuminance, feather };
 });

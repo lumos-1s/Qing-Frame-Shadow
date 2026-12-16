@@ -15,6 +15,11 @@
 
     const STACK_RATIO = '4:5';
     const STACK_ASPECT = 1.25;
+    // 上下拼的「上半背景」与「下半前景」是同一张照片，两处都走 cover 铺满：
+    // 槽位几何相同（x0、w1、h0.5、只差 y），同一张照片在两处必然同一取景、同一缩放，
+    // 且四边贴满不留白（auto 在 8:5 横条里对 3:2 横图会判 contain，两侧露米色纸边）。
+    // 基准值保留导出，兼容旧工程读取。
+    const STACK_BASIS = [8, 5];
     const SIDE_RATIO = '1:1';
     const SIDE_ASPECT = 1;
 
@@ -62,6 +67,42 @@
         const h = Number(m[2]);
         if (!(w > 0) || !(h > 0)) return 1.5;
         return h / w;
+    }
+
+    /* ══ 经典卡机身框：素材接近正方形时别把机身撑到压标题/参数 ══
+     *
+     * 经典卡（2:3 单张）机身层按固定占宽算高：ih = iw / assetAspect。素材越方（aspect→1），
+     * 机身越高。常规排版标题线在 .228、参数行在 .783，机身一旦高过 ~.52 就上下顶穿。
+     * 上下拼 / 左右拼早有 bodyMaxH 保护，经典卡没有——1DX（2434×2534）就踩了这个坑。
+     *
+     * 关键：超限时必须**等比缩小宽和高**（不能只压高度），否则机身宽高比变了，素材里
+     * 挖好的屏幕洞与 photo 槽就错位。返回的 w 是缩小后的占宽，调用方用它重算槽位。
+     *
+     * 异形机（Luna / GO 3S / Pocket 4）参数行下移到 .85~.93、机身本来就撑满中段，
+     * 属于配套设计：调用方传更宽的 topLimit/bottomLimit，或直接不调用本函数。
+     */
+    const CLASSIC_TOP_LINE = 0.228;  // 常规经典卡标题分隔线
+    const CLASSIC_SPEC_Y = 0.783;    // 常规经典卡参数行
+    function classicBodyFrame(assetAspect, opts) {
+        const o = opts || {};
+        const iw0 = num(o.width, 0.8);
+        const topLimit = num(o.topLimit, CLASSIC_TOP_LINE + 0.012);
+        const bottomLimit = num(o.bottomLimit, CLASSIC_SPEC_Y - 0.016);
+        const centerY = num(o.centerY, 0.494);
+        const centerX = num(o.centerX, 0.5);
+        const aspect = num(assetAspect, 1.5) > 0 ? num(assetAspect, 1.5) : 1.5;
+        // 原公式（2:3 画布，像素高宽比 1.5）：ih = iw * (ah/aw) / 1.5 = iw / (assetAspect * 1.5)
+        let ih = iw0 / (aspect * 1.5);
+        let iw = iw0;
+        // 上限围绕机身中心对称取：取中心到上下安全界较小的一边，两边都不顶穿
+        const maxH = Math.max(0.05, 2 * Math.min(centerY - topLimit, bottomLimit - centerY));
+        if (ih > maxH) {
+            const k = maxH / ih;          // 等比缩：宽高一起收，保住洞与槽的对应关系
+            ih = maxH;
+            iw = r4(iw0 * k);
+        }
+        const iy = r4(centerY - ih / 2);
+        return { x: r4(centerX - iw / 2), y: iy, w: iw, h: r4(ih) };
     }
 
     /* ══ 文案行：品牌 / 型号 / 镜头 / 曝光 / 日期 ══
@@ -394,8 +435,9 @@
             .replace(/\s*·\s*上下拼$/, '') + ' · 上下拼';
 
         const out = [
-            // 下区照片同时做整张画布的模糊底，上区黑罩让机身和文字压得住。
-            { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1.3, blur: 0.02, role: 'bg' },
+            // 背景底片：几何与下半前景完全相同（只差 y 所在半区），两处都 cover 铺满，
+            // 同一张照片显示得一模一样（上半只是虚化+压暗），四边不露纸边。
+            { type: 'photo', x: 0, y: 0, w: 1, h: SPLIT, fit: 'cover', zoom: 1, blur: 0.02, role: 'bg' },
             { type: 'rect', x: 0, y: 0, w: 1, h: SPLIT, fill: '#000000', fillOpacity: 0.32 },
             // 机身缩到上区，image 的 src 沿用经典模板里已经解析好的地址。
             Object.assign({}, img, {
@@ -415,7 +457,7 @@
                 x: 0.5, top: tailTop, maxW: 0.8
             }));
         }
-        // 下区：同一张照片从分割线一直铺到画布四边（cover），不留纸张边、不留间隙。
+        // 下区：同一张照片，与上半背景同槽位几何、同 cover 铺满，不露纸边。
         out.push({ type: 'rect', x: 0, y: SPLIT, w: 1, h: r4(1 - SPLIT), fill: '#F7F4EC' });
         out.push({ type: 'photo', x: 0, y: SPLIT, w: 1, h: r4(1 - SPLIT), fit: 'cover' });
 
@@ -499,8 +541,8 @@
         const tY = SPLIT / 2 - (blockH + over) / 2 - first + over;
 
         const out = [
-            // 整张画布铺一层同一张照片糊开当底：上半页靠它托住机身和文案，下半页会被照片盖掉
-            { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1.3, blur: 0.02, role: 'bg' },
+            // 背景：几何与下半前景完全相同（只差 y 所在半区），两处都 cover 铺满
+            { type: 'photo', x: 0, y: 0, w: 1, h: SPLIT, fit: 'cover', zoom: 1, blur: 0.02, role: 'bg' },
             { type: 'rect', x: 0, y: 0, w: 1, h: SPLIT, fill: '#000000', fillOpacity: 0.34 },
             Object.assign({}, img, { x: r4(ix), y: r4(iy), w: r4(iw), h: r4(ih) }),
             hole
@@ -519,7 +561,7 @@
                 x: ASIDE_TEXT_X, top: tY, maxW: ASIDE_TEXT_W
             }));
         }
-        // 下区：整张照片从分割线铺到画布底边，和默认上下拼一致
+        // 下区：同一张照片，与上半背景同槽位几何、同 cover 铺满
         out.push({ type: 'rect', x: 0, y: SPLIT, w: 1, h: r4(1 - SPLIT), fill: '#F7F4EC' });
         out.push({ type: 'photo', x: 0, y: SPLIT, w: 1, h: r4(1 - SPLIT), fit: 'cover' });
 
@@ -613,15 +655,14 @@
         if (screen.radius != null) hole.radius = r4(Math.max(0, num(screen.radius, 0) * (iw / imgW)));
 
         const out = [
-            // 左半：同一张照片糊开当「纸」，再压一层暗罩让机身与字站得住
-            { type: 'photo', x: 0, y: 0, w: SIDE_PANEL, h: 1, fit: 'cover', zoom: 1.6, blur: 0.08, role: 'bg' },
+            // 左半：同一张照片按比例铺当「纸」，再压一层暗罩让机身与字站得住
+            { type: 'photo', x: 0, y: 0, w: SIDE_PANEL, h: 1, fit: 'auto', zoom: 1, blur: 0.08, role: 'bg' },
             { type: 'rect', x: 0, y: 0, w: SIDE_PANEL, h: 1, fill: '#000000', fillOpacity: 0.26 },
             body,
             hole,
-            // 右半：同一张照片糊开铺满当「纸」，再把完整的一张压上去。
-            // 右栏是 1:2 的竖条，任何常见片比 cover 进去都要横切一刀（3:2 横图只剩 1/3 宽），
-            // 所以前景改 contain：照片一丝不裁，空出来的地方是同一张图的延展，不是黑边。
-            { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'cover', zoom: 1.5, blur: 0.07, role: 'bg' },
+            // 右半：底纸按比例自适应，前景照片保持完整显示。
+            // 右栏是 1:2 的竖条，常见片比铺不进去，底纸会裁切铺满；前景仍一丝不裁。
+            { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'auto', zoom: 1, blur: 0.07, role: 'bg' },
             { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'contain' }
         ];
 
@@ -703,10 +744,11 @@
 
     return {
         buildStackTemplate, buildStackAsideTemplate, buildSideTemplate, attachLayouts, compileLayout,
-        canvasAspect, splitBrandModel, rowKeysFor, normalizeRows, rowsSignature, rowOffsets, lastRow,
+        canvasAspect, classicBodyFrame, CLASSIC_TOP_LINE, CLASSIC_SPEC_Y,
+        splitBrandModel, rowKeysFor, normalizeRows, rowsSignature, rowOffsets, lastRow,
         ROW_KEYS, ROW_DY, ROW_DELTA, DEFAULT_ROWS, SIDE_INK, ROW_FONT, rowFont, MONO, BRAND_FONT,
         NAME_SCALE, LEGACY_NAME_SCALE, brandInk, sideKeepsUpright,
-        STACK_RATIO, STACK_ASPECT, BODY_SCALE, BODY_SCALE_ROWS, SIDE_RATIO, SIDE_ASPECT, SIDE_ROT,
+        STACK_RATIO, STACK_ASPECT, STACK_BASIS, BODY_SCALE, BODY_SCALE_ROWS, SIDE_RATIO, SIDE_ASPECT, SIDE_ROT,
         VARIANTS, STACK_STYLES, SPLIT, TOP_MAX_H, TOP_MAX_W
     };
 });

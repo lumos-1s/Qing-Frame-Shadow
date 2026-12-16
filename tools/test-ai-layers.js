@@ -129,5 +129,26 @@ const st = { type: 'text', x: 0.5, y: 0.5, text: 'A', size: 0.05 };
 L.scaleLayer(st, 1.5, 1000, 800);
 check(st.size > 0.05 && st.size <= 0.2, 'scaleLayer 缩放文字字号', String(st.size));
 
+// 17) 机型卡片画布比例：改比例只延展画布，卡片基准框保持原尺寸居中（相机不被拉伸）
+const box23 = L.deviceCanvasBox(1333, 2000, '2:3', 6000);
+check(box23.W === 1333 && box23.H === 2000 && box23.offX === 0 && box23.offY === 0,
+    '机型 2:3 默认不延展', JSON.stringify(box23));
+const box11 = L.deviceCanvasBox(1333, 2000, '1:1', 6000);
+check(box11.W === 2000 && box11.H === 2000 && box11.baseW === 1333 && box11.baseH === 2000
+    && box11.offX === Math.round((2000 - 1333) / 2) && box11.offY === 0,
+    '机型改 1:1：只横向延展并居中，基准框尺寸不变', JSON.stringify(box11));
+const box169 = L.deviceCanvasBox(1333, 2000, '16:9', 6000);
+check(box169.W === Math.round(2000 * 16 / 9) && box169.H === 2000
+    && box169.baseW === 1333 && box169.baseH === 2000,
+    '机型改 16:9：画布变宽，基准框不变', JSON.stringify(box169));
+const box916 = L.deviceCanvasBox(1333, 2000, '9:16', 6000);
+check(box916.W === 1333 && box916.H === Math.round(1333 / (9 / 16))
+    && box916.baseW === 1333 && box916.baseH === 2000 && box916.offY > 0,
+    '机型改 9:16：画布变高，基准框居中', JSON.stringify(box916));
+const boxCap = L.deviceCanvasBox(4000, 6000, '16:9', 6000);
+check(Math.max(boxCap.W, boxCap.H) === 6000 && Math.abs(boxCap.W / boxCap.H - 16 / 9) < 0.002
+    && Math.abs(boxCap.baseW / boxCap.baseH - 4000 / 6000) < 0.002,
+    '延展后超长边上限时整体等比缩回，比例不失真', JSON.stringify(boxCap));
+
 console.log(failures.length ? `\n未通过 ${failures.length} 项：${failures.join(', ')}` : '\nALL PASS');
 process.exitCode = failures.length ? 1 : 0;

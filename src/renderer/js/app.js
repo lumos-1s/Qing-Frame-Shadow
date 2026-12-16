@@ -386,6 +386,8 @@ window.App = {
     applyFontScale(scale) {
         const s = (typeof scale === 'number' && isFinite(scale) && scale > 0) ? scale : 1;
         document.documentElement.style.setProperty('--font-scale', String(s));
+        // 大字号（≥130%）给根元素打标：窄窗下风格墙头部按此压缩次要控件，避免挤成两行
+        document.documentElement.classList.toggle('font-large', s >= 1.3);
         const d = this.dom || {};
         if (d.slFontScale) d.slFontScale.value = String(s);
         if (d.lblFontScale) d.lblFontScale.textContent = Math.round(s * 100) + '%';
@@ -2035,7 +2037,16 @@ window.App = {
         const le = this.template.lightEffect || (this.template.lightEffect = {});
         const decor = this.template.decorConfig || (this.template.decorConfig = {});
 
-        this.template.canvasRatio = $('cbCanvasRatio') ? $('cbCanvasRatio').value : 'original';
+        // 机型卡片自带固定画幅（经典 2:3 / 上下拼 4:5 / 左右拼 1:1）。下拉里没有该选项时
+        // select.value 为空串，直接写回会把画幅打回「按照片槽反推」——改底色这类无关设置
+        // 也会让画布形状变掉。所以只在确实选到值时才覆盖，其余保持模板原值。
+        const ratioSel = $('cbCanvasRatio');
+        if (ratioSel) {
+            if (ratioSel.value) this.template.canvasRatio = ratioSel.value;
+            else if (!this.template.canvasRatio) this.template.canvasRatio = 'original';
+        } else {
+            this.template.canvasRatio = 'original';
+        }
         // 画布底纸（对齐 lumofolio）：底色 + 纸纹 / 底图 + 浓淡 / 粗细。缺省保持旧模板行为。
         // canvasColor 走 _canvasColor 状态：空串 = 不接管，机型自带米色纸底照旧
         // （取色器永远有值，不能用它直接判断"用户是否改过色"）。
@@ -2047,6 +2058,15 @@ window.App = {
         if ($('cbCanvasBgTexture')) cbg.texture = $('cbCanvasBgTexture').value;
         if ($('slCanvasBgOpacity')) cbg.opacity = parseInt($('slCanvasBgOpacity').value, 10);
         if ($('slCanvasBgScale')) cbg.scale = parseInt($('slCanvasBgScale').value, 10);
+        // 机型卡：画布底纸一旦生效，背景模糊就让位并关掉开关（同一块背景二选一，三个版式通用）
+        const devMark = this.template.device || {};
+        const cbgOn = !!String(this.template.canvasColor || '').trim()
+            || cbg.mode === 'texture' || cbg.mode === 'image';
+        if (devMark.id && cbgOn && this.template.deviceBgOn !== false) {
+            this.template.deviceBgOn = false;
+        }
+        // 底纸一改，机型面板里的背景模糊开关状态要跟着更新（有底纸时显示已关闭）
+        if (typeof this.syncDeviceBgBlur === 'function' && devMark.id) this.syncDeviceBgBlur();
         this.template.canvasSync = $('cbCanvasSync') ? ($('cbCanvasSync').checked ? 1 : 0) : (this.template.canvasSync || 0);
         this.template.liquidGlassDate = $('chkGlassDate') ? ($('chkGlassDate').checked ? 1 : 0) : (this.template.liquidGlassDate !== 0 ? 1 : 0);
         const gm = $('slGlobalMargin') ? parseInt($('slGlobalMargin').value, 10) / 100 : 1;
@@ -4261,13 +4281,21 @@ window.App = {
         bindBtn('btnCanvasBgImage', () => this.uploadCanvasBgImage());
         bindBtn('btnCanvasBgClear', () => this.clearCanvasBg());
         bindBtn('btnCanvasColorDefault', () => this.resetCanvasColor());
-        // 画布颜色：取色器直接改，色板点击改；两者都立刻重绘
+        // 画布底色：取色器直接改，色板点击改；两者都立刻重绘。
+        // syncModelFromUI 以 _canvasColor 为准（空串 = 不接管，回到机型自带米色纸底），
+        // 所以取色器必须先把值写进 _canvasColor，只更新标签/色板的话模板颜色永远不会变。
         const cpC = $('cpCanvasColor');
         if (cpC) {
             cpC.addEventListener('input', () => {
+                this._canvasColor = cpC.value || '';
                 if ($('lblCanvasColor')) $('lblCanvasColor').textContent = cpC.value.toUpperCase();
                 this._syncCanvasColorSwatches();
                 this.onSettingChanged();
+            });
+            // 取色器关闭/确认时压一次撤销栈（拖动过程中只实时重绘，不逐帧压栈）
+            cpC.addEventListener('change', () => {
+                this._canvasColor = cpC.value || '';
+                this.onSettingCommit();
             });
         }
         this._renderCanvasColorSwatches();

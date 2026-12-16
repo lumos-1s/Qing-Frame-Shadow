@@ -306,9 +306,53 @@
         return { id: best.id, name: str(best.name) || best.id, score: bestScore, ambiguous: tied };
     }
 
+    // ── 机型卡「背景模糊」滑块 ──
+    // 上下拼 / 左右拼的背景照片层原本写死 blur:0.02 / 0.08 / 0.07（画布高比例）。
+    // UI 0-100 = 预设模糊强度的百分比：100 = 原样（倍率 1，最糊，默认），0 = 完全清晰，
+    // 50 = 半倍糊。旧版（≤0.1.36）把 50 当终点（倍率 = min(v,50)/50），那个观感就是现在
+    // 的 100，所以模板字段 deviceBgBlur 需要按 min(v,50)*2 换算一次，并写入
+    // deviceBgBlurV=2 标记，避免旧的 50（原样）被新刻度误读成半倍糊。
+    const DEVICE_BG_BLUR_DEFAULT = 100;
+    const DEVICE_BG_BLUR_VERSION = 2;
+    function deviceBgBlurClamp(v) {
+        const n = Number(v);
+        if (v == null || v === '' || !isFinite(n)) return DEVICE_BG_BLUR_DEFAULT;
+        return Math.max(0, Math.min(100, n));
+    }
+    // 旧刻度 → 新刻度。幂等：带标记的模板原样返回 false，不会再翻倍。
+    function migrateDeviceBgBlur(t) {
+        if (!t || typeof t !== 'object' || t.deviceBgBlurV === DEVICE_BG_BLUR_VERSION) return false;
+        const raw = t.deviceBgBlur;
+        const n = Number(raw);
+        t.deviceBgBlurV = DEVICE_BG_BLUR_VERSION;
+        if (raw == null || raw === '' || !isFinite(n)) {
+            delete t.deviceBgBlur;
+            return true;
+        }
+        // 旧版 50 以上都被封顶在原样，统一折算成新版 100。
+        t.deviceBgBlur = Math.round(Math.max(0, Math.min(50, n)) * 2);
+        return true;
+    }
+    function deviceBgBlurOf(t) {
+        if (t && typeof t === 'object') migrateDeviceBgBlur(t);
+        return deviceBgBlurClamp(t && t.deviceBgBlur);
+    }
+    function deviceBgBlurScale(t) { return deviceBgBlurOf(t) / 100; }
+    // 写新值：先迁移掉旧字段（打标记），再按新刻度写入模板。
+    function setDeviceBgBlur(t, v) {
+        if (!t || typeof t !== 'object') return DEVICE_BG_BLUR_DEFAULT;
+        migrateDeviceBgBlur(t);
+        const n = deviceBgBlurClamp(v);
+        if (v == null || v === '' || !isFinite(Number(v))) delete t.deviceBgBlur;
+        else t.deviceBgBlur = n;
+        return n;
+    }
+
     return {
         inferDeviceMeta, cleanName, findBrand, guessBrand, tidyModel,
         inferCategory, normalizeAliases, normalizeDevice, mergeDeviceMeta,
-        matchDeviceByExif, BRANDS, MODEL_HINTS, CATEGORIES, CATEGORY_HINTS, FALLBACK_NAME
+        matchDeviceByExif, BRANDS, MODEL_HINTS, CATEGORIES, CATEGORY_HINTS, FALLBACK_NAME,
+        DEVICE_BG_BLUR_DEFAULT, DEVICE_BG_BLUR_VERSION,
+        migrateDeviceBgBlur, deviceBgBlurOf, deviceBgBlurScale, setDeviceBgBlur
     };
 });

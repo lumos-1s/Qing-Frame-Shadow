@@ -684,6 +684,19 @@ try {
     check(sub.indexOf('id="dlStack"') >= 0 && sub.indexOf('id="dfX"') >= 0,
         '⑦ 版式与取景滑块搬到右栏');
     check(sub.indexOf('id="dlSide"') >= 0, '⑦ 第三种版式「左右拼」有独立按钮');
+    // 画布底纸（底色/纸面/纸纹/底图）只对经典机型卡有意义，挪到机型子页、版式按钮（经典）下方
+    check(sub.indexOf('id="grpCanvasBg"') > sub.indexOf('id="dlClassic"'),
+        '⑦ 画布底纸在机型子页的版式按钮下方');
+    const basicSub = html.slice(html.indexOf('id="canvasSubBasic"'), html.indexOf('id="panel-border"'));
+    check(basicSub.indexOf('id="grpCanvasBg"') < 0, '⑦ 画布与照片子页不再放画布底纸');
+    // 机型卡片自带固定画幅（经典 2:3 / 上下拼 4:5 / 左右拼 1:1）；画布比例下拉必须能回显这些值，
+    // 且提交时不能用空选中值覆盖模板画幅，否则随便改个底色画布比例都会跳回照片比例。
+    const ratioSel = html.slice(html.indexOf('id="cbCanvasRatio"'), html.indexOf('</select>', html.indexOf('id="cbCanvasRatio"')));
+    check(ratioSel.indexOf('value="2:3"') >= 0 && ratioSel.indexOf('value="4:5"') >= 0 && ratioSel.indexOf('value="1:1"') >= 0,
+        '⑦ 画布比例下拉包含机型固定画幅 2:3 / 4:5 / 1:1');
+    const appJs = read('src/renderer/js/app.js');
+    check(/if \(ratioSel\.value\) this\.template\.canvasRatio = ratioSel\.value/.test(appJs),
+        '⑦ 提交设置时不拿空下拉值覆盖模板画幅');
     check(sub.indexOf('id="btnReframeDevice"') >= 0 && sub.indexOf('id="btnDeviceDelete"') >= 0,
         '⑦ 重框/删除在右栏');
     check(html.indexOf('id="deviceMenu"') >= 0, '⑦ 卡片管理收进右键菜单');
@@ -1310,7 +1323,7 @@ try {
             const im = (t.layers || []).filter((l) => l && l.type === 'image')[0] || {};
             return String(im.src || '');
         });
-        check(srcs.every((s) => s === 'assets/devices/nikon-d7000-body.png'),
+        check(srcs.every((s) => s === 'assets/devices/nikon-d7000.png'),
             '⑮ 三台共用同一份机身素材', srcs.join(' | '));
         // 屏幕槽必须逐字相同：槽和洞不同源，换型号就会露出黑边
         const slots = docs.map((t) => {
@@ -1349,7 +1362,7 @@ try {
         schema.inferCategory('NIKON D850'));
 
     // 素材：共享底图必须存在，而且屏幕是挖空的（否则换照片也看不到）
-    const bodyPng = path.join(ROOT, 'src', 'renderer', 'assets', 'devices', 'nikon-d7000-body.png');
+    const bodyPng = path.join(ROOT, 'src', 'renderer', 'assets', 'devices', 'nikon-d7000.png');
     check(fs.existsSync(bodyPng), '⑮ 共享机身素材已落盘');
     if (fs.existsSync(bodyPng)) {
         const hole = pngHoleBox(bodyPng);
@@ -1648,8 +1661,9 @@ try {
     check(/skipPaper = isDeviceCard && cardBgMode === 'blur'/.test(engSrc)
         && /if \(!skipPaper\) drawCanvasBackground/.test(engSrc),
         '⑱ 机型卡拒绝已下线的 blur 画布底，其余底照常');
-    check(/const skipBase = canvasBgActive\(template\) && !skipPaper/.test(engSrc),
-        '⑱ 机型卡自己的纸底图层不被画布底顶掉');
+    check(/const skipBase = \(canvasBgActive\(template\) \|\| classicBgOn\) && !skipPaper/.test(engSrc)
+        && /const skipBgPhotos = isDeviceCard && \(canvasPaperOn \|\| mergeBgOff\)/.test(engSrc),
+        '⑱ 机型卡自己的纸底图层不被画布底顶掉（拼图版由底纸或关闭背景模糊顶掉虚化底照片）');
 
     check(panel.indexOf('_resetDeviceCanvasBase()') >= 0, '⑱ 套用机型时把画布底归零');
     check(/t\.canvasBg = \{ mode: 'solid'/.test(panel) && /t\.canvasColor = ''/.test(panel),
@@ -1844,6 +1858,71 @@ try {
 } catch (e) {
     if (e && e.__skipDevice) skipSection(e.__skipDevice);
     else throw e;
+}
+
+// ㉑ 经典卡机身不许顶穿标题线 / 压住参数行。
+// 事故（2026-12-16）：1DX 素材接近正方形（2434×2534），机身层按固定占宽算高到 .5575，
+// 顶 .215 < 标题线 .228、底 .773 贴着参数行 .783，参数深绿字压在黑机身上看不清。
+// 上下拼 / 左右拼有 bodyMaxH 保护，经典卡漏了——这里对全库做一道边界防线。
+// 异形机（Luna / GO3S / Pocket）参数行下移到 .85~.93、机身撑满中段是配套设计，
+// 按各自机型的 line.y1 / spec.y 判定，不写死 .228/.783，就不会误伤它们。
+{
+    const GAP_TOP = 0.006, GAP_BOT = 0.010;
+    let over = [], n = 0;
+    for (const f of fs.readdirSync(DEVICES).filter((x) => /\.json$/.test(x))) {
+        let t;
+        try { t = JSON.parse(fs.readFileSync(path.join(DEVICES, f), 'utf8')); } catch (_) { continue; }
+        const img = (t.layers || []).find((l) => l && l.type === 'image');
+        const line = (t.layers || []).find((l) => l && l.type === 'line');
+        const spec = (t.layers || []).find((l) => l && l.bind === 'exif.spec');
+        if (!img || !line || !spec) continue; // 派生模板 / 自建卡没有这条参数行，跳过
+        n++;
+        const top = Number(img.y), bot = Number(img.y) + Number(img.h);
+        const topLine = Number(line.y1), specY = Number(spec.y);
+        if (![top, bot, topLine, specY].every(Number.isFinite)) continue;
+        if (top < topLine + GAP_TOP || bot > specY - GAP_BOT) {
+            over.push(f.replace('.json', '') + '(' + top.toFixed(3) + '~' + bot.toFixed(3)
+                + ' vs ' + topLine + '/' + specY + ')');
+        }
+    }
+    check(over.length === 0, '㉑ 经典卡机身不顶标题 / 不压参数行（' + n + ' 台）', over.join(' '));
+
+    // 1DX 专项：修复后槽物理比仍守 3:2（洞与 photo 槽同比缩放，没被拉变形）
+    const dx = readDev('canon-eos-1dx');
+    const di = dx.layers.find((l) => l.type === 'image');
+    const dp = dx.layers.find((l) => l.type === 'photo');
+    const ratio = dp.w / (dp.h * 1.5);
+    check(Math.abs(ratio - 1.6056) < 0.01, '㉑ 1DX 修复后槽物理比不变', ratio.toFixed(4));
+    check(di.y >= 0.228 + 0.006 && di.y + di.h <= 0.783 - 0.006,
+        '㉑ 1DX 机身落在标题线与参数行之间',
+        (di.y.toFixed(3) + '~' + (di.y + di.h).toFixed(3)));
+}
+
+// ── ㉒ 左栏机型页签：筛选收进按钮、工具行合并、EXIF 推荐紧凑条；右栏机型面板压平 ──
+{
+    const html = read('src/renderer/index.html');
+    const css = read('src/renderer/css/style.css');
+    const panel = read('src/renderer/js/app-device-panel.js');
+    check(html.indexOf('id="btnDeviceFilter"') >= 0 && html.indexOf('id="deviceFilterBadge"') >= 0
+        && /aria-controls="deviceFilterPanel"/.test(html), '㉒ 搜索框右侧有带角标的筛选按钮');
+    const panelTag = (html.match(/<div id="deviceFilterPanel"[^>]*>/) || [''])[0];
+    const panelBlock = (html.match(/<div id="deviceFilterPanel"[^>]*>([\s\S]*?)<div class="device-side-actions">/) || [])[1] || '';
+    check(/\bhidden\b/.test(panelTag) && panelBlock.indexOf('id="deviceBrands"') >= 0
+        && panelBlock.indexOf('id="deviceCategories"') >= 0,
+        '㉒ 品牌/画幅筛选默认收起在面板里');
+    check(/<div class="device-side-actions">[\s\S]*?id="btnAddDevice"[\s\S]*?id="cbDeviceAutoExif"[\s\S]*?id="deviceCount"[\s\S]*?<\/div>/.test(html),
+        '㉒ 添加机型、自动套用与款数合并在同一行');
+    check(panel.indexOf('_syncDeviceFilterBadge') >= 0 && panel.indexOf("this.$('btnDeviceFilter')") >= 0,
+        '㉒ 筛选按钮与角标已接线');
+    check(/\.device-filter-panel\s*\{[^}]*\}/.test(css) && /\.device-filter-badge\s*\{[^}]*\}/.test(css),
+        '㉒ 筛选面板与角标样式存在');
+    const blurRule = (css.match(/#rowDeviceBgBlur\s*\{[^}]*\}/) || [''])[0];
+    check(/grid-template-areas:\s*"lbl val unit tgl"\s*"rng rng rng rng"/.test(blurRule),
+        '㉒ 背景模糊滑块行：标签数值与经典版开关同上行，滑块独占下一行');
+    check(/#canvasSubDevice \.device-focus\s*\{[^}]*background:\s*transparent/.test(css),
+        '㉒ 照片取景区去掉外框卡片');
+    check(/#canvasSubDevice \.photo-meta\s*\{[^}]*background:\s*transparent/.test(css),
+        '㉒ 当前机型头部去掉输入框感');
 }
 
 console.log('─'.repeat(72));

@@ -85,8 +85,8 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
         // 右半：一张模糊纸 + 一张完整照片（顺序不能反，否则纸会盖住照片）
         const right = t.layers.filter((l) => l && l.type === 'photo' && (l.x || 0) >= 0.49);
         if (right.length !== 2) { bad = d.id + ' 右半层数不对'; break; }
-        if (!(right[0].role === 'bg' && right[0].fit === 'cover' && right[0].blur > 0)) {
-            bad = d.id + ' 右半没有模糊纸'; break;
+        if (!(right[0].role === 'bg' && right[0].fit === 'auto' && right[0].zoom === 1 && right[0].blur > 0)) {
+            bad = d.id + ' 右半模糊纸没有按比例自适应'; break;
         }
         if (right[1].fit !== 'contain') { bad = d.id + ' 右半照片不是完整显示'; break; }
         const body = seenBox(img);
@@ -709,10 +709,125 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
             const panelSrc = fs.readFileSync(path.join(ROOT, 'src/renderer/js/app-device-panel.js'), 'utf8');
             check(/rotateDevicePhoto\(idx, dir\)/.test(panelSrc) && /syncDeviceSpin\(\)/.test(panelSrc),
                 '⑯ 面板实现独立旋转与角度回显');
+
+            // ⑱ 拼图版背景底纸改为整张显示，旧工程打开时也会规范化
+            const oldBg = {
+                device: { id: 'canon-eos-r50', variant: 'side' },
+                layers: [
+                    { type: 'photo', role: 'bg', fit: 'cover', zoom: 1.6, blur: 0.08 },
+                    { type: 'photo', x: 0.6, w: 0.35, h: 1 }
+                ]
+            };
+            check(App._normalizeDeviceBgFit.call({ template: oldBg }) === true, '⑱ 旧 cover 背景能被识别并改写');
+            check(oldBg.layers[0].fit === 'auto' && oldBg.layers[0].zoom === 1, '⑱ 背景改为自适应且不放大');
+            check(oldBg.layers[0].blur === 0.08 && oldBg.layers[1].fit === undefined, '⑱ 模糊值与前景照片不受影响');
+            check(App._normalizeDeviceBgFit.call({ template: oldBg }) === false, '⑱ 规范化幂等');
+
+            const ms = fs.readFileSync(path.join(ROOT, 'mobile/www/js/mobile.js'), 'utf8');
+            check(/function normalizeDeviceBgFit\(tpl\)/.test(ms)
+                && /normalizeDeviceBgFit\(state\.template\);/.test(ms),
+                '⑱ 手机端加载模板时同样规范化背景');
+
+            // ⑲ 背景 auto：放得下整张显示，放不下就裁切铺满
+            const autoSlot = { type: 'photo', role: 'bg', fit: 'auto', x: 0, y: 0, w: 1, h: 1 };
+            check(A.resolvePhotoFit({ fit: 'auto' }, 2000, 3000, 1000, 1500) === 'contain',
+                '⑲ 竖图进竖槽 → 完整显示');
+            check(A.resolvePhotoFit({ fit: 'auto' }, 3000, 2000, 1000, 1500) === 'cover',
+                '⑲ 横图进竖槽 → 裁切铺满');
+            check(A.resolvePhotoFit({ fit: 'auto' }, 2000, 2000, 1000, 1500) === 'contain',
+                '⑲ 方图留白未超阈值 → 完整显示');
+            check(A.resolvePhotoFit({ fit: 'auto' }, 3000, 2000, 500, 1500) === 'cover',
+                '⑲ 横图进窄条 → 裁切铺满');
+            check(A.resolvePhotoFit({ fit: 'contain' }, 3000, 2000, 1000, 1500) === 'contain',
+                '⑲ 显式 contain 不受自动判定影响');
+            const cvFit = makeCtx();
+            A.drawPhoto(cvFit, { naturalWidth: 2000, naturalHeight: 3000 }, 1000, 1500, A.photoSlot(autoSlot));
+            check(cvFit.calls.filter((c) => c[0] === 'drawImage').length === 2,
+                '⑲ 完整显示的背景先铺同图延展再叠整图');
+            const cvCover = makeCtx();
+            A.drawPhoto(cvCover, { naturalWidth: 3000, naturalHeight: 2000 }, 1000, 1500, A.photoSlot(autoSlot));
+            check(cvCover.calls.filter((c) => c[0] === 'drawImage').length === 1,
+                '⑲ 裁切铺满的背景只画一层');
+
+            // ⑳ 上下拼：上半背景与下半前景同一张照片、同一几何、都铺满不留白
+            const basis = L.STACK_BASIS;
+            check(Array.isArray(basis) && basis[0] === 8 && basis[1] === 5, '⑳ 导出上下拼槽位基准 8:5（下半横条像素比）');
+            const st = L.buildStackTemplate(devices[0].template, devices[0].size, devices[0]);
+            const stBg = st.layers.find((l) => l && l.type === 'photo' && l.role === 'bg');
+            const stLow = st.layers.filter((l) => l && l.type === 'photo' && !l.role).pop();
+            check(stBg && stLow && stBg.fit === 'cover' && stLow.fit === 'cover',
+                '⑳ 上下拼两处都铺满（cover），不留纸边');
+            check(stBg && stLow && stBg.x === stLow.x && stBg.w === stLow.w && stBg.h === stLow.h
+                && stBg.y === 0 && Math.abs(stLow.y - 0.5) < 1e-6,
+                '⑳ 背景与下半前景几何一致（只差 y 半区）');
+            // 真正的绘制：同一张图在两处 drawImage 的目标宽高必须一样，且要铺满槽位（无白边）
+            const cvUp = makeCtx(), cvLow = makeCtx();
+            for (const img of [{ naturalWidth: 3000, naturalHeight: 2000 }, { naturalWidth: 2000, naturalHeight: 3000 }]) {
+                const a = makeCtx(), b = makeCtx();
+                A.drawPhoto(a, img, 1000, 1250, A.photoSlot(stBg));
+                A.drawPhoto(b, img, 1000, 1250, A.photoSlot(stLow));
+                const da = a.calls.filter((c) => c[0] === 'drawImage').pop();
+                const db = b.calls.filter((c) => c[0] === 'drawImage').pop();
+                check(da && db && Math.abs(da[3] - db[3]) < 0.01 && Math.abs(da[4] - db[4]) < 0.01
+                    && da[3] >= 1000 - 0.01 && da[4] >= 625 - 0.01,
+                    `⑳ ${img.naturalWidth}×${img.naturalHeight} 上下绘制一致且铺满槽位`, JSON.stringify([da, db]));
+            }
+            // 旧工程：背景 cover + 下半前景 cover → 统一保持 cover
+            const oldStack = {
+                device: { id: 'canon-eos-r50', variant: 'stack' },
+                layers: [
+                    { type: 'photo', role: 'bg', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1.3, blur: 0.02 },
+                    { type: 'photo', x: 0, y: 0.5, w: 1, h: 0.5, fit: 'cover' }
+                ]
+            };
+            check(App._normalizeDeviceBgFit.call({ template: oldStack }) === true, '⑳ 旧上下拼能被识别并改写');
+            check(oldStack.layers[0].fit === 'cover' && oldStack.layers[1].fit === 'cover'
+                && oldStack.layers[0].h === 0.5 && oldStack.layers[0].zoom === 1,
+                '⑳ 旧工程两处改为同一几何、同 cover');
+            check(App._normalizeDeviceBgFit.call({ template: oldStack }) === false, '⑳ 规范化幂等');
+            // 上一版 auto+basis 的工程也要切回 cover 并清理 fitBasis
+            const autoStack = {
+                device: { id: 'canon-eos-r50', variant: 'stack' },
+                layers: [
+                    { type: 'photo', role: 'bg', fit: 'auto', fitBasis: [8, 5], x: 0, y: 0, w: 1, h: 0.5 },
+                    { type: 'photo', x: 0, y: 0.5, w: 1, h: 0.5, fit: 'auto', fitBasis: [8, 5] }
+                ]
+            };
+            check(App._normalizeDeviceBgFit.call({ template: autoStack }) === true
+                && autoStack.layers[0].fit === 'cover' && autoStack.layers[1].fit === 'cover'
+                && !autoStack.layers[0].fitBasis && !autoStack.layers[1].fitBasis,
+                '⑳ auto 旧工程切回 cover 并清理 fitBasis');
+            const ms2 = fs.readFileSync(path.join(ROOT, 'mobile/www/js/mobile.js'), 'utf8');
+            check(/isStackBg \|\| isStackLow/.test(ms2) && /l\.fit = 'cover'/.test(ms2),
+                '⑳ 手机端同样规范化上下拼两处');
         }
     } finally {
         if (prevWindow === undefined) delete g.window; else g.window = prevWindow;
     }
+}
+
+// ⑰ 经典卡机身框：素材接近正方形时等比缩小，宽机原样不动。
+{
+    // 宽机（6D 素材 3070×2226）不触发上限，占宽仍是满 .8、中心仍 .494
+    const wide = L.classicBodyFrame(3070 / 2226, { width: 0.8, centerY: 0.494 });
+    near(wide.w, 0.8, 1e-4, '⑰ 宽机不收，占宽仍 .8');
+    near(wide.y + wide.h / 2, 0.494, 1e-4, '⑰ 宽机竖直中心仍 .494');
+
+    // 方机（1DX 素材 1212×1267）触顶：底不压参数行 .783、顶不穿标题线 .228
+    const sq = L.classicBodyFrame(1212 / 1267, { width: 0.8, centerY: 0.494 });
+    check(sq.y >= 0.228 + 0.01, '⑰ 方机顶不穿标题线', sq.y.toFixed(4));
+    check(sq.y + sq.h <= 0.783 - 0.01, '⑰ 方机底不压参数行', (sq.y + sq.h).toFixed(4));
+    near(sq.y + sq.h / 2, 0.494, 1e-4, '⑰ 方机缩小后中心不漂');
+
+    // 关键：等比缩小 = 宽高比守住素材比例，否则素材里的洞与 photo 槽会错位
+    const frameAspect = sq.w / (sq.h * 1.5); // 画布 2:3，物理比要等于素材 w/h
+    near(frameAspect, 1212 / 1267, 1e-3, '⑰ 等比缩小守住机身宽高比（洞槽不错位）');
+    check(sq.w < 0.8 && sq.h < (0.8 / (1212 / 1267) / 1.5) - 0.01,
+        '⑰ 方机宽高一起收，不是只压高度');
+
+    // 异形机传宽安全区时不被误收
+    const od = L.classicBodyFrame(1212 / 1267, { width: 0.4, centerY: 0.5, topLimit: 0.09, bottomLimit: 0.89 });
+    near(od.w, 0.4, 1e-4, '⑰ 异形机宽安全区下占宽不动');
 }
 
 console.log('\n' + (fails.length ? `FAILED ${fails.length} 项` : '全部通过'));

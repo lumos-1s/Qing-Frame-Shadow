@@ -529,6 +529,7 @@
     function applySnap(s) {
         const o = JSON.parse(s);
         state.template = o.t;
+        normalizeDeviceBgFit(state.template);
         A.template = state.template;
         state.preset = o.p ? ((window.QF_PRESETS || []).find((p) => p._fileName === o.p) || null) : null;
         // 只有快照里的照片仍是当前照片时才还原照片相关字段
@@ -845,6 +846,8 @@
         canvas.style.transformOrigin = 'center center';
         canvas.style.transform = `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})`;
         rememberView();
+        // 标尺贴着画布的显示框，缩放/平移后要重画刻度
+        if (A && typeof A.syncRulers === 'function') A.syncRulers();
         // 分屏对比覆盖层要跟着画布的缩放/平移一起动
         if (typeof window.__qfSyncCompareBox === 'function') window.__qfSyncCompareBox();
         // 溢出警示层贴着画布的视觉矩形，缩放/平移后要跟着重贴
@@ -1030,6 +1033,7 @@
         const splitOn = !!(splitBtn && splitBtn.classList.contains('active'));
         const splitable = state.tab !== 'crop' && state.tab !== 'puzzle';
         const gridable = state.tab !== 'puzzle';
+        const rulable = state.page === 'edit' && state.tab !== 'puzzle' && state.tab !== 'crop';
         const rows = [];
         if (splitable) {
             rows.push(`<button type="button" class="mine-row" data-hmenu="split">`
@@ -1043,6 +1047,11 @@
             rows.push(`<button type="button" class="mine-row" data-hmenu="grid">`
                 + `<span class="mine-ico">▦</span><span class="mine-label">构图参考线</span>`
                 + `<em>${gridOn ? '已开' : '关'}</em><span class="mine-arrow">›</span></button>`);
+        }
+        if (rulable) {
+            rows.push(`<button type="button" class="mine-row" data-hmenu="ruler">`
+                + `<span class="mine-ico">⌗</span><span class="mine-label">画布标尺</span>`
+                + `<em>${A.rulersEnabled ? '已开' : '关'}</em><span class="mine-arrow">›</span></button>`);
         }
         rows.push(`<button type="button" class="mine-row" data-hmenu="reset">`
             + `<span class="mine-ico">⟲</span><span class="mine-label">复位预览</span>`
@@ -1061,6 +1070,8 @@
             } else if (k === 'grid') {
                 const gb = document.getElementById('btnGrid');
                 if (gb && !gb.hidden) gb.click();
+            } else if (k === 'ruler') {
+                if (A && typeof A.toggleRulers === 'function') A.toggleRulers();
             } else if (k === 'reset') {
                 resetView();
             } else if (k === 'style') {
@@ -1247,12 +1258,22 @@
         const has = !!state.image;
         stageEmpty.hidden = has;
         placeGrid();
+        syncRulerContext();
         if (!has) {
             const b = stageEmpty.querySelector('b');
             const s = stageEmpty.querySelector('span');
             if (b) b.textContent = '先导入一张照片';
             if (s) s.textContent = '点下方照片条的 ＋ 选图';
         }
+    }
+
+    // 标尺只在编辑页的正常预览里出现：拼图和切图有自己的取景框，量四边会误导。
+    // 开关意图由 app-rulers.js 记住，这里只告诉它「此刻能不能显示」。
+    function syncRulerContext() {
+        if (!A || typeof A.setRulerAvailable !== 'function') return;
+        const ok = state.page === 'edit' && !!state.image
+            && state.tab !== 'puzzle' && state.tab !== 'crop';
+        A.setRulerAvailable(ok);
     }
 
     const renderStubs = {
@@ -1338,6 +1359,8 @@
         if (!opts && window.QfsClip && window.QfsClip.isOn && window.QfsClip.isOn()) {
             try { window.QfsClip.refresh(state.image); } catch (_) {}
         }
+        // 画布尺寸/内容变了，标尺的 backing store 与刻度要跟着重画
+        if (!opts && typeof A.syncRulers === 'function') A.syncRulers();
     }
 
     // 画布上直接点选 / 拖动元素：坐标口径跟引擎一致
@@ -2383,6 +2406,7 @@
         const prevT = state.template;
         state.preset = p;
         state.template = clone(p);
+        normalizeDeviceBgFit(state.template);
         state.template.templateName = p.templateName || p._fileName || '';
         // 恢复默认时不继承上一份模板的任何值，完全按预设原样来
         const carry = !(opts && opts.reset);
@@ -5509,6 +5533,41 @@
         }
         return null;
     }
+    // 老工程的背景底纸写死 cover/放大或 contain/整张，统一改为按比例自适应；
+    // 上下拼的上半背景与下半前景要几何一致、同一基准，否则同一张照片一个裁一个完整。
+    function normalizeDeviceBgFit(tpl) {
+        const layers = tpl && (tpl.layers || tpl.aiLayers);
+        if (!Array.isArray(layers)) return false;
+        let changed = false;
+        for (const l of layers) {
+            if (!l || l.type !== 'photo') continue;
+            const isBg = String(l.role || '').toLowerCase() === 'bg';
+            const fullW = Math.abs((Number(l.w) || 0) - 1) < 1e-6;
+            const isStackBg = isBg && l.x === 0 && fullW;
+            const isStackLow = !isBg && l.x === 0 && fullW
+                && l.y >= 0.45 && l.y <= 0.55 && l.h >= 0.4 && l.h <= 0.6;
+            if (isStackBg || isStackLow) {
+                if (l.fit !== 'cover') { l.fit = 'cover'; changed = true; }
+                if (l.fitBasis) { delete l.fitBasis; changed = true; }
+            } else if (isBg) {
+                if (l.fit !== 'auto') { l.fit = 'auto'; changed = true; }
+            }
+            if (isBg && Number(l.zoom) !== 1) { l.zoom = 1; changed = true; }
+            if (isStackBg && Math.abs((Number(l.h) || 0) - 1) < 1e-6) {
+                l.h = 0.5; changed = true;
+            }
+        }
+        return changed;
+    }
+    // 拼图版式里铺满的虚化底；经典版的米色纸底没有这一层
+    function deviceBgPhotoLayer(tpl) {
+        const layers = tpl && (tpl.layers || tpl.aiLayers);
+        if (!Array.isArray(layers)) return null;
+        for (const l of layers) {
+            if (l && l.type === 'photo' && String(l.role || '').toLowerCase() === 'bg') return l;
+        }
+        return null;
+    }
     function deviceExifYearMonth(v) {
         const m = String(v || '').trim().match(/^(\d{4})[:\-./](\d{1,2})/);
         return m ? m[1] + '.' + String(m[2]).padStart(2, '0') : '';
@@ -5628,6 +5687,18 @@
                     <button type="button" ${chip(style === 'split', false, 'data-device-stack="split"')}>上下居中</button>
                     <button type="button" ${chip(style === 'aside', !cur.stackTemplateAside, 'data-device-stack="aside"')}>左机右文</button>
                 </div>` : ''}
+                ${(() => {
+                    const S = window.QfsDeviceSchema;
+                    const v = S && typeof S.deviceBgBlurOf === 'function' ? S.deviceBgBlurOf(t) : 100;
+                    const classic = layout === 'classic';
+                    const paperOn = !!String(t.canvasColor || '').trim()
+                        || !!(t.canvasBg && (t.canvasBg.mode === 'texture' || t.canvasBg.mode === 'image'));
+                    const on = (classic ? t.deviceBgOn === true : t.deviceBgOn !== false) && !paperOn;
+                    return `<p class="device-label">相机背景模糊</p>
+                <div class="device-chip-row"><button type="button" class="chip${on ? ' active' : ''}" id="btnDeviceBgOn" data-device-bg-toggle aria-pressed="${on ? 'true' : 'false'}">${on ? '已开启' : '已关闭'}</button></div>
+                <div class="ctl-row"><input type="range" id="deviceBgBlur" data-reset="100" min="0" max="100" step="5" value="${v}" aria-label="相机背景模糊"><output id="outDeviceBgBlur">${v}%</output></div>
+                <p class="panel-note">100% = 预设原样（最糊，默认），往下拖逐渐清晰至 0% 全清。与画布底纸二选一：有底纸时背景模糊失效，开启背景模糊会清除底纸。</p>`;
+                })()}
                 ${layout !== 'classic' ? `<p class="device-label">文案行</p>
                 <div class="device-chip-row">${((window.QfsDeviceLayouts && window.QfsDeviceLayouts.ROW_KEYS) || [])
                     .map((k) => `<button type="button" class="chip${rows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${DEVICE_ROW_LABEL[k] || k}</button>`).join('')}</div>
@@ -5712,6 +5783,16 @@
         if (sameDevice) {
             if (typeof prevT.canvasColor === 'string') next.canvasColor = prevT.canvasColor;
             if (prevT.canvasBg) next.canvasBg = clone(prevT.canvasBg);
+            // 背景模糊跟着这台机器走：换版式不清零，换机型才回到默认 100；先换算旧刻度
+            const blurS = window.QfsDeviceSchema;
+            if (blurS && typeof blurS.migrateDeviceBgBlur === 'function') blurS.migrateDeviceBgBlur(prevT);
+            if (typeof prevT.deviceBgBlur === 'number') {
+                next.deviceBgBlur = prevT.deviceBgBlur;
+                next.deviceBgBlurV = (blurS && blurS.DEVICE_BG_BLUR_VERSION) || 2;
+            }
+            // 经典版开关随版式带着走；老工程拼图版没写这个字段时按「开着」继承
+            next.deviceBgOn = typeof prevT.deviceBgOn === 'boolean'
+                ? prevT.deviceBgOn : deviceLayoutOf(prevT) !== 'classic';
             const from = devicePhotoLayer(prevT);
             const to = devicePhotoLayer(next);
             if (from && to) {
@@ -5722,6 +5803,8 @@
         } else {
             next.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
             next.canvasColor = '';
+            // 经典版默认米色纸（背景模糊关）；拼图版自带虚化底默认开
+            next.deviceBgOn = nextLayout !== 'classic';
         }
         const layers = next.layers || next.aiLayers || [];
         const base = Array.isArray(layers) ? layers.find((l) => l && l.type === 'rect'
@@ -6109,6 +6192,7 @@
         state.tab = name || state.tab;
         // 离开调色页就收起白平衡吸管，避免切回来时还停在「点一下取色」状态
         if (state.tab !== 'grade' && state.wbPick) state.wbPick = false;
+        syncRulerContext();
         scheduleDraftSave();
         if (state.tab === 'puzzle') clampActiveSlot();
         // 切页签先把画布画回当前照片，否则从拼图切回风格/调色时会继续显示拼图，
@@ -6349,6 +6433,50 @@
         }
         const devClear = document.getElementById('btnDeviceClear');
         if (devClear) devClear.addEventListener('click', clearDevice);
+        const devBgOn = document.getElementById('btnDeviceBgOn');
+        if (devBgOn) devBgOn.addEventListener('click', () => {
+            if (!state.template) return;
+            const t = state.template;
+            const classic = deviceLayoutOf(t) === 'classic';
+            const paperOn = !!String(t.canvasColor || '').trim()
+                || !!(t.canvasBg && (t.canvasBg.mode === 'texture' || t.canvasBg.mode === 'image'));
+            const curOn = (classic ? t.deviceBgOn === true : t.deviceBgOn !== false) && !paperOn;
+            const want = !curOn;
+            if (want) {
+                // 有背景模糊时纸面失效：清掉底纸；有纸面时背景模糊失效：开关显示关闭
+                t.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+                t.canvasColor = '';
+                const S = window.QfsDeviceSchema;
+                if (S && typeof S.migrateDeviceBgBlur === 'function') S.migrateDeviceBgBlur(t);
+            }
+            t.deviceBgOn = want;
+            scheduleDraftSave();
+            render('edit');
+        });
+        const devBgBlur = document.getElementById('deviceBgBlur');
+        if (devBgBlur) devBgBlur.addEventListener('input', () => {
+            const n = Number(devBgBlur.value);
+            if (!isFinite(n) || !state.template) return;
+            const classic = deviceLayoutOf(state.template) === 'classic';
+            if (!classic && !deviceBgPhotoLayer(state.template)) return;
+            const v = Math.max(0, Math.min(100, Math.round(n / 5) * 5));
+            const S = window.QfsDeviceSchema;
+            state.template.deviceBgOn = true;
+            // 拖滑块自动开启背景模糊，同时清掉会让其失效的画布底纸
+            state.template.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+            state.template.canvasColor = '';
+            if (S && typeof S.setDeviceBgBlur === 'function') S.setDeviceBgBlur(state.template, v);
+            else {
+                state.template.deviceBgBlur = v;
+                state.template.deviceBgBlurV = 2;
+            }
+            const tg = document.getElementById('btnDeviceBgOn');
+            if (tg) { tg.textContent = '已开启'; tg.classList.add('active'); tg.setAttribute('aria-pressed', 'true'); }
+            const out = document.getElementById('outDeviceBgBlur');
+            if (out) out.textContent = v + '%';
+            renderPreviewSoon();
+            scheduleDraftSave();
+        });
         // 本机 Logo 池：批量导入只入池；点缩略图加到画面，长按删除。
         const batchLogoBtn = document.getElementById('btnBatchLogo');
         if (batchLogoBtn) batchLogoBtn.addEventListener('click', importLogoBatch);
@@ -6808,7 +6936,11 @@
             state.image = imgs[Math.min(Math.max(0, Number(d.current) || 0), imgs.length - 1)];
             restoreView(state.image);
             Object.assign(A, { image: state.image, images: state.images });
-            if (d.template) { state.template = d.template; A.template = state.template; }
+            if (d.template) {
+                state.template = d.template;
+                normalizeDeviceBgFit(state.template);
+                A.template = state.template;
+            }
             state.preset = (d.presetFile && (window.QF_PRESETS || []).find((p) => p._fileName === d.presetFile)) || null;
             if (d.puzzle) state.puzzle = Object.assign(state.puzzle, d.puzzle);
             if (d.crop) {
@@ -6861,6 +6993,7 @@
         if (page !== 'edit' && cropEdit) closeCropEdit(true);
         state.page = page;
         appEl.dataset.page = page;
+        syncRulerContext();
         if (page !== 'edit') closeLayerDrawer();
         updateLayerFab();
         pageHome.hidden = page !== 'home';
@@ -8302,6 +8435,8 @@
     showPage('home');
     // 测试和「我的」页可以查当前机型的照片上限
     A.photoCap = photoCap;
+    // 画布标尺：DOM 已就绪，先按本机保存的开关初始化；等照片/页签变化再决定可见性
+    if (typeof A.initRulers === 'function') A.initRulers();
     // ACR 色表：app-acr.js 加载时已在后台解码；就绪后把当前图按真实表重烘一次。
     // 不用桌面的 App.ensureAcrTables()：它会在空闲时烘全分辨率（手机 24MP 原图太贵），
     // 这里只重烘 1600px 的 low 预览，全尺寸仍留给导出前 ensureFullGrade 懒烘。

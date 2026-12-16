@@ -56,11 +56,14 @@ powershell -ExecutionPolicy Bypass -File tools/build-mobile-apk.ps1
 ## 自建机型
 「编辑 › 机型 › 添加机型」选一张白底机身图，点屏幕任意三个角，自动抠底并挖空屏幕，存进本机机型库（`qfm_custom_devices`，同时镜像到 Capacitor Preferences）；长按自建卡片再点一下删除。模板里只保存稳定的 `qfmdev:<id>` 占位符，机身图在渲染时从 `assets` 解析，草稿、撤销和「我的风格」不会被大图撑爆。手机上只新建，不覆盖内置机型；重框屏幕仍留到桌面端。
 
+## 画布标尺
+「编辑 › ⋯ 更多工具 › 画布标尺」打开四周数值卡尺：坐标口径是成品图像像素，画布左上角为 0，缩放/平移时刻度跟着画布走。开启后画布四周让出标尺空间，标尺只画在屏幕覆盖层上，不参与渲染与导出。手机端默认关闭，开关记在 `qfm_rulers`；拼图和切图页自动让位，切回风格/版式/调色页恢复。
+
 ## 规则
 
 开发/验证/打包的权威顺序见 [`EXECUTION_INDEX.md`](./EXECUTION_INDEX.md)，改代码前先看它。
 
-1. `mobile/www/js/` 里的引擎文件**只能由同步脚本生成**，不要直接改；要改算法请改 `src/renderer/js/`，再跑 `npm run mobile:sync`。（例外：`js/boot.js`、`js/native.js`、`js/acr-data.js`、`js/device-add.js` 等手写运行时文件由手机端维护。）
+1. `mobile/www/js/` 里的引擎文件**只能由同步脚本生成**，不要直接改；要改算法请改 `src/renderer/js/`，再跑 `npm run mobile:sync`。（例外：`js/boot.js`、`js/native.js`、`js/acr-data.js`、`js/device-add.js`、`js/app-rulers.js` 等手写运行时文件由手机端维护。）
 2. 手机 UI 只写在 `mobile/www/css/mobile.css` 和 `mobile/www/js/mobile.js`，与桌面 `style.css` 分叉。
 3. 第一版不引入 AI / 纸刊 / 样式云同步；RAW 支持见根目录 `MOBILE_PLAN.md` 第 4.3 节。
 4. 选图后立即复制进沙盒 `CACHE/qfspick_*`（iOS 的 file input 是临时文件）；草稿 / 收藏 / 自建风格同时镜像到 Capacitor Preferences，退出前落盘。

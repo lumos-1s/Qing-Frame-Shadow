@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=green" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.37-orange?style=flat-square" alt="Version 0.1.37"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.38-orange?style=flat-square" alt="Version 0.1.38"></a>
   <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square" alt="Electron 45"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows 10/11">
 </p>
@@ -74,9 +74,9 @@
 <a id="download"></a>
 ## 下载 · Download
 
-**当前版本 v0.1.37** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+**当前版本 v0.1.38** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
 
-> **从 0.1.36 及更早版本升级**：首次升级仍需能连上 GitHub 检查更新，或手动下载 0.1.37 覆盖安装（数据全部保留）。0.1.37 起检查更新改用带 Ed25519 签名的更新清单，可从 Gitee、镜像与 GitHub 并发获取并先验签，不再要求本机直连 GitHub。
+> **从 0.1.36 及更早版本升级**：0.1.37 起已改用签名更新清单，从 0.1.37 升级可直接在应用内检查更新；更早版本首次升级仍需能连上 GitHub 检查更新，或手动下载 0.1.38 覆盖安装（数据全部保留）。0.1.37 起检查更新改用带 Ed25519 签名的更新清单，可从 Gitee、镜像与 GitHub 并发获取并先验签，不再要求本机直连 GitHub。
 
 > **从 0.1.33 升级**：0.1.33 的内置更新有三处已知缺陷（点「重试」弹红色「异步错误」并显示英文 `Please check update first`；镜像下完停在 100% 不出「立即重启」；GitHub 直连很慢），已在 0.1.35 修复；但旧版无法自己修自己，请**手动下载安装一次**并覆盖安装（数据全部保留）：
 > [Qingframe-Setup-0.1.35-x64.exe](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe)（约 126 MB）·
@@ -117,6 +117,15 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 
 <a id="whats-new"></a>
 ## 最近更新 · What's New
+
+### v0.1.38 · 2026-12-16
+
+- 机型库新增 Canon EOS 1D X、Canon EOS R6 Mark II，更新 Canon EOS 6D / 70D 机身素材并清理底部残影。
+- 机型卡片「经典」版可开启背景模糊，三个版式开关常驻；背景模糊滑块改为 0–100% 全程可调，100% 为原来最糊效果，往下逐渐变清晰；有背景模糊时底纸失效，有底纸时背景模糊失效。
+- 上下拼 / 左右拼也能使用画布底纸（底色、纸纹、整张底图），与背景模糊二选一；上下拼背景与下方照片显示同一完整画面，不再裁切不一致或露纸边。
+- 修改画布比例时相机、文字与屏幕照片保持原尺寸居中，画布只向外延展，不再拉伸相机。
+- 界面精修：字号下限与对比度、顶栏 / 侧栏层级、页签与焦点样式、窄窗与大字号适配；机型库左栏筛选收起、工具行合并、EXIF 推荐缩成一行。
+- 修复机型重框屏幕后保存提示「Cannot access 'edit' before initialization」的问题；修复经典版机身过大压住参数行、换底色无效或改变画布比例等问题。
 
 ### v0.1.37 · 2026-12-16
 

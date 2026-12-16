@@ -254,20 +254,42 @@
                     <div id="presetTree" class="preset-tree"></div>
                 </div>
                 <div id="sideDeviceBody" class="side-body" hidden>
-                    <div class="side-search">
-                        <input id="deviceSearch" type="text" placeholder="搜品牌或型号" aria-label="搜索机型" spellcheck="false" autocomplete="off" />
+                    <div class="side-search device-search">
+                        <div class="side-search-row">
+                            <input id="deviceSearch" type="text" placeholder="搜品牌或型号" aria-label="搜索机型" spellcheck="false" autocomplete="off" />
+                            <button id="btnDeviceFilter" class="side-search-action device-filter-btn" type="button" aria-expanded="false" aria-controls="deviceFilterPanel" title="按品牌或画幅筛选机型">
+                                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 3.2h11.6l-4.4 5.2v4.2l-2.8-1.1V8.4z"/></svg>
+                                <span>筛选</span>
+                                <span id="deviceFilterBadge" class="device-filter-badge" hidden></span>
+                            </button>
+                        </div>
                     </div>
-                    <div id="deviceBrands" class="device-brands"></div>
-                    <div id="deviceCategories" class="device-brands device-categories"></div>
+                    <!-- 品牌 / 画幅两道筛选收进这个面板：默认收起，只占搜索框右侧一个按钮，
+                         把原来的三行胶囊还给列表；展开后仍用原来的 #deviceBrands / #deviceCategories。 -->
+                    <div id="deviceFilterPanel" class="device-filter-panel" hidden>
+                        <div class="device-filter-row">
+                            <span class="dfr-label">品牌</span>
+                            <div id="deviceBrands" class="device-brands"></div>
+                        </div>
+                        <div class="device-filter-row">
+                            <span class="dfr-label">画幅</span>
+                            <div id="deviceCategories" class="device-brands device-categories"></div>
+                        </div>
+                    </div>
+                    <!-- 添加机型 + 自动套用 + 款数收成同一行：之前按钮行与开关行各占一行，
+                         每台机型的列表本来就挤，这两行合并后多出一行卡片的高度。 -->
                     <div class="device-side-actions">
-                        <button id="btnAddDevice" class="side-action primary" type="button" title="导入一张机身图，点三个角生成自己的机型">添加机型</button>
-                        <button id="btnRestoreDevices" class="side-action" type="button" hidden title="把删掉的内置机型恢复回来">恢复</button>
+                        <button id="btnAddDevice" class="side-action device-add-btn" type="button" title="导入一张机身图，点三个角生成自己的机型">
+                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 1.5v9M1.5 6h9"/></svg>
+                            <span>添加机型</span>
+                        </button>
+                        <button id="btnRestoreDevices" class="side-action device-restore-btn" type="button" hidden title="把删掉的内置机型恢复回来">恢复</button>
+                        <label class="device-auto-exif" title="导入或切图时，按照片 EXIF 里的相机厂商与型号自动套用对应机型；这张图已经套过机型时不会覆盖">
+                            <input type="checkbox" id="cbDeviceAutoExif" />
+                            <span>自动套用机型</span>
+                        </label>
                         <span id="deviceCount" class="tpl-count" hidden></span>
                     </div>
-                    <label class="device-auto-exif" title="导入或切图时，按照片 EXIF 里的相机厂商与型号自动套用对应机型；这张图已经套过机型时不会覆盖">
-                        <input type="checkbox" id="cbDeviceAutoExif" />
-                        <span>自动套用机型</span>
-                    </label>
                     <div id="deviceExifRec" class="device-exif-rec" hidden></div>
                     <div id="deviceList" class="device-grid"></div>
                     <div id="deviceEmpty" class="side-hint-text" hidden>还没有机型。点「添加机型」，给一张机身背视图，点三个角就行。</div>
@@ -433,6 +455,10 @@
                                         <option value="1:1">1:1</option>
                                         <option value="4:3">4:3</option>
                                         <option value="3:4">3:4</option>
+                                        <option value="3:2">3:2</option>
+                                        <option value="2:3">2:3</option>
+                                        <option value="5:4">5:4</option>
+                                        <option value="4:5">4:5</option>
                                         <option value="16:9">16:9</option>
                                         <option value="9:16">9:16</option>
                                         <option value="2.35:1">2.35:1</option>
@@ -465,51 +491,6 @@
                                         title="回到裁切 / 旋转之前的原图">还原原图</button>
                             </div>
 
-                            <!-- 画布底纸：机型卡片那张纸的底色 / 纸纹 / 底图。默认 hidden——只有套用机型后
-                                 app-device-panel.js 的 _syncDevicePanel 才把它放出来（普通照片没有这层纸）。
-                                 默认无底色 + 纯色 = 保持机型米色纸底不变；一旦改色或开底纹/底图，引擎跳过机型首层铺满 rect。
-                                 术语刻意避开「纹理」「强度」——那两个词属于「边框 → 填充」，两处同名正是用户搞混的根源。 -->
-                            <div class="param-group" id="grpCanvasBg" hidden>
-                                <div class="pg-title collapsible">画布底纸</div>
-                                <div class="hint-box">机型卡片这张「纸」：底色、纸纹、底图。照片和机身都盖在它上面；点「清除底纸」回到机身自带的米色纸。</div>
-                                <div class="param-row">
-                                    <label>底色</label>
-                                    <input type="color" id="cpCanvasColor" class="ctl-cl" value="#ffffff" title="整张画布的底色；点「默认」回到机型自带的米色纸" />
-                                    <span class="pval" id="lblCanvasColor"></span>
-                                    <button type="button" class="mini-btn chk-default-btn" id="btnCanvasColorDefault" title="回到机型自带的米色纸底">默认</button>
-                                </div>
-                                <div class="canvas-swatches" id="canvasColorSwatches" role="group" aria-label="画布底色色板"></div>
-                                <div class="param-row">
-                                    <label>纸面</label>
-                                    <select id="cbCanvasBgMode" class="ctl-sel">
-                                        <option value="solid">纯色</option>
-                                        <option value="texture">纸纹</option>
-                                        <option value="image">整张底图</option>
-                                    </select>
-                                </div>
-                                <button class="mini-btn block" id="btnCanvasBgImage" type="button" style="display:none;"
-                                        title="上传一张图铺满整张画布当底（按 cover 裁切，不平铺）">上传底图</button>
-                                <div class="param-row" id="rowCanvasBgTexture" style="display:none;">
-                                    <label>纸纹</label>
-                                    <select id="cbCanvasBgTexture" class="ctl-sel"></select>
-                                </div>
-                                <div class="btn-row" id="rowCanvasBgTextureBtns" style="display:none;">
-                                    <button class="mini-btn" id="btnCanvasBgBuiltin" type="button">内置纸纹</button>
-                                    <button class="mini-btn" id="btnCanvasBgUpload" type="button">上传纸纹</button>
-                                </div>
-                                <div class="param-row" id="rowCanvasBgOpacity" style="display:none;">
-                                    <label id="lblCanvasBgOpacityLabel">纸纹浓淡</label>
-                                    <input type="range" id="slCanvasBgOpacity" class="ctl-rng" min="0" max="100" value="100" />
-                                    <span class="pval" id="lblCanvasBgOpacity"></span>
-                                </div>
-                                <div class="param-row" id="rowCanvasBgScale" style="display:none;">
-                                    <label>纸纹粗细</label>
-                                    <input type="range" id="slCanvasBgScale" class="ctl-rng" min="10" max="300" step="5" value="100" />
-                                    <span class="pval" id="lblCanvasBgScale"></span>
-                                </div>
-                                <div class="hint-box" id="hintCanvasBg" style="display:none;">纯色：整张纸一个底色。纸纹：牛皮纸 / 亚麻 / 木纹等平铺质感。整张底图：上传一张图铺满画布。</div>
-                                <button class="mini-btn block" id="btnCanvasBgClear" type="button">清除底纸</button>
-                            </div>
 
                             <div class="param-group">
                                 <div class="pg-title collapsible">背景模糊（边框样式）</div>
@@ -742,6 +723,64 @@
                                     <span class="dl-label">排版</span>
                                     <button id="dsSplit" class="dl-btn" type="button" data-stack-style="split">居中</button>
                                     <button id="dsAside" class="dl-btn" type="button" data-stack-style="aside">左机右文</button>
+                                </div>
+                                <!-- 画布底纸：机型卡片那张纸的底色 / 纸纹 / 底图。所有版式通用：经典版默认米色纸，
+                                     上下拼 / 左右拼默认是照片虚化底；设了底纸后由底纸接管那半边的背景。
+                                     默认无底色 + 纯色 = 保持版式自带底纸不变。术语刻意避开「纹理」「强度」——
+                                     那两个词属于「边框 → 填充」，两处同名正是用户搞混的根源。 -->
+                                <div class="param-group" id="grpCanvasBg" hidden>
+                                    <div class="pg-title collapsible">画布底纸</div>
+                                    <div class="hint-box">机型卡片这张「纸」：底色、纸纹、底图。与「背景模糊」二选一：有画布底纸时背景模糊失效，开启背景模糊时底纸自动清除；点「清除底纸」回到版式自带底纸。</div>
+                                    <div class="param-row">
+                                        <label>底色</label>
+                                        <input type="color" id="cpCanvasColor" class="ctl-cl" value="#ffffff" title="整张画布的底色；点「默认」回到机型自带的米色纸" />
+                                        <span class="pval" id="lblCanvasColor"></span>
+                                        <button type="button" class="mini-btn chk-default-btn" id="btnCanvasColorDefault" title="回到机型自带的米色纸底">默认</button>
+                                    </div>
+                                    <div class="canvas-swatches" id="canvasColorSwatches" role="group" aria-label="画布底色色板"></div>
+                                    <div class="param-row">
+                                        <label>纸面</label>
+                                        <select id="cbCanvasBgMode" class="ctl-sel">
+                                            <option value="solid">纯色</option>
+                                            <option value="texture">纸纹</option>
+                                            <option value="image">整张底图</option>
+                                        </select>
+                                    </div>
+                                    <button class="mini-btn block" id="btnCanvasBgImage" type="button" style="display:none;"
+                                            title="上传一张图铺满整张画布当底（按 cover 裁切，不平铺）">上传底图</button>
+                                    <div class="param-row" id="rowCanvasBgTexture" style="display:none;">
+                                        <label>纸纹</label>
+                                        <select id="cbCanvasBgTexture" class="ctl-sel"></select>
+                                    </div>
+                                    <div class="btn-row" id="rowCanvasBgTextureBtns" style="display:none;">
+                                        <button class="mini-btn" id="btnCanvasBgBuiltin" type="button">内置纸纹</button>
+                                        <button class="mini-btn" id="btnCanvasBgUpload" type="button">上传纸纹</button>
+                                    </div>
+                                    <div class="param-row" id="rowCanvasBgOpacity" style="display:none;">
+                                        <label id="lblCanvasBgOpacityLabel">纸纹浓淡</label>
+                                        <input type="range" id="slCanvasBgOpacity" class="ctl-rng" min="0" max="100" value="100" />
+                                        <span class="pval" id="lblCanvasBgOpacity"></span>
+                                    </div>
+                                    <div class="param-row" id="rowCanvasBgScale" style="display:none;">
+                                        <label>纸纹粗细</label>
+                                        <input type="range" id="slCanvasBgScale" class="ctl-rng" min="10" max="300" step="5" value="100" />
+                                        <span class="pval" id="lblCanvasBgScale"></span>
+                                    </div>
+                                    <div class="hint-box" id="hintCanvasBg" style="display:none;">纯色：整张纸一个底色。纸纹：牛皮纸 / 亚麻 / 木纹等平铺质感。整张底图：上传一张图铺满画布。</div>
+                                    <button class="mini-btn block" id="btnCanvasBgClear" type="button">清除底纸</button>
+                                </div>
+                                <!-- 相机背景模糊：三个版式通用，开关始终显示。开启后整张卡铺虚化照片当底；
+                                     与「画布底纸」二选一：有底纸时背景模糊失效（显示已关闭），开背景模糊会清掉底纸。
+                                     0-100% = 预设模糊强度的百分比：100% = 预设原样（最糊，默认），0% = 全清。
+                                     旧工程自动按原观感换算成新刻度。 -->
+                                <div class="param-row" id="rowDeviceBgBlur" hidden>
+                                    <label for="dfBgBlur">背景模糊</label>
+                                    <input type="range" id="dfBgBlur" class="ctl-rng" min="0" max="100" step="5" value="100"
+                                           title="相机背景虚化程度；100% = 预设原样（最糊），往下拖逐渐清晰至 0% 全清" />
+                                    <span class="pval" id="lblDeviceBgBlur"></span>
+                                    <button type="button" class="mini-btn chk-default-btn" id="btnDeviceBgBlurToggle"
+                                            aria-pressed="false"
+                                            title="开启 / 关闭背景模糊">已关闭</button>
                                 </div>
                                 <!-- 文案行：品牌 / 型号 / 镜头 / 曝光 / 日期，一行一行挑要不要。
                                      关掉几行时机身与文案整块重新居中，不会留一块挖空的行。 -->

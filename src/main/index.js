@@ -1393,8 +1393,8 @@ function readDeviceLib(dir, custom, hidden, stacks, issues) {
         // 光靠素材做不到——洞里的像素在生成素材时就没了。
         //
         // 名字必须跟着「实际用的那张素材」推，不能按 id 硬拼：
-        // 同机身组（尼康 D7000/D7100/D7200）共用 nikon-d7000-body.png，
-        // 它们的 json 里 image.src 指的是这张共用图，原件叫 nikon-d7000-body-src.png。
+        // 同机身组（尼康 D7000/D7100/D7200）共用 nikon-d7000.png，
+        // 它们的 json 里 image.src 指的是这张共用图，原件叫 nikon-d7000-src.png。
         // 早先这里写 path.join(dir, id + '-src.png')，三台全都找不到原件，
         // 重框时屏幕是空的、只能按四边拉伸补洞——正是「不像原图」的来源。
         let source = '';
