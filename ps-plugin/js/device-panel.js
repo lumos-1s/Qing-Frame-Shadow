@@ -347,15 +347,6 @@
             if (prev.__qfExifDocKey) next.__qfExifDocKey = prev.__qfExifDocKey;
             if (prev.focalEq === 1) next.focalEq = 1;
         }
-        // 同一张卡片换版式/调文案行时，用户挑的纸色跟着带走（纸色写在铺满底纸的 rect 里）
-        if (same) {
-            const prevBase = layersOf(prev).find((l) => l && l.type === 'rect' && fullBleed(l));
-            const nextBase = layersOf(next).find((l) => l && l.type === 'rect' && fullBleed(l));
-            if (prevBase && nextBase && typeof prevBase.fill === 'string' && prevBase.fill
-                && nextBase.fill !== prevBase.fill) {
-                nextBase.fill = prevBase.fill;
-            }
-        }
         if (nextLayout === 'classic') centerCard(next);
         const base = layersOf(next).find((l) => l && l.type === 'rect' && fullBleed(l));
         next.aiBackground = (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
@@ -406,8 +397,20 @@
         return hit;
     }
 
+    function resetPaper(t) {
+        if (!t || typeof t !== 'object') return;
+        t.canvasColor = '';
+        t.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+    }
     function setBgOn(on) {
         if (!isDevice(tpl)) return;
+        if (on) {
+            // 照片虚化接管背景：清掉自定义底纸，否则底纸会盖住虚化
+            resetPaper(tpl);
+            tpl.deviceBgMode = 'blur';
+        } else {
+            tpl.deviceBgMode = 'paper';
+        }
         tpl.deviceBgOn = !!on;
         render();
         fire(tpl);
@@ -419,11 +422,16 @@
         else tpl.deviceBgBlur = Math.max(0, Math.min(100, Number(v) || 0));
         fire(tpl);
     }
+    // 与桌面端「画布底纸」同一口径：改 canvasColor / canvasBg，交给引擎在图层之下铺底。
+    // 底纸和照片虚化二选一，设纸色会关掉背景模糊。
     function setPaper(v) {
         if (!isDevice(tpl)) return;
-        const base = layersOf(tpl).find((l) => l && l.type === 'rect' && fullBleed(l));
-        if (base) base.fill = v;
-        tpl.aiBackground = v;
+        tpl.canvasColor = String(v || '').trim();
+        tpl.canvasBg = Object.assign({ mode: 'solid', opacity: 100, scale: 100 }, tpl.canvasBg || {},
+            { mode: 'solid' });
+        tpl.deviceBgMode = 'paper';
+        tpl.deviceBgOn = false;
+        render();
         fire(tpl);
     }
     function setFocus(key, v) {
@@ -485,7 +493,8 @@
         const curRows = dev ? rowsOf(tpl, which, style) : [];
         const photoList = isDevice(tpl) ? photoLayersOf(tpl) : [];
         const base = layersOf(tpl).find((l) => l && l.type === 'rect' && fullBleed(l));
-        const paper = (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
+        const paper = (tpl && typeof tpl.canvasColor === 'string' && tpl.canvasColor.trim())
+            || (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
         let cur = '';
         if (dev) {
             const has = { classic: true, stack: !!dev.stackTemplate, side: !!dev.sideTemplate };
@@ -510,7 +519,8 @@
                 <div class="ctl-row"><label>强度</label>
                     <input id="deviceBgBlur" type="range" min="0" max="100" step="5" value="${blur}">
                     <output id="outDeviceBgBlur">${blur}%</output></div>
-                <div class="ctl-row"><label>纸色</label><input id="devicePaper" type="color" value="${esc(paper)}"></div>
+                <div class="ctl-row"><label>纸色</label><input id="devicePaper" type="color" value="${esc(paper)}">
+                    <button type="button" id="btnDevicePaperReset" class="chip">默认</button></div>
                 ${photoList.length ? `<p class="device-label">取景</p>
                 <div class="ctl-row"><label>缩放</label>
                     <input id="deviceZoom" type="range" min="100" max="300" step="5" value="${Math.round((Number(photoList[0].zoom) || 1) * 100)}">
@@ -527,7 +537,7 @@
                 ${which !== 'classic' ? `<p class="device-label">文案行</p>
                 <div class="device-chip-row">${(Lb && Lb.ROW_KEYS ? Lb.ROW_KEYS : []).map((k) =>
                     `<button type="button" class="chip${curRows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${ROW_LABEL[k] || k}</button>`).join('')}</div>` : ''}
-                <p class="note">背景模糊与画布底纸二选一；纸色只改这张卡的底纸。</p>
+                <p class="note">背景模糊与画布底纸二选一；选纸色会关闭背景模糊，开启背景模糊会清掉自定义纸色。</p>
             </div>`;
         }
         const brands = ['全部'].concat(Array.from(new Set(all.map((d) => d.brand).filter(Boolean))));
@@ -588,6 +598,15 @@
         });
         const paper = host.querySelector('#devicePaper');
         if (paper) paper.addEventListener('change', () => setPaper(paper.value));
+        const paperReset = host.querySelector('#btnDevicePaperReset');
+        if (paperReset) paperReset.addEventListener('click', () => {
+            if (!isDevice(tpl)) return;
+            resetPaper(tpl);
+            tpl.deviceBgMode = 'paper';
+            tpl.deviceBgOn = false;
+            render();
+            fire(tpl);
+        });
         [['deviceZoom', 'outDeviceZoom', 'zoom', 100],
             ['deviceOffsetX', 'outDeviceOffsetX', 'offsetX', 100],
             ['deviceOffsetY', 'outDeviceOffsetY', 'offsetY', 100]].forEach(([id, outId, key, mul]) => {

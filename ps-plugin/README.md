@@ -1,6 +1,6 @@
 # 清框影 · Photoshop 加边框面板
 
-把「清框影」的 91 款边框预设搬进 Photoshop：选风格 → 调边距/模糊/文字 → 一键套用成新图层。免费、离线、照片不上传。
+把「清框影」的 91 款边框预设和与桌面端同一份的机型卡片库（70+ 台）搬进 Photoshop：选风格/机型 → 调参数 → 一键套用成新图层。免费、离线、照片不上传。
 
 ![面板](assets/panel.png)
 
@@ -21,8 +21,11 @@ ps-plugin/
 ├─ css/panel.css
 ├─ js/main.js                面板侧：导出图层 → 渲染 → 写回
 ├─ js/border-params.js       边框参数面板：边距/缩放/圆角/填充/描边/阴影/样式参数
+├─ js/device-panel.js       机型页：选机型/版式/文案行/纸色/背景模糊/取景
+├─ devices/                  机型 WebP 机身图与 thumbs/ 缩略图（构建生成）
 ├─ jsx/host.jsx              ExtendScript：Photoshop 侧读写图层
-├─ js/                       引擎与预设（与桌面端 src/renderer/js 同源同步）
+├─ js/                       引擎、预设与机型数据（与桌面端 src/renderer/js 同源同步；
+│                            device-bundle.js 由 npm run plugin:devices 生成）
 ├─ lib/CSInterface.js        Adobe CEP 12 官方库
 ├─ lib/Vulcan.js
 ├─ icon.png
@@ -43,6 +46,8 @@ ps-plugin/
 - **按能力显隐控件**：与桌面端共用 `StyleCaps` 实测能力表——风格不读的边距/缩放/圆角/模糊/签名/头像/参数文案等整组收起，不摆无效滑块。逐行审计后，能力表登记的控制项已全部覆盖：品牌显示/大小、参数颜色、署名内容、苹果信息卡（字体/6 个显示开关/字号/Logo/配色）、联名水印（竖线/渐变/对齐/字体/字号/字距/字重/Logo/边距/配色）、液态玻璃条大小与日期，都收在「风格专属」组里按风格显隐；只剩两条纯提示文案（无控件）不生成 UI。倍率类字段按引擎口径存（如 150% 存成 1.5）。
 - **风格列表为纯文字按钮**：去掉缩略图墙，91 款预设以两列纯文字按钮列出，启动不用跑 91 次引擎、不再占用 localStorage 缓存；顶部「最近使用」记住最近 5 款，一键切回。
 - **风格搜索**：可按名字过滤（如「拍立得」「背景模糊」），按钮列表里直接定位。
+- **机型卡片页签**：与「风格」并列，内置与桌面/手机端同一份素材和版式的机型库：经典 2:3、上下拼 4:5（支持上下居中 / 左机右文）、左右拼 4:3。支持品牌筛选与搜索、文案行（品牌/型号/镜头/参数/日期）开关、背景模糊与强度、纸色（画布底纸，与背景模糊二选一）、取景缩放/偏移、两侧照片旋转、按 EXIF 自动识别机型；PS 插件只做单张照片加机型卡片，不做拼图。机型页与风格页共用实时模板但互不污染：切回风格页恢复进入机型页前的模板，再切回机型页保留已选机型；「取消机型」回到原风格模板。机型的参数/日期/镜头行直接按绑定图层回填照片 EXIF（含等效焦距换算），手改品牌/型号/参数优先，清空后恢复机型库默认。
+- **机型库体积受控**：桌面端 141.8 MB 的 PNG 在构建期转成 WebP 机身图（同一底图按源文件去重、每台一张缩略图）并预编译进 `js/device-bundle.js`，整包机型素材约 12.7 MB。改动 `src/renderer/assets/devices/` 或 `src/shared/device-*.js` 后运行 `npm run plugin:devices` 与 `npm run plugin:sync` 重新生成/同步。
 - **预览高度可切换 / 参数分组折叠**：预览有小图/大图两档，边框、文字、相机、输出、设置、日志各组折叠状态与预览高度一起记在 `qfs_ui_v1`，下次打开保持上次布局。顶部文档条实时显示尺寸、色域、位深和源图是否命中缓存。
 - **快捷键**：Enter 套用、Esc 取消、`/` 聚焦搜索、Ctrl/Cmd+R 重新读取文档。
 - **色彩全部交给 PS 原生（预览不再失真）**：Canvas 工作色域固定 sRGB，预览只写「预览为 sRGB」提示，不再把像素转成 Adobe RGB/P3 后让浏览器按 sRGB 显示。输出 JPEG 先由 PS `assignProfile(sRGB)` 标记，必要时 `convertProfile` 到所选成品色域并嵌入 ICC；放回图层时再按文档 profile 转换。下拉框现在只决定**成品文件色域**，放回图层永远跟随文档。默认 sRGB，只有勾选「成品文件跟随文档色彩配置」才覆盖。
@@ -83,13 +88,15 @@ ps-plugin/
 ## 本地验证（无 Photoshop）
 
 ```bash
-npm run test:ps        # 下面两套一起跑
-npm run test:ps:host   # 宿主契约：用假 PS 真跑 host.jsx
-npm run test:ps:poc    # 面板链路：Electron + 假宿主
+npm run test:ps                # 下面两套一起跑
+npm run test:ps:host           # 宿主契约：用假 PS 真跑 host.jsx
+npm run test:ps:poc            # 面板链路：Electron + 假宿主
+npm run plugin:check           # 预设/引擎与桌面端同步校验
+npm run plugin:devices:check   # 机型素材与 device-bundle 校验
 ```
 
 - `test:ps:host` 把 `host.jsx` 放进 `vm` 里，用一套最小可用的假 Photoshop 全局对象（`app` / `Document` / `UnitValue` / `suspendHistory` 字符串执行等）真跑一遍：断言面板调用的每个 `qf*` 都存在、都能返回 `OK:`/`ERR:`、且 `ERR` 里没有 `is not defined` 这类代码级错误。`qfGetDocPath` 被误删那种事故，这套会直接红。
-- `test:ps:poc` 用 Electron 加载面板，注入 `window.qfMockHost` 代替 Photoshop，验证：引擎/预设加载、EXIF 识别与兜底、边框渲染、PNG 写回、批量导出、设置导入导出。
+- `test:ps:poc` 用 Electron 加载面板，注入 `window.qfMockHost` 代替 Photoshop，验证：引擎/预设加载、EXIF 识别与兜底、边框渲染、PNG 写回、批量导出、设置导入导出，以及机型库缩略图/筛选/搜索/EXIF 识别/三种版式比例/文案行/背景模糊与纸色/取景/EXIF 回填/套用写回/页签切换。
 
 ## 安装（给用户）
 
@@ -131,6 +138,8 @@ npm run ps:poc:install -- --ps "D:\PS2026\Adobe Photoshop 2026"
 
 ```bash
 npm version patch --no-git-tag-version    # 或者手动改 package.json 版本
+npm run plugin:devices                    # 机型素材/版式有改动时重新生成 WebP 与 device-bundle
+npm run plugin:sync                       # 预设/引擎/机型 schema 与桌面端同步
 npm run check && npm run test:ps          # 先让测试绿
 npm run ps:release                        # → build/qingframe-ps-v<版本>.zip
 git tag ps-v0.1.30 && git push --tags     # 推送后会触发 Release 工作流
@@ -162,4 +171,5 @@ npm run ps:poc:package
 - 默认取**整份文档的可见合成**（尺寸即文档画布）；「来源」切到「选中图层」可取该层外框的合成，但图层效果依赖副本里的真实图层栈，极少数特殊图层样式可能和桌面预览有差异。
 - 输出色域按文档配置自动选择（Adobe RGB / Display P3 / sRGB），也允许手动覆盖；结果会嵌入对应 ICC。
 - 本版不含拼图；`年度照片墙` 这类 `puzzle.layout=flow` 的预设由发布链从插件包里过滤掉，插件里看不到也不会误套用。
+- 机型页只用随包的内置机型库（与桌面端同步构建）；桌面端自建/重命名/重框的机型不会自动同步到插件，新增内置机型需重新执行 `npm run plugin:devices` 构建。
 - 没有把我们的「调色 / RAW」链路接进来，只做加边框 + EXIF 回填/推荐；桌面或手机调好的调色参数不会带进插件成品。

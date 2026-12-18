@@ -19,7 +19,8 @@ function check(ok, label, extra) {
 
 app.whenReady().then(async () => {
     const win = new BrowserWindow({ width: 360, height: 600, show: false,
-        webPreferences: { contextIsolation: false, nodeIntegration: false } });
+        webPreferences: { contextIsolation: false, nodeIntegration: false,
+            partition: 'qf-test-' + Date.now() } });
     const errors = [];
     win.webContents.on('console-message', (_e, level, message) => {
         if (level >= 2 && !/Electron Security Warning|Content Security Policy|willReadFrequently/.test(message)) {
@@ -651,8 +652,9 @@ app.whenReady().then(async () => {
         paperEl.value = '#223344';
         paperEl.dispatchEvent(new Event('change', { bubbles: true }));
         const paperTpl = dp.current() || {};
-        const paperFill = ((paperTpl.layers || []).find((l) => l && l.type === 'rect'
-            && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1) || {}).fill;
+        const paperFill = paperTpl.canvasColor || '';
+        const paperMode = (paperTpl.canvasBg && paperTpl.canvasBg.mode) || '';
+        const paperBgOff = paperTpl.deviceBgOn === false;
         const zoomEl = document.getElementById('deviceZoom');
         zoomEl.value = '150';
         zoomEl.dispatchEvent(new Event('input', { bubbles: true }));
@@ -674,8 +676,7 @@ app.whenReady().then(async () => {
             return dp.current();
         })();
         await wait(60);
-        const paperKept = ((paperAfterRecompile.layers || []).find((l) => l && l.type === 'rect'
-            && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1) || {}).fill;
+        const paperKept = paperAfterRecompile.canvasColor || '';
         document.querySelector('[data-device-stack="aside"]').click();
         await wait(160);
 
@@ -778,7 +779,23 @@ app.whenReady().then(async () => {
                 } catch (e) { /* 忽略 */ }
                 return { len: b64.length, jpeg: /^\\/9j\\//.test(b64), hasIcc, head: head.replace(/[^\x20-\x7e]/g, '.') };
             }),
-            canvas: document.getElementById('renderCanvas').width + 'x' + document.getElementById('renderCanvas').height
+            canvas: document.getElementById('renderCanvas').width + 'x' + document.getElementById('renderCanvas').height,
+            // 机型卡片
+            deviceCount, deviceThumbCount, deviceThumbsOk, deviceBrandCount, deviceTabVisible,
+            deviceNikonCount, expectNikon, deviceSearchCount, autoMatchedId,
+            stackRatio, stackDefaultOk, deviceParamCtls, deviceBorderNote, deviceExifAutoHidden,
+            classicRatio, classicTitle, classicSpec, classicDate,
+            sideRatio, sideLens, sideSpec, sideDate, sideModel,
+            asideRatio, asideBrand, asideModel, asideLens, asideSpec, asideDate,
+            rowsBefore, rowsOff, dateRowGone, dateRowBack, rowsBack,
+            blurDefault, devBgOff, devBgOn, blurAfter, paperFill, paperMode, paperBgOff, photoZoom,
+            spinAvailable, spinSeq, paperKept,
+            specManualAperture, modelManual, modelRestored, specRestored,
+            devPlaced, devStatus,
+            devAppliedId: (devAppliedTpl.device && devAppliedTpl.device.id) || '',
+            devAppliedTag: devAppliedTpl.templateTag || '',
+            clearedCurrentNull, clearedLiveStyle, borderControlsBack,
+            reapplyId, tabBackStyleVisible, liveBackToStyle, deviceAgainOk, liveStyleFinal
         };
     })()`);
 
@@ -922,6 +939,78 @@ app.whenReady().then(async () => {
         && r.migEntry.userSignature === undefined && r.migV1 === null && r.migSchema === '1',
         '设置迁移把 v1 快照压成差异，写成功才删旧键',
         JSON.stringify({ entry: r.migEntry, v1: r.migV1, schema: r.migSchema }));
+    // 机型卡片（与桌面同一份机型库 + 版式编译器）
+    check(r.deviceCount >= 44 && r.deviceCount === r.deviceThumbCount && r.deviceThumbsOk
+        && r.deviceTabVisible && r.deviceBrandCount >= 8,
+        '机型页签展示完整机型库与 WebP 缩略图',
+        JSON.stringify({ cards: r.deviceCount, thumbs: r.deviceThumbCount, ok: r.deviceThumbsOk,
+            brands: r.deviceBrandCount, visible: r.deviceTabVisible }));
+    check(r.deviceNikonCount === r.expectNikon && r.deviceNikonCount > 0 && r.deviceSearchCount >= 1,
+        '机型品牌筛选与搜索可用',
+        JSON.stringify({ nikon: r.deviceNikonCount, expect: r.expectNikon, search: r.deviceSearchCount }));
+    check(r.autoMatchedId === 'sony-a6000-silver', '按 EXIF 识别机型卡片', String(r.autoMatchedId));
+    check(r.stackDefaultOk && Math.abs(r.stackRatio - 0.8) < 0.02,
+        '机型默认上下拼 4:5 并渲染预览', JSON.stringify({ ok: r.stackDefaultOk, ratio: r.stackRatio }));
+    check(r.deviceParamCtls === 0 && /机型卡/.test(r.deviceBorderNote) && r.deviceExifAutoHidden,
+        '机型卡收起无效的边框/文字/参数条控件',
+        JSON.stringify({ ctls: r.deviceParamCtls, hidden: r.deviceExifAutoHidden, note: (r.deviceBorderNote || '').slice(0, 20) }));
+    check(Math.abs(r.classicRatio - 2 / 3) < 0.02 && r.classicTitle === 'SONY A7S II'
+        && r.classicSpec === 'f/5.6 · 1/125s · ISO100' && r.classicDate === '2025.03 · 杭州',
+        '经典版 2:3，参数/日期按 EXIF 回填且不印焦距',
+        JSON.stringify({ ratio: r.classicRatio, title: r.classicTitle, spec: r.classicSpec, date: r.classicDate }));
+    check(Math.abs(r.sideRatio - 4 / 3) < 0.02 && r.sideModel === 'A7S II'
+        && r.sideLens === 'FE 35mm F1.8' && r.sideSpec === '35mm · f/5.6 · 1/125s · ISO100'
+        && r.sideDate === '2025.03 · 杭州',
+        '左右拼 4:3，镜头/焦距/日期全部回填',
+        JSON.stringify({ ratio: r.sideRatio, model: r.sideModel, lens: r.sideLens, spec: r.sideSpec, date: r.sideDate }));
+    check(Math.abs(r.asideRatio - 0.8) < 0.02 && r.asideBrand === 'SONY' && r.asideModel === 'A7S II'
+        && r.asideLens === 'FE 35mm F1.8' && r.asideSpec === '35mm · f/5.6 · 1/125s · ISO100'
+        && r.asideDate === '2025.03 · 杭州',
+        '上下拼·左机右文 4:5，品牌/型号/镜头/参数/日期齐全',
+        JSON.stringify({ ratio: r.asideRatio, brand: r.asideBrand, model: r.asideModel, lens: r.asideLens,
+            spec: r.asideSpec, date: r.asideDate }));
+    check(r.rowsBefore.length === 5 && r.rowsOff.indexOf('date') < 0 && r.dateRowGone
+        && r.rowsBack.length === 5 && r.dateRowBack === '2025.03 · 杭州',
+        '文案行可开关并保留其余行',
+        JSON.stringify({ before: r.rowsBefore.length, off: r.rowsOff, gone: r.dateRowGone,
+            back: r.rowsBack.length, date: r.dateRowBack }));
+    check(r.blurDefault === 100 && r.devBgOff && r.devBgOn && r.blurAfter === 40
+        && r.paperFill === '#223344' && r.paperMode === 'solid' && r.paperBgOff
+        && r.photoZoom === 1.5 && r.paperKept === '#223344',
+        '背景模糊/强度、纸色与取景可调，换版式纸色不丢',
+        JSON.stringify({ blur: [r.blurDefault, r.blurAfter], bg: [r.devBgOff, r.devBgOn],
+            paper: r.paperFill, mode: r.paperMode, bgOff: r.paperBgOff,
+            kept: r.paperKept, zoom: r.photoZoom }));
+    check(r.spinAvailable && JSON.stringify(r.spinSeq) === '[90,180,270,0]',
+        '两侧照片可旋转并循环回正', JSON.stringify(r.spinSeq));
+    check(r.specManualAperture === '35mm · f/2.8 · 1/125s · ISO100'
+        && r.modelManual === 'A7S III TEST' && r.modelRestored === 'A7S II'
+        && r.specRestored === '35mm · f/5.6 · 1/125s · ISO100',
+        '手改 EXIF 参数/型号写进机型卡图层，清空型号恢复机型库默认',
+        JSON.stringify({ ap: r.specManualAperture, model: [r.modelManual, r.modelRestored], back: r.specRestored }));
+    check(r.devPlaced.length >= 1 && /^清框影边框 · /.test(r.devPlaced[0].name || '')
+        && r.devAppliedId === 'sony-a7s2' && r.devAppliedTag === '机型',
+        '机型卡片可套用写回 Photoshop',
+        JSON.stringify({ placed: r.devPlaced.map((p) => p.name), id: r.devAppliedId, tag: r.devAppliedTag }));
+    check(r.clearedCurrentNull && r.clearedLiveStyle && r.borderControlsBack > 0,
+        '取消机型回到进入机型页前的风格模板',
+        JSON.stringify({ cleared: r.clearedCurrentNull, style: r.clearedLiveStyle, ctls: r.borderControlsBack }));
+    check(r.reapplyId === 'sony-a7s2' && r.tabBackStyleVisible && r.liveBackToStyle
+        && r.deviceAgainOk && r.liveStyleFinal,
+        '风格/机型页签切换互不污染并保留机型选择',
+        JSON.stringify({ reapply: r.reapplyId, styleTab: r.tabBackStyleVisible, back: r.liveBackToStyle,
+            again: r.deviceAgainOk, final: r.liveStyleFinal }));
+    // 静态守卫：构建期机型素材齐全（指数与桌面机型 JSON 真源一致）
+    const devicesDir = path.join(__dirname, '..', 'devices');
+    const thumbsDir = path.join(devicesDir, 'thumbs');
+    const thumbFiles = fs.existsSync(thumbsDir) ? fs.readdirSync(thumbsDir).filter((n) => /\.webp$/.test(n)) : [];
+    const bundleSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'device-bundle.js'), 'utf8');
+    const bundleCount = (bundleSrc.match(/"id":/g) || []).length;
+    check(bundleCount >= 44 && thumbFiles.length === bundleCount
+        && fs.statSync(path.join(__dirname, '..', 'js', 'device-bundle.js')).size < 2 * 1024 * 1024,
+        '机型预编译数据与 WebP 缩略图齐全且体积受控',
+        JSON.stringify({ devices: bundleCount, thumbs: thumbFiles.length,
+            bundleKB: Math.round(bundleSrc.length / 1024) }));
     // 静态守卫：面板 evalScript 调用的 qf* 必须在 host.jsx 里真有定义。
     // 之前的 qfGetDocPath 被重构误删，mock 顶上了所以测试全绿、真机 EXIF 一直失败。
     const panelSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'main.js'), 'utf8');

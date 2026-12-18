@@ -25,7 +25,7 @@ const VERSION = pkg.version || '0.0.0';
 const STAGE = path.join(PROJECT, 'build', 'release', 'qingframe-ps-v' + VERSION);
 const OUT = path.join(PROJECT, 'build', 'qingframe-ps-v' + VERSION + '.zip');
 
-const DIRS = ['CSXS', 'css', 'js', 'jsx', 'lib'];
+const DIRS = ['CSXS', 'css', 'js', 'jsx', 'lib', 'devices'];
 const FILES = ['icon.png', 'README.md', 'install.bat', 'uninstall.bat'];
 
 const GUIDE = `清框影 · Photoshop 面板 安装说明

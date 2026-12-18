@@ -37,7 +37,7 @@ jobs:
           if (-not $zip) { throw '没有生成 zip' }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $entries = [IO.Compression.ZipFile]::OpenRead($zip.FullName).Entries.FullName
-          foreach ($need in @('install.bat', 'uninstall.bat', 'tools/install.ps1', 'CSXS/manifest.xml')) {
+          foreach ($need in @('install.bat', 'uninstall.bat', 'tools/install.ps1', 'CSXS/manifest.xml', 'js/device-bundle.js', 'devices/sony-a7s2.webp')) {
             if (-not ($entries -match [regex]::Escape($need))) { throw "发布包缺少 $need" }
           }
           Write-Host "OK: $($zip.Name) $([math]::Round($zip.Length / 1kb)) KB"
