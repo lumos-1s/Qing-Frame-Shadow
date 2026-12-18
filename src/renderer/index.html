@@ -88,8 +88,73 @@
                 </div>
             </div>
 
-            <!-- 操作 -->
+            <!-- 编辑：撤销 / 重做常驻；同步 / 重置 / 随机收进「⋯」 -->
             <div class="toolbar-group">
+                <button id="btnUndo" class="tbtn icon" title="撤销 (Ctrl+Z)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5H2.5V3.5"/><path d="M12.5 12.5a5 5 0 0 0-9.4-2.2L2.5 5.5"/><path d="M2.5 8.8V13H7"/></svg><span class="tbtn-label">撤销</span></button>
+                <button id="btnRedo" class="tbtn icon" title="重做 (Ctrl+Y)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5h1.5v-2"/><path d="M3.5 12.5a5 5 0 0 1 9.4-2.2l.6-4.8"/><path d="M13.5 8.8V13H9"/></svg><span class="tbtn-label">重做</span></button>
+                <!-- 多选照片时露出来：批量同步是核心工作流，不该一直藏在「…」里 -->
+                <button id="btnSyncSelTop" class="tbtn sync-top" type="button" title="将当前边框 / 调色应用到选中的照片 (Ctrl+D)" hidden>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8l-2.2-2.2"/><path d="M13.5 10.5h-8l2.2 2.2"/><path d="M12.8 3.6v3.2h-3.2"/><path d="M3.2 12.4v-3.2h3.2"/></svg>
+                    <span class="tbtn-label">同步到选中</span>
+                </button>
+                <div class="tool-split" id="toolMoreWrap">
+                    <button id="btnToolbarMore" class="tbtn icon" type="button" title="更多编辑操作：同步到选中 / 重置 / 随机" aria-haspopup="true" aria-expanded="false" aria-label="更多编辑操作">⋯</button>
+                    <div class="tool-pop tool-pop-right" id="toolbarMoreMenu" hidden>
+                        <button id="btnSyncSel" class="tool-pop-item" type="button" title="将当前边框效果应用到选中的照片 (Ctrl+D)">
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8l-2.2-2.2"/><path d="M13.5 10.5h-8l2.2 2.2"/><path d="M12.8 3.6v3.2h-3.2"/><path d="M3.2 12.4v-3.2h3.2"/></svg>
+                            同步到选中
+                        </button>
+                        <div class="tool-pop-sep" role="separator"></div>
+                        <button id="btnReset" class="tool-pop-item warn" type="button" title="重置全部编辑：边框样式 / 调色 / 裁切旋转 / RAW 显影，可撤销">
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.1 3.6"/><path d="M13.4 2.2v3.6H9.8"/></svg>
+                            重置所有参数
+                        </button>
+                        <button id="btnRandom" class="tool-pop-item" type="button" title="随机应用一种边框">
+                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 5.5h11l-3-3"/><path d="M14.5 10.5h-11l3 3"/><path d="M6.5 8h1"/><path d="M10.5 8h1"/></svg>
+                            随机应用边框
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grow"></div>
+
+            <!-- 画布视图：只留三个图标（适应 / 铺满 / 标尺）+ 一枚缩放入口；滑杆与精确数值点开再调，平时不占顶栏 -->
+            <div class="toolbar-group zoom-group" id="viewGroup" role="group" aria-label="画布视图">
+                <button id="btnFit" class="tbtn icon" title="适应窗口（Ctrl+0）：整张照片装进舞台，两侧留白"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5H2.5v3"/><path d="M10.5 2.5h3v3"/><path d="M5.5 13.5h-3v-3"/><path d="M10.5 13.5h3v-3"/></svg><span class="tbtn-label">适应</span></button>
+                <button id="btnFitFill" class="tbtn icon" type="button" aria-pressed="false" title="铺满窗口（Ctrl+Alt+0）：照片按比例填满舞台，超出部分只被裁掉显示，不影响导出"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6"/><rect x="3.4" y="4" width="9.2" height="8" rx="0.8" fill="currentColor" stroke="none" opacity=".5"/></svg></button>
+                <button id="btnRuler" class="tbtn icon" type="button" aria-pressed="true" title="显示/隐藏四周标尺（Ctrl+Alt+R）"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="7.5" width="19" height="9" rx="1.5"/><path d="M6.5 7.5v3.5M10.5 7.5v2.5M14.5 7.5v3.5M18.5 7.5v2.5"/></svg></button>
+                <div class="tool-zoom" id="zoomWrap">
+                    <button id="btnZoom" class="tbtn zoom-btn" type="button" aria-haspopup="true" aria-expanded="false" title="缩放：点开滑杆 / 输入精确比例（Ctrl+滚轮、Ctrl+± 也可以）">
+                        <span id="zoomLabel">100%</span>
+                        <svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.5 8 11l4.5-4.5"/></svg>
+                    </button>
+                    <div class="zoom-pop" id="zoomPop" hidden>
+                        <div class="zp-head"><span>缩放</span><span id="zoomPopValue">100%</span></div>
+                        <input id="zoomRange" class="trange" type="range" min="10" max="800" value="100" title="缩放（Ctrl+加号/减号，Ctrl+1 回到 100%）" aria-label="缩放滑杆" />
+                        <div class="zp-row">
+                            <label for="zoomInput">精确</label>
+                            <input id="zoomInput" class="tzoom" type="text" value="100%" title="缩放比例(%)" aria-label="缩放比例" />
+                        </div>
+                        <div class="zp-quick">
+                            <button id="btnZoom100" class="mini-btn" type="button" title="回到 100%（Ctrl+1）">100%</button>
+                            <button id="btnZoomFit" class="mini-btn" type="button" title="整张照片装进窗口（Ctrl+0）">适应窗口</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="toolbar-group right">
+                <!-- 默认 hidden：整个 AI 窗口本版不发布，由 QfsFeatures.aiPanel 决定是否放出来 -->
+                <button id="btnFramePanel" class="tbtn icon" hidden title="AI 边框：管理 agent 生成的边框文件，预览并应用"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="2"/><path d="M2.2 10.4h11.6"/><path d="M5.2 7.2h3.2M6.8 5.6v3.2"/></svg></button>
+                <button id="btnCopy" class="tbtn copy-btn" title="复制到剪贴板，可直接粘贴到微信 / 小红书 (Ctrl+Shift+C)" aria-label="复制到剪贴板"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.6" y="5.6" width="8" height="8" rx="1.6"/><path d="M10.4 2.6H3.6c-.6 0-1 .4-1 1v6.8"/></svg><span class="tbtn-label">复制</span></button>
+                <button id="btnTheme" class="tbtn icon" title="切换深色/浅色主题">
+                    <span class="ico-sun" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="3.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.3 3.3l1.4 1.4M11.3 11.3l1.4 1.4M12.7 3.3l-1.4 1.4M4.7 11.3l-1.4 1.4"/></svg></span>
+                    <span class="ico-moon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 9.2A6 6 0 0 1 6.8 2.5a6 6 0 1 0 6.7 6.7Z"/></svg></span>
+                </button>
+                <button id="btnSettings" class="tbtn icon" title="设置（默认导出位置 / 更新下载源 / 关于）"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4.6h11"/><path d="M2.5 11.4h11"/><circle cx="6.2" cy="4.6" r="1.7"/><circle cx="9.8" cy="11.4" r="1.7"/></svg></button>
+                <span class="sep tb-sep" aria-hidden="true"></span>
+                <button id="btnTaskExit" class="tbtn task-exit-btn" type="button" hidden title="退出当前任务，回到单张照片编辑">退出</button>
                 <div class="export-split" id="exportSettingsWrap">
                     <button id="btnSave" class="tbtn primary export-main" title="导出当前图片">
                         <svg class="btn-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5 V10"/><path d="M4.6 6.6 8 10l3.4-3.4"/><path d="M2.6 12.4 H13.4"/></svg>
@@ -161,56 +226,6 @@
                         <div class="ep-note muted" id="exportExifNote">拍摄信息仅 JPG 导出时写入</div>
                     </div>
                 </div>
-                <button id="btnCopy" class="tbtn" title="复制到剪贴板，可直接粘贴到微信 / 小红书 (Ctrl+Shift+C)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.6" y="5.6" width="8" height="8" rx="1.6"/><path d="M10.4 2.6H3.6c-.6 0-1 .4-1 1v6.8"/></svg><span class="tbtn-label">复制</span></button>
-            </div>
-
-            <!-- 编辑：撤销 / 重做常驻；同步 / 重置 / 随机收进「⋯」 -->
-            <div class="toolbar-group">
-                <button id="btnUndo" class="tbtn icon" title="撤销 (Ctrl+Z)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5H2.5V3.5"/><path d="M12.5 12.5a5 5 0 0 0-9.4-2.2L2.5 5.5"/><path d="M2.5 8.8V13H7"/></svg><span class="tbtn-label">撤销</span></button>
-                <button id="btnRedo" class="tbtn icon" title="重做 (Ctrl+Y)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5.5h1.5v-2"/><path d="M3.5 12.5a5 5 0 0 1 9.4-2.2l.6-4.8"/><path d="M13.5 8.8V13H9"/></svg><span class="tbtn-label">重做</span></button>
-                <!-- 多选照片时露出来：批量同步是核心工作流，不该一直藏在「…」里 -->
-                <button id="btnSyncSelTop" class="tbtn sync-top" type="button" title="将当前边框 / 调色应用到选中的照片 (Ctrl+D)" hidden>
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8l-2.2-2.2"/><path d="M13.5 10.5h-8l2.2 2.2"/><path d="M12.8 3.6v3.2h-3.2"/><path d="M3.2 12.4v-3.2h3.2"/></svg>
-                    <span class="tbtn-label">同步到选中</span>
-                </button>
-                <div class="tool-split" id="toolMoreWrap">
-                    <button id="btnToolbarMore" class="tbtn icon" type="button" title="更多编辑操作：同步到选中 / 重置 / 随机" aria-haspopup="true" aria-expanded="false" aria-label="更多编辑操作">⋯</button>
-                    <div class="tool-pop tool-pop-right" id="toolbarMoreMenu" hidden>
-                        <button id="btnSyncSel" class="tool-pop-item" type="button" title="将当前边框效果应用到选中的照片 (Ctrl+D)">
-                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5h8l-2.2-2.2"/><path d="M13.5 10.5h-8l2.2 2.2"/><path d="M12.8 3.6v3.2h-3.2"/><path d="M3.2 12.4v-3.2h3.2"/></svg>
-                            同步到选中
-                        </button>
-                        <div class="tool-pop-sep" role="separator"></div>
-                        <button id="btnReset" class="tool-pop-item warn" type="button" title="重置全部编辑：边框样式 / 调色 / 裁切旋转 / RAW 显影，可撤销">
-                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 5.1 3.6"/><path d="M13.4 2.2v3.6H9.8"/></svg>
-                            重置所有参数
-                        </button>
-                        <button id="btnRandom" class="tool-pop-item" type="button" title="随机应用一种边框">
-                            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 5.5h11l-3-3"/><path d="M14.5 10.5h-11l3 3"/><path d="M6.5 8h1"/><path d="M10.5 8h1"/></svg>
-                            随机应用边框
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="grow"></div>
-
-            <div class="toolbar-group zoom-group">
-                <button id="btnFit" class="tbtn icon" title="适应窗口（Ctrl+0）：整张照片装进舞台，两侧留白"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 2.5H2.5v3"/><path d="M10.5 2.5h3v3"/><path d="M5.5 13.5h-3v-3"/><path d="M10.5 13.5h3v-3"/></svg><span class="tbtn-label">适应</span></button>
-                <button id="btnFitFill" class="tbtn icon" aria-pressed="false" title="铺满窗口（Ctrl+Alt+0）：照片按比例填满舞台，超出部分只被裁掉显示，不影响导出"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.6"/><rect x="3.4" y="4" width="9.2" height="8" rx="0.8" fill="currentColor" stroke="none" opacity=".5"/></svg></button>
-                <button id="btnRuler" class="tbtn icon" aria-pressed="true" title="显示/隐藏四周标尺（Ctrl+Alt+R）"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="7.5" width="19" height="9" rx="1.5"/><path d="M6.5 7.5v3.5M10.5 7.5v2.5M14.5 7.5v3.5M18.5 7.5v2.5"/></svg></button>
-                <input id="zoomInput" class="tzoom" type="text" value="100%" title="缩放比例(%)" />
-                <input id="zoomRange" class="trange" type="range" min="10" max="800" value="100" title="缩放（Ctrl+加号/减号，Ctrl+1 回到 100%）" />
-            </div>
-
-            <div class="toolbar-group right">
-                <!-- 默认 hidden：整个 AI 窗口本版不发布，由 QfsFeatures.aiPanel 决定是否放出来 -->
-                <button id="btnFramePanel" class="tbtn icon" hidden title="AI 边框：管理 agent 生成的边框文件，预览并应用"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="10.8" rx="2"/><path d="M2.2 10.4h11.6"/><path d="M5.2 7.2h3.2M6.8 5.6v3.2"/></svg></button>
-                <button id="btnTheme" class="tbtn icon" title="切换深色/浅色主题">
-                    <span class="ico-sun" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="3.4"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.3 3.3l1.4 1.4M11.3 11.3l1.4 1.4M12.7 3.3l-1.4 1.4M4.7 11.3l-1.4 1.4"/></svg></span>
-                    <span class="ico-moon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 9.2A6 6 0 0 1 6.8 2.5a6 6 0 1 0 6.7 6.7Z"/></svg></span>
-                </button>
-                <button id="btnSettings" class="tbtn icon" title="设置（默认导出位置 / 更新下载源 / 关于）"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4.6h11"/><path d="M2.5 11.4h11"/><circle cx="6.2" cy="4.6" r="1.7"/><circle cx="9.8" cy="11.4" r="1.7"/></svg></button>
             </div>
         </header>
 
@@ -228,29 +243,64 @@
         <!-- ═══ 主体三栏 ═══ -->
         <main id="main">
 
-            <!-- 左侧：素材库（边框预设 / 调色预设） -->
+            <!-- 左侧：icon 轨 + 抽屉（素材 / 调色 / 照片 / 机型 / 模板） -->
             <aside id="sidebar" class="mode-border">
-                <div class="side-title side-mode-title">
-                    <div class="side-mode-tabs" role="tablist" aria-label="左侧素材库">
-                        <button id="sideTabBorder" class="side-mode-tab active" type="button" data-side-mode="border" role="tab" aria-selected="true">素材库</button>
-                        <button id="sideTabGrade" class="side-mode-tab" type="button" data-side-mode="grade" role="tab" aria-selected="false">调色预设</button>
-                        <button id="sideTabDevice" class="side-mode-tab" type="button" data-side-mode="device" role="tab" aria-selected="false">机型</button>
-                        <button id="sideTabPhoto" class="side-mode-tab" type="button" data-side-mode="photo" role="tab" aria-selected="false" hidden>照片</button>
+                <!-- 轨道按钮保留旧 id / data-side-mode / .active，旧脚本与测试按原方式读写状态 -->
+                <nav id="sideRail" class="side-rail" role="tablist" aria-label="工作台抽屉" aria-orientation="vertical">
+                    <button id="sideTabBorder" class="side-rail-btn active" type="button" data-side-mode="border" role="tab" aria-selected="true" aria-controls="sideBorderBody" title="素材：边框与文字预设">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="12" height="12" rx="2.2"/><rect x="9" y="9" width="12" height="12" rx="2.2"/></svg>
+                        <span>素材</span>
+                    </button>
+                    <button id="sideTabGrade" class="side-rail-btn" type="button" data-side-mode="grade" role="tab" aria-selected="false" aria-controls="sideGradeBody" title="调色：XMP 预设与全局调色">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+                        <span>调色</span>
+                    </button>
+                    <button id="sideTabPhoto" class="side-rail-btn" type="button" data-side-mode="photo" role="tab" aria-selected="false" aria-controls="sidePhotoBody" title="照片：本组照片，点选切换 / 放入拼图格">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.2"/><circle cx="8.2" cy="9.2" r="1.4"/><path d="M21 15.2 16.4 10.8a1.2 1.2 0 0 0-1.7 0L5.6 19.4"/></svg>
+                        <span>照片</span>
+                    </button>
+                    <button id="sideTabDevice" class="side-rail-btn" type="button" data-side-mode="device" role="tab" aria-selected="false" aria-controls="sideDeviceBody" title="机型：相机卡片与屏幕取景">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l1.4-2.2h7.2L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.2" r="3.2"/></svg>
+                        <span>机型</span>
+                    </button>
+                    <button id="sideTabTemplate" class="side-rail-btn" type="button" data-side-mode="template" role="tab" aria-selected="false" aria-controls="sideTemplateBody" title="模板：保存 / 套用整套样式（边框 + 文字 + Logo）">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 3 8l9 4.5L21 8z"/><path d="M3 12.5 12 17l9-4.5"/><path d="M3 16.8 12 21.3l9-4.5"/></svg>
+                        <span>模板</span>
+                    </button>
+                    <button id="sideTabLogo" class="side-rail-btn" type="button" data-side-mode="logo" role="tab" aria-selected="false" aria-controls="sideLogoBody" title="Logo：内置标记 / 品牌 Logo / 自定义图标，按住拖到画布放置">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 7.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z"/></svg>
+                        <span>Logo</span>
+                    </button>
+                    <span class="side-rail-sep" aria-hidden="true"></span>
+                    <button id="btnTaskBoard" class="side-rail-btn side-task-btn" type="button" aria-pressed="false" title="设计室：多张照片自由排版 + 文字 / 贴纸 / Logo">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3.5" width="14" height="14" rx="2.2"/><path d="M14.8 18.2l4.6-4.6 1.7 1.7-4.6 4.6-2.4.7z"/></svg>
+                        <span>设计室</span>
+                    </button>
+                    <button id="btnTaskPuzzle" class="side-rail-btn side-task-btn" type="button" aria-pressed="false" title="拼图：把多张照片拼成一张成品">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></svg>
+                        <span>拼图</span>
+                    </button>
+                    <button id="btnTaskGrid" class="side-rail-btn side-task-btn" type="button" aria-pressed="false" title="切图：把一张照片切成九宫格或自定义网格">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 2.5v15h15"/><path d="M2.5 6.5h15v15"/><path d="M6.5 6.5h15v15" opacity=".45"/></svg>
+                        <span>切图</span>
+                    </button>
+                </nav>
+                <div class="side-drawer">
+                    <div class="side-title side-mode-title">
+                        <span id="sideDrawerTitle" class="side-drawer-title">素材库</span>
+                        <button id="btnPresetView" class="panel-collapse-btn" type="button" title="预设列表 / 缩略图网格" aria-label="切换预设视图">
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
+                        </button>
+                        <button id="btnSidebarCollapse" class="panel-collapse-btn" type="button" title="收起素材栏 (Ctrl+[)" aria-label="收起素材栏">
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
+                        </button>
                     </div>
-                    <button id="btnPresetView" class="panel-collapse-btn" type="button" title="预设列表 / 缩略图网格" aria-label="切换预设视图">
-                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
-                    </button>
-                    <button id="btnSidebarCollapse" class="panel-collapse-btn" type="button" title="收起素材栏 (Ctrl+[)" aria-label="收起素材栏">
-                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8 10 12.5"/></svg>
-                    </button>
-                </div>
-                <div id="sideBorderBody" class="side-body">
-                    <div class="side-search">
-                        <div class="side-search-row">
-                            <input id="presetSearch" type="text" placeholder="搜索预设…" />
-                            <button id="btnMyTemplates" class="side-search-action" type="button" title="管理我的样式（边框 + 文字 + Logo 的整套外观）">我的样式<span class="sa-arrow">›</span></button>
+                    <div id="sideBorderBody" class="side-body">
+                        <div class="side-search">
+                            <div class="side-search-row">
+                                <input id="presetSearch" type="text" placeholder="搜索预设…" />
+                            </div>
                         </div>
-                    </div>
                     <div id="presetTree" class="preset-tree"></div>
                 </div>
                 <div id="sideDeviceBody" class="side-body" hidden>
@@ -286,7 +336,7 @@
                         <button id="btnRestoreDevices" class="side-action device-restore-btn" type="button" hidden title="把删掉的内置机型恢复回来">恢复</button>
                         <label class="device-auto-exif" title="导入或切图时，按照片 EXIF 里的相机厂商与型号自动套用对应机型；这张图已经套过机型时不会覆盖">
                             <input type="checkbox" id="cbDeviceAutoExif" />
-                            <span>自动套用机型</span>
+                            <span>自动套用</span>
                         </label>
                         <span id="deviceCount" class="tpl-count" hidden></span>
                     </div>
@@ -320,10 +370,149 @@
                     <div class="side-subhead">
                         <button id="btnPhotoLibAdd" class="side-title-action" type="button" title="导入更多照片到胶片条">导入照片</button>
                     </div>
-                    <div class="photo-side-hint">点照片放进选中格；Ctrl/Shift + 点可勾选多张，再用「一键铺满」按勾选顺序填入。</div>
+                    <div class="photo-side-hint" id="photoSideHint">点照片放进选中格；Ctrl/Shift + 点可勾选多张，再用「一键铺满」按勾选顺序填入。</div>
                     <div id="photoLibGrid" class="photo-lib-grid" role="region" aria-label="照片库"></div>
                 </div>
-                <div id="sidebarResizer" class="side-resizer" title="拖动调整素材栏宽度，双击恢复默认"></div>
+                <div id="sideLogoBody" class="side-body" hidden>
+                    <!-- 图层面板入口：右栏「Logo」页签取消后，画布上没有元素时没有地方能打开图层/元素管理 -->
+                    <div class="side-subhead">
+                        <button id="btnOpenElPanel" class="side-title-action" type="button" title="打开右侧「图层 / 元素」面板：管理文字、贴纸、Logo 的层级、位置与删除">图层 / 元素…</button>
+                    </div>
+                    <div class="photo-side-hint" id="logoSideHint">按住图标拖到画布上放置；双击自定义图标改名，右上角 × 删除。</div>
+                    <div class="side-logo-panel">
+<div class="param-group">
+                            <div class="pg-title">图标库</div>
+                            <div class="pool-title">内置标记 <span class="cnt" id="markCnt"></span></div>
+                            <div class="icon-pool" id="markIconBox"></div>
+                            <div class="pool-title">品牌 Logo <span class="cnt" id="brandCnt"></span></div>
+                            <div class="icon-pool" id="brandIconBox"></div>
+                            <div class="pool-title">自定义图标 <span class="cnt" id="customIconCnt"></span></div>
+                            <div class="icon-pool" id="customIconBox"></div>
+                            <!-- 空池时的完整引导。放在命名提示之前:空池时两个池子连同标题都会被隐藏
+                                 (renderLogoPools 里 list.length 为 0 就 display:none),首屏只剩这两块,
+                                 所以必须先讲"为什么是空的、该怎么办",再讲命名细则。
+                                 两块都不要放进 #customIconBox/#brandIconBox 内部 ——
+                                 renderLogoPools 用子元素数量做「DOM 是否还在」的守卫,混进去会让守卫判错。 -->
+                            <div class="hint-box" id="logoPoolHint" style="display:none;">
+                                <b>品牌 Logo 需要你自己添加。</b>本软件不随包分发任何品牌的图形素材（商标与著作权原因），
+                                所以这里是空的 —— 是有意为之，不是坏了。<br />
+                                <b>①</b> 到品牌官网下载官方 PNG（相机说明书、包装上的图也可以）；<br />
+                                <b>②</b> 点下方「+ 添加自定义图标」导入，或直接把图片文件拖进来；<br />
+                                <b>③</b> 用品牌名给文件命名，之后软件会按照片 EXIF 自动匹配对应图标。<br />
+                                <b>批量导入</b>：手上有 Eagle 素材包（.eaglepack）的话，点「导入 Logo 素材包」一次性导入整包，
+                                素材名就是品牌名（如 <b>Canon_White</b>），无需手动改名。
+                            </div>
+                            <!-- 常驻的命名提示:池子非空时才是它最有用的时刻(用户正要导入或已导入) -->
+                            <div class="pool-note" id="logoNameTip">
+                                命名规则：文件名写成品牌名，软件就会按照片 EXIF 自动选用 ——
+                                <b>Canon.png</b>、<b>SONY_White.png</b>、<b>FUJIFILM_Color.png</b>；
+                                带机型也行（<b>Canon EOS R5.png</b>）。导入后双击图标可重命名。
+                            </div>
+                            <div class="btn-row">
+                                <button class="mini-btn" id="btnAddCustomIcon">+ 添加自定义图标</button>
+                                <button class="mini-btn" id="btnImportLogoPack" title="导入 Eagle 素材包(.eaglepack)，自动按素材名识别品牌，之后按 EXIF 自动匹配">导入 Logo 素材包</button>
+                                <button class="mini-btn" id="btnTextToImage" title="把输入的文字渲染成透明PNG,像Logo一样可拖拽/缩放/旋转">文字转图片</button>
+                            </div>
+                            <div class="param-row">
+                                <input type="text" id="tfTextToImage" class="ctl-tx" placeholder="转图片的文字(如: 摄于杭州 · 2026)" />
+                            </div>
+                            <div class="param-row" id="rowT2iStyle" style="display:none">
+                                <label>字体</label>
+                                <select id="cbT2iFont" class="ctl-sel">
+                                    <option value='"Microsoft YaHei","PingFang SC",sans-serif'>雅黑(默认)</option>
+                                    <option value='"SimHei",sans-serif'>黑体</option>
+                                    <option value='"KaiTi","STKaiti",serif'>楷体</option>
+                                    <option value='"SimSun","NSimSun",serif'>宋体</option>
+                                    <option value='"FangSong","STFangsong",serif'>仿宋</option>
+                                    <option value='"STXingkai","KaiTi",cursive'>华文行楷</option>
+                                    <option value='"LiSu","STLiti",serif'>隶书</option>
+                                    <option value='"STXinwei","SimHei",serif'>华文新魏</option>
+                                    <option value='"STCaiyun","SimHei",serif'>华文彩云</option>
+                                    <option value='"STLiti","STXingkai",cursive'>华文隶书</option>
+                                    <option value='"YouYuan","Microsoft YaHei",sans-serif'>幼圆</option>
+                                    <option value='"FZShuTi","STXingkai",cursive'>方正舒体</option>
+                                    <option value='"FZYaoTi","KaiTi",serif'>方正姚体</option>
+                                    <option value='"STHupo","SimHei",serif'>华文琥珀</option>
+                                    <option value='"Comic Sans MS",cursive'>Comic(手写感)</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowT2iColor" style="display:none">
+                                <label>颜色</label>
+                                <input type="color" id="cpT2iColor" class="ctl-cl" value="#000000" />
+                            </div>
+                            <div class="param-row" id="rowT2iEffect" style="display:none">
+                                <label>效果</label>
+                                <select id="cbT2iEffect" class="ctl-sel">
+                                    <option value="none">无</option>
+                                    <option value="stroke">描边</option>
+                                    <option value="shadow">阴影</option>
+                                    <option value="gradient">渐变</option>
+                                    <option value="outline">镂空描边</option>
+                                </select>
+                            </div>
+                        </div>
+
+                                            </div>
+                </div>
+                <div id="sideTemplateBody" class="side-body" hidden>
+                    <!-- ══ 左栏「模板」抽屉：我的样式（原右栏 Tab6 整体搬来，所有 id 保持不变） ══ -->
+                    <div class="side-template-panel" id="panel-template">
+                        <div class="param-group">
+                            <div class="pg-title collapsible">样式信息</div>
+                            <div class="hint-box">「样式」= 边框 + 文字 + Logo 的整套外观，保存在本机，可随时套用到其它照片。</div>
+                            <div class="param-row"><label>名称</label><input type="text" id="tfTemplateName" class="ctl-tx" placeholder="样式名称" /></div>
+                            <div class="param-row"><label>标签</label><input type="text" id="tfTemplateTag" class="ctl-tx" placeholder="分类标签" /></div>
+                        </div>
+                        <div class="param-group" id="tplSavedGroup">
+                            <div class="pg-title collapsible">
+                                <span class="pg-title-text">已保存的样式</span>
+                                <span id="tplCount" class="tpl-count" hidden></span>
+                                <button id="btnRefreshTemplates" class="tpl-refresh" type="button" title="刷新样式列表" aria-label="刷新样式列表">↻</button>
+                            </div>
+                            <div class="tpl-search-wrap">
+                                <input type="text" id="tfTemplateSearch" class="ctl-tx tpl-search" placeholder="搜索样式名称 / 标签…" aria-label="搜索已保存的样式" autocomplete="off" />
+                                <button id="btnClearTplSearch" class="tpl-search-clear" type="button" title="清空搜索" aria-label="清空搜索" hidden>×</button>
+                            </div>
+                            <div class="tpl-tools">
+                                <select id="cbTplSort" class="ctl-sel tpl-sort" aria-label="样式排序">
+                                    <option value="name">按名称</option>
+                                    <option value="mtime">最近修改</option>
+                                    <option value="recent">最近使用</option>
+                                </select>
+                                <button id="btnTplFavOnly" class="tpl-fav-only" type="button" title="只看收藏的样式" aria-pressed="false">☆ 只看收藏</button>
+                            </div>
+                            <div id="lvPresets" class="tpl-list" role="region" aria-label="已保存的样式列表"></div>
+                            <div class="tpl-footnote">单击卡片应用 · <b>⋯</b> 重命名 / 删除</div>
+                        </div>
+                        <div class="param-group">
+                            <div class="pg-title collapsible">保存 / 导入导出</div>
+                            <div class="param-row chk-row">
+                                <label>同步时适配横竖方向</label>
+                                <input type="checkbox" id="cbSyncAdapt" class="ctl-chk" checked="checked" title="批量同步到横竖不一致的照片时,按目标尺寸换算边距与圆角,保持视觉比例一致;关闭则逐字复制当前边距" />
+                            </div>
+                            <div class="btn-row btn-2">
+                                <button class="mini-btn primary" id="btnSaveTemplate">保存</button>
+                                <button class="mini-btn" id="btnSaveTemplateAs" title="用新名字存一份，原来的样式保留">另存为</button>
+                            </div>
+                            <div class="btn-row btn-2">
+                                <button class="mini-btn" id="btnExportTemplate">导出 .qfs</button>
+                                <button class="mini-btn" id="btnImportTemplate">导入</button>
+                            </div>
+                            <div class="btn-row btn-2">
+                                <button class="mini-btn" id="btnExportConfig" title="把当前边框+参数+签名导出为轻量 JSON（不含照片），可备份/分享">导出配置</button>
+                                <button class="mini-btn" id="btnImportConfig" title="读取配置 JSON 还原边框与参数（照片不变）">导入配置</button>
+                            </div>
+                            <div class="btn-row btn-2">
+                                <button class="mini-btn" id="btnCopyShareCode" title="把当前配置压成一段文本分享码复制到剪贴板，对方粘贴即可导入（不含照片）">复制分享码</button>
+                                <button class="mini-btn" id="btnImportShareCode" title="粘贴别人发来的分享码导入配置（照片不变）">粘贴分享码</button>
+                            </div>
+                            <div class="hint-box">「导出 .qfs」含照片工程；「导出配置」为轻量 JSON 不含照片，适合备份与分享。</div>
+                        </div>
+                    </div>
+
+                </div>
+                    <div id="sidebarResizer" class="side-resizer" title="拖动调整素材栏宽度，双击恢复默认"></div>
+                </div>
             </aside>
 
             <button id="btnSidebarRail" class="panel-rail rail-left" type="button" title="展开素材栏 (Ctrl+[)" aria-label="展开素材栏" hidden>
@@ -355,13 +544,6 @@
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
                     <span>退出拼图</span>
                 </button>
-                <div id="puzzleSlotBar" class="puzzle-slot-bar" role="toolbar" aria-label="选中格子操作" hidden>
-                    <span class="psb-title" id="psbTitle">格子</span>
-                    <button id="psbReplace" type="button" title="从文件选择一张照片替换这一格">替换</button>
-                    <button id="psbRotate" type="button" title="这一格的照片旋转 90°">旋转</button>
-                    <button id="psbReset" type="button" title="重置这一格图片的缩放和偏移，格子大小不变">图片复位</button>
-                    <button id="psbClear" type="button" title="清空这一格（照片仍留在胶片条）">清空</button>
-                </div>
                 <button id="btnImmersive" class="stage-immersive-btn" type="button" title="全屏沉浸展示 (Ctrl+Shift+P)" aria-label="全屏沉浸展示" hidden>
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/>
@@ -403,35 +585,19 @@
                 <span>参数</span>
             </button>
             <aside id="inspector">
-                <!-- 页签收成一行：主 5 个常驻，其余（样式 / 工具）进「更多」。
-                     原来两行 8 个按钮 + 「工具」标签，窄栏里挤成两排还压着画布。
-                     弹出菜单仍挂在 #inspTabs 内，switchTab 的 .tab[data-tab] 查询照样命中。 -->
-                <div class="tabs" id="inspTabs" role="tablist" aria-label="参数页签">
-                    <button class="tab active" data-tab="canvas" role="tab" aria-selected="true" title="画布与照片：比例、边距、缩放、圆角、裁切">画布</button>
-                    <button class="tab" data-tab="text" role="tab" aria-selected="false">文字</button>
-                    <button class="tab" data-tab="grade" role="tab" aria-selected="false" title="调色：像素调色（曝光/曲线/锐化/校准/混色器）+ 氛围（暗角/漏光/颗粒）">调色</button>
-                    <button class="tab" data-tab="logo" role="tab" aria-selected="false">Logo</button>
-                    <!-- 拼图/切图是干活入口，提到主位用图标页签省宽度。
-                         边框参数并回「画布」页里的子页签，不再藏两级菜单。 -->
-                    <button class="tab tab-icon" data-tab="puzzle" role="tab" aria-selected="false" aria-label="拼图" title="拼图：把多张照片拼成一张成品">
-                        <svg class="tab-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
-                    </button>
-                    <button class="tab tab-icon" data-tab="grid" role="tab" aria-selected="false" aria-label="切图" title="切图：把一张照片切成九宫格或自定义网格">
-                        <svg class="tab-ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.5"/><path d="M6 2v12M10 2v12M2 6h12M2 10h12"/></svg>
-                    </button>
-                    <div class="tab-more-wrap" id="tabMoreWrap">
-                        <button class="tab tab-more" id="btnTabMore" type="button" aria-haspopup="true" aria-expanded="false" title="更多页签与工具">更多 ▾</button>
-                        <div class="tab-more-menu" id="tabMoreMenu" hidden>
-                            <button class="tab tab-overflow" data-tab="template" role="tab" aria-selected="false" title="我的样式：保存 / 导入 / 管理模板">样式</button>
-                            <div class="tab-more-sep" role="separator"></div>
-                            <button type="button" class="tab-more-action" id="btnMenuFoldReset" title="把低频参数组恢复成默认收起">恢复默认折叠</button>
-                        </div>
-                    </div>
+                <!-- 右栏两个页签：属性（随选中对象换内容）+ 调色（全局常驻）。
+                     拼图 / 切图 / 设计室的模式入口挂在左轨「模板」下方；我的样式在左栏「模板」抽屉里。
+                     #inspTabProps 的 data-tab 会随当前属性上下文更新（canvas/text/logo/template/puzzle/grid），
+                     旧脚本与测试读取 .tab.active.dataset.tab 仍能拿到当前上下文名。 -->
+                <div class="tabs" id="inspTabs" role="tablist" aria-label="属性与调色">
+                    <button class="tab active" id="inspTabProps" data-tab="canvas" data-insp="props" role="tab" aria-selected="true" title="属性：显示当前选中的对象（画布 / 文字 / 元素 / 机型 / 任务）">属性</button>
+                    <button class="tab" id="inspTabGrade" data-tab="grade" data-insp="grade" role="tab" aria-selected="false" title="调色：全局生效，跟照片走">调色</button>
                     <span class="tabs-spacer"></span>
                     <button id="btnInspectorCollapse" class="tab tab-collapse" type="button" title="收起参数栏 (Ctrl+])" aria-label="收起参数栏">
                         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
                     </button>
                 </div>
+                <div id="inspContext" class="insp-context" hidden></div>
 
                 <div class="insp-body">
                     <div id="modeStatus" class="mode-status" style="display:none"></div>
@@ -445,6 +611,29 @@
                         </div>
                         <div class="canvas-sub active" id="canvasSubBasic">
                             <div class="param-empty-note">导入照片后即可调节画布与照片</div>
+                            <div class="param-group" id="grpBoardMode" hidden>
+                                <div class="pg-title">设计室</div>
+                                <div id="boardOpts" hidden>
+                                    <div class="param-row"><label>比例</label>
+                                        <select id="cbBoardRatio" class="ctl-sel">
+                                            <option value="4:5">4:5</option>
+                                            <option value="1:1">1:1</option>
+                                            <option value="3:4">3:4</option>
+                                            <option value="4:3">4:3</option>
+                                            <option value="3:2">3:2</option>
+                                            <option value="2:3">2:3</option>
+                                            <option value="16:9">16:9</option>
+                                            <option value="9:16">9:16</option>
+                                        </select>
+                                    </div>
+                                    <div class="param-row"><label>底色</label><input type="color" id="cpBoardBg" class="ctl-cl" value="#ffffff" /></div>
+                                    <div class="btn-row">
+                                        <button class="mini-btn" id="btnBoardAddPhoto" type="button" title="在左侧照片库点一张照片，就在设计室里加一个照片框">从照片库添加</button>
+                                    </div>
+<!--                                    <div class="board-intro">设计室是一张<b>空白版式</b>：左侧每点一张照片就加一个照片框，可自由拖动、缩放、旋转、叠放，再加文字 / 贴纸，导出成一张海报或拼贴。想回到单张照片编辑：再点一次左轨「设计室」或切到「拼图 / 切图」即可。</div>-->
+<!--                                    <div class="pz-hint">照片框可拖动、拖角缩放、顶部把手旋转；右侧「属性」切到图层与框内取景。<span id="boardFrameCount"></span></div>-->
+                                </div>
+                            </div>
                             <div class="param-group">
                                 <div class="pg-title collapsible">画布与照片</div>
                                 <div class="photo-meta" id="photoMeta"><span id="photoMetaText">未导入照片</span></div>
@@ -565,6 +754,17 @@
                                         title="删掉本样式调过的参数,回到预设默认">恢复样式默认</button>
                                 <div class="hint-box">这些项只作用于当前预设,随预设和工程一起保存;没拖过时模板里不写字段,旧工程渲染保持不变。</div>
                             </div>
+
+                            <!-- 文字 / EXIF 参数条入口：右栏收成「属性 / 调色」后，文字面板没有了常驻页签，
+                                 新照片上又没有文字元素可点，这里留一个固定入口进文字面板（添加文字 / 字体字号 / EXIF 参数条）。
+                                 改版前的「文字」页签就是这条路的入口。 -->
+                            <div class="param-group" id="grpTextEntry">
+                                <div class="pg-title collapsible">文字 / EXIF 参数条</div>
+                                <div class="btn-row">
+                                    <button class="mini-btn" id="btnCanvasAddText" type="button" title="进入添加模式，再到画布上双击要放字的位置">＋ 添加文字</button>
+                                    <button class="mini-btn" id="btnCanvasTextPanel" type="button" title="打开文字面板：字体/字号/颜色/描边、相机参数、EXIF 参数条、等效焦距换算">文字与 EXIF 设置…</button>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- ══ 画布子页：边框 ══ -->
@@ -612,7 +812,7 @@
 
                             <div class="param-group ctl-grp-layers">
                                 <div class="pg-title collapsible">填充(高级)</div>
-                                <div class="hint-box">这里的纹理 / 渐变只作用于「当前选中的边框图层」（照片外面那一圈），不改整张画布；要给整张画布换纸请回上面的「画布底纸」。</div>
+<!--                                <div class="hint-box">这里的纹理 / 渐变只作用于「当前选中的边框图层」（照片外面那一圈），不改整张画布；要给整张画布换纸请回上面的「画布底纸」。</div>-->
                                 <div class="param-row">
                                     <label>渐变类型</label>
                                     <select id="cbGradientType" class="ctl-sel">
@@ -708,51 +908,153 @@
                         </div>
 
                         <!-- ══ 画布子页：机型（套用机型后自动切到这里） ══ -->
+                        <!-- 结构：头卡（缩略图/机型名/品牌·分类/更换 + 版式分段）→ 文案 → 照片取景 → 卡片背景（照片虚化 / 底纸 二选一）→ 底部维护。
+                             控件 id 全部沿用旧版（dlClassic / deviceRows / deviceSpin / cpCanvasColor / grpCanvasBg / dfBgBlur …），
+                             脚本与回归测试按旧 id 读状态；新增的只是头卡、二选一分段与「恢复默认 / 全开 / 复位」文字按钮。 -->
                         <div class="canvas-sub" id="canvasSubDevice" hidden>
-                            <div class="param-group">
-                                <div class="pg-title">当前机型</div>
-                                <div class="photo-meta" id="devicePanelName">未套用机型</div>
-                                <div class="device-layout" id="deviceLayout" hidden>
-                                    <span class="dl-label">版式</span>
+                            <div class="param-group dev-head" id="grpDeviceHead">
+                                <div class="dev-head-row">
+                                    <div class="dev-thumb" id="devicePanelThumb" aria-hidden="true"></div>
+                                    <div class="dev-idtext">
+                                        <div class="photo-meta" id="devicePanelName">未套用机型</div>
+                                        <div class="dev-sub" id="devicePanelSub" hidden></div>
+                                    </div>
+                                    <button id="btnDeviceSwap" class="dev-link" type="button" hidden title="到左侧「机型」抽屉里换一台">更换 ›</button>
+                                </div>
+                                <div class="device-layout dev-seg" id="deviceLayout" hidden role="group" aria-label="版式">
                                     <button id="dlClassic" class="dl-btn" type="button" data-layout="classic">经典</button>
                                     <button id="dlStack" class="dl-btn" type="button" data-layout="stack">上下拼</button>
                                     <button id="dlSide" class="dl-btn" type="button" data-layout="side">左右拼</button>
                                 </div>
                                 <!-- 上下拼内部的排版：机身上下居中、或者机身在左文案在右。画布形状与下区照片都一样。 -->
-                                <div class="device-layout device-stack-style" id="deviceStackStyle" hidden>
+                                <div class="device-layout device-stack-style dev-subseg" id="deviceStackStyle" hidden>
                                     <span class="dl-label">排版</span>
                                     <button id="dsSplit" class="dl-btn" type="button" data-stack-style="split">居中</button>
                                     <button id="dsAside" class="dl-btn" type="button" data-stack-style="aside">左机右文</button>
                                 </div>
-                                <!-- 画布底纸：机型卡片那张纸的底色 / 纸纹 / 底图。所有版式通用：经典版默认米色纸，
-                                     上下拼 / 左右拼默认是照片虚化底；设了底纸后由底纸接管那半边的背景。
-                                     默认无底色 + 纯色 = 保持版式自带底纸不变。术语刻意避开「纹理」「强度」——
-                                     那两个词属于「边框 → 填充」，两处同名正是用户搞混的根源。 -->
-                                <div class="param-group" id="grpCanvasBg" hidden>
-                                    <div class="pg-title collapsible">画布底纸</div>
-                                    <div class="hint-box">机型卡片这张「纸」：底色、纸纹、底图。与「背景模糊」二选一：有画布底纸时背景模糊失效，开启背景模糊时底纸自动清除；点「清除底纸」回到版式自带底纸。</div>
-                                    <div class="param-row">
-                                        <label>底色</label>
-                                        <input type="color" id="cpCanvasColor" class="ctl-cl" value="#ffffff" title="整张画布的底色；点「默认」回到机型自带的米色纸" />
-                                        <span class="pval" id="lblCanvasColor"></span>
+                                <div class="hint-box" id="deviceNoStackHint" hidden>这款机型还没有拼图版式（上下拼 / 左右拼），目前只能用经典版式。</div>
+                            </div>
+
+                            <!-- 文案行：品牌 / 型号 / 镜头 / 曝光 / 日期，一行一行挑要不要。
+                                 关掉几行时机身与文案整块重新居中，不会留一块挖空的行。 -->
+                            <div class="param-group dev-section" id="grpDeviceRows" hidden>
+                                <div class="dev-sec-head">
+                                    <span class="pg-title">文案</span>
+                                    <button id="btnDeviceRowsAll" class="dev-link" type="button" hidden title="把五行文案全部打开">全开</button>
+                                </div>
+                                <div class="device-layout device-rows dev-chips" id="deviceRows" hidden>
+                                    <button class="dl-btn" type="button" data-row="brand">品牌</button>
+                                    <button class="dl-btn" type="button" data-row="model">型号</button>
+                                    <button class="dl-btn" type="button" data-row="lens">镜头</button>
+                                    <button class="dl-btn" type="button" data-row="spec">曝光</button>
+                                    <button class="dl-btn" type="button" data-row="date">日期</button>
+                                </div>
+                                <!-- 日期 / 地点：日期默认跟照片 EXIF 的年月，也能手填；地点跟模板，随时可改。
+                                     日期清空 = 重新跟随照片（占位里写着此刻会印什么）。 -->
+                                <div class="device-caption dev-fields" id="deviceCaption" hidden>
+                                    <div class="param-row dev-field">
+                                        <label for="dcDate">日期</label>
+                                        <input type="text" id="dcDate" class="ctl-tx" maxlength="24"
+                                            placeholder="跟随照片" autocomplete="off" spellcheck="false"
+                                            title="留空 = 跟随照片 EXIF 的年月；手填后这张卡固定用你写的">
+                                        <button id="dcDateAuto" class="dc-auto" type="button" hidden
+                                            title="清掉手填的日期，重新跟随照片 EXIF">跟随</button>
+                                    </div>
+                                    <div class="param-row dev-field">
+                                        <label for="dcPlace">地点</label>
+                                        <input type="text" id="dcPlace" class="ctl-tx" maxlength="24"
+                                            placeholder="可不填，如 杭州" autocomplete="off" spellcheck="false"
+                                            title="日期行里「·」后面的地点；留空就只印日期">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 照片取景：照片盖进屏幕后还能挪和缩放，不改机身与屏幕的对位 -->
+                            <div class="device-focus dev-section" id="deviceFocus" hidden>
+                                <div class="dev-sec-head">
+                                    <span class="pg-title">照片取景</span>
+                                    <button id="dfReset" class="dev-link" type="button" title="水平、垂直、缩放回到初始值">复位</button>
+                                </div>
+                                <div class="df-row">
+                                    <label for="dfX">水平</label>
+                                    <input type="range" id="dfX" min="-100" max="100" value="0" step="1" title="双击回到 0">
+                                    <span class="df-val" id="dfValX">0</span>
+                                </div>
+                                <div class="df-row">
+                                    <label for="dfY">垂直</label>
+                                    <input type="range" id="dfY" min="-100" max="100" value="0" step="1" title="双击回到 0">
+                                    <span class="df-val" id="dfValY">0</span>
+                                </div>
+                                <div class="df-row">
+                                    <label for="dfZoom">缩放</label>
+                                    <input type="range" id="dfZoom" min="60" max="200" value="100" step="1" title="双击回到 100%">
+                                    <span class="df-val" id="dfValZoom">100%</span>
+                                </div>
+                                <!-- 照片旋转：上下拼 / 左右拼的两侧各转各的，只转槽里的照片，机身与槽位不动 -->
+                                <div class="device-spin" id="deviceSpin" hidden>
+                                    <div class="df-title">照片旋转</div>
+                                    <div class="ds-row" data-spin="0">
+                                        <label id="dsLbl0">上区屏幕</label>
+                                        <button class="ds-btn" type="button" data-spin-dir="-1" title="这一侧的照片逆时针转 90°" aria-label="逆时针旋转 90°">↺</button>
+                                        <span class="ds-val" id="dsVal0">0°</span>
+                                        <button class="ds-btn" type="button" data-spin-dir="1" title="这一侧的照片顺时针转 90°" aria-label="顺时针旋转 90°">↻</button>
+                                    </div>
+                                    <div class="ds-row" data-spin="1">
+                                        <label id="dsLbl1">下区照片</label>
+                                        <button class="ds-btn" type="button" data-spin-dir="-1" title="这一侧的照片逆时针转 90°" aria-label="逆时针旋转 90°">↺</button>
+                                        <span class="ds-val" id="dsVal1">0°</span>
+                                        <button class="ds-btn" type="button" data-spin-dir="1" title="这一侧的照片顺时针转 90°" aria-label="顺时针旋转 90°">↻</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 卡片背景：照片虚化 / 底纸 二选一（有底纸时背景模糊失效，两者只能同时活一个）。
+                                 默认「照片虚化」；选「底纸」才展开底色、色板与纸面（纯色 / 纸纹 / 整张底图）。
+                                 「恢复默认」回到机型自带米色纸（清掉纸纹 / 底图 / 自定义底色），留在底纸模式。 -->
+                            <div class="param-group dev-section" id="grpDeviceBg" hidden>
+                                <div class="dev-sec-head">
+                                    <span class="pg-title">卡片背景</span>
+                                    <button id="btnCanvasBgReset" class="dev-link" type="button" hidden title="回到机型默认的米色纸（清除纸纹 / 底图 / 自定义底色）">恢复默认</button>
+                                </div>
+                                <div class="dev-seg dev-bgseg" id="deviceBgModeSeg" role="group" aria-label="卡片背景" hidden>
+                                    <button id="dbgBlur" class="dl-btn" type="button" data-device-bg="blur" aria-pressed="true">照片虚化</button>
+                                    <button id="dbgPaper" class="dl-btn" type="button" data-device-bg="paper" aria-pressed="false">底纸</button>
+                                </div>
+                                <div class="dev-bg-pane" id="deviceBgBlurPane">
+                                    <!-- 背景模糊：0-100% = 预设模糊强度的百分比；100% = 预设原样（最糊），0% = 全清 -->
+                                    <div class="param-row" id="rowDeviceBgBlur" hidden>
+                                        <label for="dfBgBlur">模糊</label>
+                                        <input type="range" id="dfBgBlur" class="ctl-rng" min="0" max="100" step="5" value="100"
+                                               title="相机背景虚化程度；100% = 预设原样（最糊），往下拖逐渐清晰至 0% 全清" />
+                                        <span class="pval" id="lblDeviceBgBlur"></span>
+                                        <button type="button" class="dev-switch" id="btnDeviceBgBlurToggle"
+                                                role="switch" aria-pressed="true"
+                                                title="开启 / 关闭背景模糊"><span class="dev-switch-label">已开启</span></button>
+                                    </div>
+                                </div>
+                                <div class="dev-bg-pane" id="grpCanvasBg" hidden>
+                                    <div class="param-row dev-color-row">
+                                        <label for="cpCanvasColor">底色</label>
+                                        <input type="color" id="cpCanvasColor" class="ctl-cl" value="#f7f4ec" title="整张画布的底色" />
+                                        <span class="pval dev-hex" id="lblCanvasColor">机型默认</span>
                                         <button type="button" class="mini-btn chk-default-btn" id="btnCanvasColorDefault" title="回到机型自带的米色纸底">默认</button>
                                     </div>
                                     <div class="canvas-swatches" id="canvasColorSwatches" role="group" aria-label="画布底色色板"></div>
                                     <div class="param-row">
-                                        <label>纸面</label>
+                                        <label for="cbCanvasBgMode">纸面</label>
                                         <select id="cbCanvasBgMode" class="ctl-sel">
                                             <option value="solid">纯色</option>
                                             <option value="texture">纸纹</option>
                                             <option value="image">整张底图</option>
                                         </select>
                                     </div>
-                                    <button class="mini-btn block" id="btnCanvasBgImage" type="button" style="display:none;"
-                                            title="上传一张图铺满整张画布当底（按 cover 裁切，不平铺）">上传底图</button>
+                                    <button class="mini-btn dev-upload-btn" id="btnCanvasBgImage" type="button" style="display:none;"
+                                            title="上传一张图作为画布底图（默认完整显示整张图不裁切；可用下方「底图缩放」放大）">上传底图</button>
                                     <div class="param-row" id="rowCanvasBgTexture" style="display:none;">
-                                        <label>纸纹</label>
+                                        <label for="cbCanvasBgTexture">纸纹</label>
                                         <select id="cbCanvasBgTexture" class="ctl-sel"></select>
                                     </div>
-                                    <div class="btn-row" id="rowCanvasBgTextureBtns" style="display:none;">
+                                    <div class="btn-row dev-texbtns" id="rowCanvasBgTextureBtns" style="display:none;">
                                         <button class="mini-btn" id="btnCanvasBgBuiltin" type="button">内置纸纹</button>
                                         <button class="mini-btn" id="btnCanvasBgUpload" type="button">上传纸纹</button>
                                     </div>
@@ -762,84 +1064,22 @@
                                         <span class="pval" id="lblCanvasBgOpacity"></span>
                                     </div>
                                     <div class="param-row" id="rowCanvasBgScale" style="display:none;">
-                                        <label>纸纹粗细</label>
+                                        <label id="lblCanvasBgScaleLabel">纸纹粗细</label>
                                         <input type="range" id="slCanvasBgScale" class="ctl-rng" min="10" max="300" step="5" value="100" />
                                         <span class="pval" id="lblCanvasBgScale"></span>
                                     </div>
-                                    <div class="hint-box" id="hintCanvasBg" style="display:none;">纯色：整张纸一个底色。纸纹：牛皮纸 / 亚麻 / 木纹等平铺质感。整张底图：上传一张图铺满画布。</div>
+                                    <div class="hint-box" id="hintCanvasBg" style="display:none;">纯色：整张纸一个底色。纸纹：牛皮纸 / 亚麻 / 木纹等平铺质感。整张底图：上传一张图当底，默认完整显示不裁切，可用「底图缩放」放大。</div>
                                     <button class="mini-btn block" id="btnCanvasBgClear" type="button">清除底纸</button>
                                 </div>
-                                <!-- 相机背景模糊：三个版式通用，开关始终显示。开启后整张卡铺虚化照片当底；
-                                     与「画布底纸」二选一：有底纸时背景模糊失效（显示已关闭），开背景模糊会清掉底纸。
-                                     0-100% = 预设模糊强度的百分比：100% = 预设原样（最糊，默认），0% = 全清。
-                                     旧工程自动按原观感换算成新刻度。 -->
-                                <div class="param-row" id="rowDeviceBgBlur" hidden>
-                                    <label for="dfBgBlur">背景模糊</label>
-                                    <input type="range" id="dfBgBlur" class="ctl-rng" min="0" max="100" step="5" value="100"
-                                           title="相机背景虚化程度；100% = 预设原样（最糊），往下拖逐渐清晰至 0% 全清" />
-                                    <span class="pval" id="lblDeviceBgBlur"></span>
-                                    <button type="button" class="mini-btn chk-default-btn" id="btnDeviceBgBlurToggle"
-                                            aria-pressed="false"
-                                            title="开启 / 关闭背景模糊">已关闭</button>
-                                </div>
-                                <!-- 文案行：品牌 / 型号 / 镜头 / 曝光 / 日期，一行一行挑要不要。
-                                     关掉几行时机身与文案整块重新居中，不会留一块挖空的行。 -->
-                                <div class="device-layout device-rows" id="deviceRows" hidden>
-                                    <span class="dl-label">文案</span>
-                                    <button class="dl-btn" type="button" data-row="brand">品牌</button>
-                                    <button class="dl-btn" type="button" data-row="model">型号</button>
-                                    <button class="dl-btn" type="button" data-row="lens">镜头</button>
-                                    <button class="dl-btn" type="button" data-row="spec">曝光</button>
-                                    <button class="dl-btn" type="button" data-row="date">日期</button>
-                                </div>
-                                <!-- 日期 / 地点：日期默认跟照片 EXIF 的年月，也能手填；地点跟模板，随时可改。
-                                     日期清空 = 重新跟随照片（占位里写着此刻会印什么）。 -->
-                                <div class="device-caption" id="deviceCaption" hidden>
-                                    <div class="param-row">
-                                        <label for="dcDate">日期</label>
-                                        <input type="text" id="dcDate" class="ctl-tx" maxlength="24"
-                                            placeholder="跟随照片" autocomplete="off" spellcheck="false"
-                                            title="留空 = 跟随照片 EXIF 的年月；手填后这张卡固定用你写的">
-                                        <button id="dcDateAuto" class="dc-auto" type="button" hidden
-                                            title="清掉手填的日期，重新跟随照片 EXIF">跟随</button>
-                                    </div>
-                                    <div class="param-row">
-                                        <label for="dcPlace">地点</label>
-                                        <input type="text" id="dcPlace" class="ctl-tx" maxlength="24"
-                                            placeholder="可不填，如 杭州" autocomplete="off" spellcheck="false"
-                                            title="日期行里「·」后面的地点；留空就只印日期">
-                                    </div>
-                                </div>
-                                <div class="hint-box" id="deviceNoStackHint" hidden>这款机型还没有拼图版式（上下拼 / 左右拼），目前只能用经典版式。</div>
-                                <!-- 照片取景：照片盖进屏幕后还能挪和缩放，不改机身与屏幕的对位 -->
-                                <div class="device-focus" id="deviceFocus" hidden>
-                                    <div class="df-title">照片取景</div>
-                                    <div class="df-row"><label>水平</label><input type="range" id="dfX" min="-100" max="100" value="0" step="1"></div>
-                                    <div class="df-row"><label>垂直</label><input type="range" id="dfY" min="-100" max="100" value="0" step="1"></div>
-                                    <div class="df-row"><label>缩放</label><input type="range" id="dfZoom" min="60" max="200" value="100" step="1"></div>
-                                    <button id="dfReset" class="side-action" type="button">复位取景</button>
-                                    <!-- 照片旋转：上下拼 / 左右拼的两侧各转各的，只转槽里的照片，机身与槽位不动 -->
-                                    <div class="device-spin" id="deviceSpin" hidden>
-                                        <div class="df-title">照片旋转</div>
-                                        <div class="ds-row" data-spin="0">
-                                            <label id="dsLbl0">上区屏幕</label>
-                                            <button class="ds-btn" type="button" data-spin-dir="-1" title="这一侧的照片逆时针转 90°" aria-label="逆时针旋转 90°">↺</button>
-                                            <span class="ds-val" id="dsVal0">0°</span>
-                                            <button class="ds-btn" type="button" data-spin-dir="1" title="这一侧的照片顺时针转 90°" aria-label="顺时针旋转 90°">↻</button>
-                                        </div>
-                                        <div class="ds-row" data-spin="1">
-                                            <label id="dsLbl1">下区照片</label>
-                                            <button class="ds-btn" type="button" data-spin-dir="-1" title="这一侧的照片逆时针转 90°" aria-label="逆时针旋转 90°">↺</button>
-                                            <span class="ds-val" id="dsVal1">0°</span>
-                                            <button class="ds-btn" type="button" data-spin-dir="1" title="这一侧的照片顺时针转 90°" aria-label="顺时针旋转 90°">↻</button>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div class="btn-row">
-                                    <button id="btnReframeDevice" class="mini-btn" type="button" hidden title="重新框选屏幕的三个角；保存后直接替换当前机型的素材与模板">重框屏幕</button>
-                                    <button id="btnDeviceDelete" class="mini-btn" type="button" hidden title="永久删除当前机型（含内置机型）">删除机型</button>
-                                </div>
-                                <div class="hint-box">重框屏幕保存后会直接替换原来的素材与模板，不再另存「（我的）」副本。</div>
+                            </div>
+
+                            <!-- 底部维护：重框屏幕（次要）与删除机型（危险），解释收进 tooltip -->
+                            <div class="dev-foot" id="devFoot" hidden>
+                                <button id="btnReframeDevice" class="dev-link" type="button" hidden
+                                        title="重新框选屏幕的三个角；保存后直接替换当前机型的素材与模板，不再另存「（我的）」副本">重框屏幕</button>
+                                <span class="dev-foot-gap"></span>
+                                <button id="btnDeviceDelete" class="dev-link dev-danger" type="button" hidden
+                                        title="永久删除当前机型（含内置机型）">删除机型</button>
                             </div>
                         </div>
                     </div>
@@ -1336,88 +1576,41 @@
 
                     <!-- ══ Tab5 Logo ══ -->
                     <div class="tab-panel" id="panel-logo">
-                        <div class="param-group">
-                            <div class="pg-title collapsible">图标库</div>
-                            <div class="pool-title">内置标记 <span class="cnt" id="markCnt"></span></div>
-                            <div class="icon-pool" id="markIconBox"></div>
-                            <div class="pool-title">品牌 Logo <span class="cnt" id="brandCnt"></span></div>
-                            <div class="icon-pool" id="brandIconBox"></div>
-                            <div class="pool-title">自定义图标 <span class="cnt" id="customIconCnt"></span></div>
-                            <div class="icon-pool" id="customIconBox"></div>
-                            <!-- 空池时的完整引导。放在命名提示之前:空池时两个池子连同标题都会被隐藏
-                                 (renderLogoPools 里 list.length 为 0 就 display:none),首屏只剩这两块,
-                                 所以必须先讲"为什么是空的、该怎么办",再讲命名细则。
-                                 两块都不要放进 #customIconBox/#brandIconBox 内部 ——
-                                 renderLogoPools 用子元素数量做「DOM 是否还在」的守卫,混进去会让守卫判错。 -->
-                            <div class="hint-box" id="logoPoolHint" style="display:none;">
-                                <b>品牌 Logo 需要你自己添加。</b>本软件不随包分发任何品牌的图形素材（商标与著作权原因），
-                                所以这里是空的 —— 是有意为之，不是坏了。<br />
-                                <b>①</b> 到品牌官网下载官方 PNG（相机说明书、包装上的图也可以）；<br />
-                                <b>②</b> 点下方「+ 添加自定义图标」导入，或直接把图片文件拖进来；<br />
-                                <b>③</b> 用品牌名给文件命名，之后软件会按照片 EXIF 自动匹配对应图标。<br />
-                                <b>批量导入</b>：手上有 Eagle 素材包（.eaglepack）的话，点「导入 Logo 素材包」一次性导入整包，
-                                素材名就是品牌名（如 <b>Canon_White</b>），无需手动改名。
-                            </div>
-                            <!-- 常驻的命名提示:池子非空时才是它最有用的时刻(用户正要导入或已导入) -->
-                            <div class="pool-note" id="logoNameTip">
-                                命名规则：文件名写成品牌名，软件就会按照片 EXIF 自动选用 ——
-                                <b>Canon.png</b>、<b>SONY_White.png</b>、<b>FUJIFILM_Color.png</b>；
-                                带机型也行（<b>Canon EOS R5.png</b>）。导入后双击图标可重命名。
-                            </div>
-                            <div class="btn-row">
-                                <button class="mini-btn" id="btnAddCustomIcon">+ 添加自定义图标</button>
-                                <button class="mini-btn" id="btnImportLogoPack" title="导入 Eagle 素材包(.eaglepack)，自动按素材名识别品牌，之后按 EXIF 自动匹配">导入 Logo 素材包</button>
-                                <button class="mini-btn" id="btnTextToImage" title="把输入的文字渲染成透明PNG,像Logo一样可拖拽/缩放/旋转">文字转图片</button>
-                            </div>
-                            <div class="param-row">
-                                <input type="text" id="tfTextToImage" class="ctl-tx" placeholder="转图片的文字(如: 摄于杭州 · 2026)" />
-                            </div>
-                            <div class="param-row" id="rowT2iStyle" style="display:none">
-                                <label>字体</label>
-                                <select id="cbT2iFont" class="ctl-sel">
-                                    <option value='"Microsoft YaHei","PingFang SC",sans-serif'>雅黑(默认)</option>
-                                    <option value='"SimHei",sans-serif'>黑体</option>
-                                    <option value='"KaiTi","STKaiti",serif'>楷体</option>
-                                    <option value='"SimSun","NSimSun",serif'>宋体</option>
-                                    <option value='"FangSong","STFangsong",serif'>仿宋</option>
-                                    <option value='"STXingkai","KaiTi",cursive'>华文行楷</option>
-                                    <option value='"LiSu","STLiti",serif'>隶书</option>
-                                    <option value='"STXinwei","SimHei",serif'>华文新魏</option>
-                                    <option value='"STCaiyun","SimHei",serif'>华文彩云</option>
-                                    <option value='"STLiti","STXingkai",cursive'>华文隶书</option>
-                                    <option value='"YouYuan","Microsoft YaHei",sans-serif'>幼圆</option>
-                                    <option value='"FZShuTi","STXingkai",cursive'>方正舒体</option>
-                                    <option value='"FZYaoTi","KaiTi",serif'>方正姚体</option>
-                                    <option value='"STHupo","SimHei",serif'>华文琥珀</option>
-                                    <option value='"Comic Sans MS",cursive'>Comic(手写感)</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowT2iColor" style="display:none">
-                                <label>颜色</label>
-                                <input type="color" id="cpT2iColor" class="ctl-cl" value="#000000" />
-                            </div>
-                            <div class="param-row" id="rowT2iEffect" style="display:none">
-                                <label>效果</label>
-                                <select id="cbT2iEffect" class="ctl-sel">
-                                    <option value="none">无</option>
-                                    <option value="stroke">描边</option>
-                                    <option value="shadow">阴影</option>
-                                    <option value="gradient">渐变</option>
-                                    <option value="outline">镂空描边</option>
-                                </select>
-                            </div>
-                        </div>
-
                         <div class="param-group" id="grpElManage">
-                            <div class="pg-title collapsible">元素管理</div>
+                            <div class="pg-title collapsible">图层</div>
                             <div class="el-status" id="elStatus">未选中元素</div>
                             <div class="el-list" id="elList"></div>
+                            <!-- 设计室照片框属性：仅在选中照片框时出现 -->
+                            <div id="grpFrameProps" hidden>
+                                <div class="param-row"><label>取景</label><select id="cbFrameFit" class="ctl-sel" title="填满裁切 = cover；完整显示 = contain（框内留白）"><option value="cover">填满裁切</option><option value="contain">完整显示</option></select></div>
+                                <div class="param-row"><label>框内缩放</label><input type="range" id="slFrameZoom" class="ctl-rng" min="10" max="500" step="1" value="100" /><span class="pval" id="lblFrameZoom">100%</span></div>
+                                <div class="param-row"><label>水平偏移</label><input type="range" id="slFrameOffX" class="ctl-rng" min="-100" max="100" step="1" value="0" /></div>
+                                <div class="param-row"><label>垂直偏移</label><input type="range" id="slFrameOffY" class="ctl-rng" min="-100" max="100" step="1" value="0" /></div>
+                                <div class="param-row"><label>圆角</label><input type="range" id="slFrameRadius" class="ctl-rng" min="0" max="50" step="1" value="2" /><span class="pval" id="lblFrameRadius">2%</span></div>
+                                <div class="param-row"><label>白边</label><input type="range" id="slFrameBorder" class="ctl-rng" min="0" max="80" step="1" value="0" /><span class="pval" id="lblFrameBorder">0%</span></div>
+                                <div class="param-row"><label>白边颜色</label><input type="color" id="cpFrameBorder" class="ctl-cl" value="#ffffff" /></div>
+                                <div class="param-row chk-row"><label>投影</label><input type="checkbox" id="cbFrameShadow" class="ctl-chk" checked /></div>
+                                <div class="param-row"><label>旋转</label><input type="range" id="slFrameRot" class="ctl-rng" min="0" max="360" step="1" value="0" /><span class="pval" id="lblFrameRot">0°</span></div>
+                                <div class="param-row"><label>透明度</label><input type="range" id="slFrameOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" /><span class="pval" id="lblFrameOpacity">100%</span></div>
+                                <div class="btn-row btn-4">
+                                    <button class="mini-btn" id="btnFrameTop" type="button" title="把选中照片框放到最上层">置顶</button>
+                                    <button class="mini-btn" id="btnFrameUp" type="button">上移</button>
+                                    <button class="mini-btn" id="btnFrameDown" type="button">下移</button>
+                                    <button class="mini-btn" id="btnFrameBottom" type="button" title="把选中照片框放到最下层">置底</button>
+                                </div>
+                                <div class="btn-row btn-1">
+                                    <button class="mini-btn" id="btnFrameRemove" type="button" title="删除选中的照片框">删除照片框</button>
+                                </div>
+<!--                                <div class="hint-box">框内取景：选中照片框后拖上面的滑块调整框内照片的缩放与位置；框本身可拖动、拖角缩放、顶部把手旋转。</div>-->
+                            </div>
+                            <div id="grpElGeneric">
                             <div class="pool-note" id="elTextStyleHint" style="display:none">这段文字的内容 / 字体 / 字号 / 颜色 / 描边 / 阴影在「文字」页签里调；这里只调位置、旋转和层级。</div>
                             <div class="param-row"><label>位置 X</label><input type="number" id="inpElX" class="ctl-num" min="0" step="1" value="0" title="元素中心 X(像素),方向键微移 / 直接输入精确值" /></div>
                             <div class="param-row"><label>位置 Y</label><input type="number" id="inpElY" class="ctl-num" min="0" step="1" value="0" title="元素中心 Y(像素),方向键微移 / 直接输入精确值" /></div>
                             <div class="param-row"><label>透明度</label><input type="range" id="slActiveIconOpacity" class="ctl-rng" min="0" max="100" value="100" /><input type="number" id="inpElOpacity" class="ctl-num" min="0" max="100" step="1" value="100" /><span class="pval" id="lblActiveIconOpacity"></span></div>
                             <div class="param-row" id="rowElSize"><label id="lblElSizeName">缩放</label><input type="range" id="slElementSize" class="ctl-rng" min="0" max="1000" step="1" value="500" /><input type="number" id="inpElSize" class="ctl-num" min="16" max="500" step="1" value="500" /><span class="pval" id="lblElementSize"></span></div>
                             <div class="param-row"><label>旋转</label><input type="range" id="slElementRotation" class="ctl-rng" min="0" max="360" value="0" /><input type="number" id="inpElRotation" class="ctl-num" min="0" max="360" step="1" value="0" /><span class="pval" id="lblElementRotation"></span></div>
+                            </div>
                             <div class="btn-row btn-3">
                                 <button class="mini-btn" id="btnCopySelectedElement">复制 (Ctrl+C)</button>
                                 <button class="mini-btn" id="btnPasteClipboardElement">粘贴 (Ctrl+V)</button>
@@ -1427,66 +1620,18 @@
                         </div>
                     </div>
 
-                    <!-- ══ Tab6 样式 ══ -->
-                    <div class="tab-panel" id="panel-template">
-                        <div class="param-group">
-                            <div class="pg-title collapsible">样式信息</div>
-                            <div class="hint-box">「样式」= 边框 + 文字 + Logo 的整套外观，保存在本机，可随时套用到其它照片。</div>
-                            <div class="param-row"><label>名称</label><input type="text" id="tfTemplateName" class="ctl-tx" placeholder="样式名称" /></div>
-                            <div class="param-row"><label>标签</label><input type="text" id="tfTemplateTag" class="ctl-tx" placeholder="分类标签" /></div>
-                        </div>
-                        <div class="param-group" id="tplSavedGroup">
-                            <div class="pg-title collapsible">
-                                <span class="pg-title-text">已保存的样式</span>
-                                <span id="tplCount" class="tpl-count" hidden></span>
-                                <button id="btnRefreshTemplates" class="tpl-refresh" type="button" title="刷新样式列表" aria-label="刷新样式列表">↻</button>
-                            </div>
-                            <div class="tpl-search-wrap">
-                                <input type="text" id="tfTemplateSearch" class="ctl-tx tpl-search" placeholder="搜索样式名称 / 标签…" aria-label="搜索已保存的样式" autocomplete="off" />
-                                <button id="btnClearTplSearch" class="tpl-search-clear" type="button" title="清空搜索" aria-label="清空搜索" hidden>×</button>
-                            </div>
-                            <div class="tpl-tools">
-                                <select id="cbTplSort" class="ctl-sel tpl-sort" aria-label="样式排序">
-                                    <option value="name">按名称</option>
-                                    <option value="mtime">最近修改</option>
-                                    <option value="recent">最近使用</option>
-                                </select>
-                                <button id="btnTplFavOnly" class="tpl-fav-only" type="button" title="只看收藏的样式" aria-pressed="false">☆ 只看收藏</button>
-                            </div>
-                            <div id="lvPresets" class="tpl-list" role="region" aria-label="已保存的样式列表"></div>
-                            <div class="tpl-footnote">单击卡片应用 · <b>⋯</b> 重命名 / 删除</div>
-                        </div>
-                        <div class="param-group">
-                            <div class="pg-title collapsible">保存 / 导入导出</div>
-                            <div class="param-row chk-row">
-                                <label>同步时适配横竖方向</label>
-                                <input type="checkbox" id="cbSyncAdapt" class="ctl-chk" checked="checked" title="批量同步到横竖不一致的照片时,按目标尺寸换算边距与圆角,保持视觉比例一致;关闭则逐字复制当前边距" />
-                            </div>
-                            <div class="btn-row btn-2">
-                                <button class="mini-btn primary" id="btnSaveTemplate">保存</button>
-                                <button class="mini-btn" id="btnSaveTemplateAs" title="用新名字存一份，原来的样式保留">另存为</button>
-                            </div>
-                            <div class="btn-row btn-2">
-                                <button class="mini-btn" id="btnExportTemplate">导出 .qfs</button>
-                                <button class="mini-btn" id="btnImportTemplate">导入</button>
-                            </div>
-                            <div class="btn-row btn-2">
-                                <button class="mini-btn" id="btnExportConfig" title="把当前边框+参数+签名导出为轻量 JSON（不含照片），可备份/分享">导出配置</button>
-                                <button class="mini-btn" id="btnImportConfig" title="读取配置 JSON 还原边框与参数（照片不变）">导入配置</button>
-                            </div>
-                            <div class="btn-row btn-2">
-                                <button class="mini-btn" id="btnCopyShareCode" title="把当前配置压成一段文本分享码复制到剪贴板，对方粘贴即可导入（不含照片）">复制分享码</button>
-                                <button class="mini-btn" id="btnImportShareCode" title="粘贴别人发来的分享码导入配置（照片不变）">粘贴分享码</button>
-                            </div>
-                            <div class="hint-box">「导出 .qfs」含照片工程；「导出配置」为轻量 JSON 不含照片，适合备份与分享。</div>
-                        </div>
-                    </div>
-
                     <!-- ══ Tab7 拼图 ══ -->
                     <div class="tab-panel" id="panel-puzzle">
                         <div class="param-group">
                             <div class="pg-title collapsible">拼图布局</div>
                             <div class="el-status" id="lblPuzzleSlot">当前格子：未启用</div>
+                        <div id="puzzleSlotBar" class="puzzle-slot-bar" role="toolbar" aria-label="选中格子操作" hidden>
+                            <span class="psb-title" id="psbTitle">格子</span>
+                            <button id="psbReplace" type="button" title="从文件选择一张照片替换这一格">替换</button>
+                            <button id="psbRotate" type="button" title="这一格的照片旋转 90°">旋转</button>
+                            <button id="psbReset" type="button" title="重置这一格图片的缩放和偏移，格子大小不变">图片复位</button>
+                            <button id="psbClear" type="button" title="清空这一格（照片仍留在胶片条）">清空</button>
+                        </div>
                             <div class="btn-row btn-12" id="puzzleLayouts"></div>
                             <div class="pz-hint">点画布选中格子，再点左侧照片放入；勾选多张后用「一键铺满」按勾选顺序填入。</div>
                             <div class="pz-style-label">风格</div>
@@ -1700,6 +1845,7 @@
                             <div class="fold-notice" id="foldNotice" hidden>
                                 <span id="foldNoticeText"></span>
                                 <button type="button" class="mini-btn" id="btnExpandAll" title="展开全部低频参数组">全部展开</button>
+                                <button type="button" class="mini-btn" id="btnFoldReset" title="把低频参数组恢复成默认收起">恢复默认折叠</button>
                             </div>
                             <span class="pg-title-actions" id="gradeTitleActions">
                                 <span class="grade-more-wrap" id="gradeMoreWrap">
@@ -3231,6 +3377,7 @@
     <script src="js/app-style-params.js"></script>
     <script src="js/app-render.js"></script>
     <script src="js/app-elements.js"></script>
+    <script src="js/app-board.js"></script>
     <script src="js/app-view.js"></script>
     <script src="js/app-rulers.js"></script>
     <script src="js/app-state.js"></script>

@@ -4684,8 +4684,14 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
             this.batchElOps();
         });
         // ── 文字工具：新建 / 内容 / 字体 / 字号 / 颜色 ──
-        // 「添加文字」只保留在右侧「文字」页签：点它进入添加模式，再双击画布落字。
+        // 「添加文字」在右侧「文字」页签（beginAddText 内部会切过去），
+        // 但新布局取消了「文字」页签按钮，所以画布栏另外留了两个常驻入口：
+        // btnCanvasAddText（直接进添加模式）与 btnCanvasTextPanel（打开文字面板调 EXIF 参数条等）。
         bindBtn('btnAddFreeText', () => this.addFreeText());
+        bindBtn('btnCanvasAddText', () => this.beginAddText());
+        bindBtn('btnCanvasTextPanel', () => this.switchTab('text'));
+        // 左轨 Logo 抽屉里的「图层 / 元素…」：等价于旧版的「Logo」页签
+        bindBtn('btnOpenElPanel', () => this.switchTab('logo'));
         {
             const tf = $('tfElText');
             const applyText = () => {
