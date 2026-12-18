@@ -219,10 +219,11 @@ window.App = {
     },
 
     init() {
-        this.initSplash();
+        if (this.initSplash) this.initSplash();
         this.cacheDom();
         this._bgBlurDefault = this.readBgBlurDefault();
         this.bind();
+        if (this.initBoard) this.initBoard();
         if (this.initImmersive) this.initImmersive();
         if (this.initPresetWall) this.initPresetWall();
         if (this.initCrop) this.initCrop();
@@ -480,7 +481,13 @@ window.App = {
         const K_SIDE_W = 'qfs_sidebar_width';
         const K_INSP_W = 'qfs_inspector_width';
         const num = (k, d) => { const v = parseInt(localStorage.getItem(k) || '', 10); return isFinite(v) ? v : d; };
-        side.style.width = Math.max(180, Math.min(360, num(K_SIDE_W, 236))) + 'px';
+        // P1：左栏 = 58px icon 轨 + 抽屉。存的宽度按整条左栏计；旧版存的是抽屉宽（180~360），
+        // 迁移时补上轨道 58px，避免升级后抽屉被挤扁。
+        let savedSideW = num(K_SIDE_W, 292);
+        try {
+            if (localStorage.getItem(K_SIDE_W) !== null && savedSideW < 240) savedSideW += 58;
+        } catch (_) { /* 隐私模式 */ }
+        side.style.width = Math.max(240, Math.min(440, savedSideW)) + 'px';
         insp.style.width = Math.max(260, Math.min(440, num(K_INSP_W, 308))) + 'px';
         const fit = () => { if (this._followFit && this.image) setTimeout(() => this.fitZoom(), 40); };
         const sync = () => {
@@ -545,7 +552,7 @@ window.App = {
                 el.addEventListener('pointercancel', up);
             });
         };
-        bindResize(this.$('sidebarResizer'), side, K_SIDE_W, 180, 360, 236, 1);
+        bindResize(this.$('sidebarResizer'), side, K_SIDE_W, 240, 440, 292, 1);
         bindResize(this.$('inspectorResizer'), insp, K_INSP_W, 260, 440, 308, -1);
         // Ctrl+[ / Ctrl+] 收起展开(Mac 为 ⌘)。Tab 键留给焦点导航,不抢。
         document.addEventListener('keydown', (e) => {
@@ -755,7 +762,39 @@ window.App = {
             const v = parseFloat(String(e.target.value).replace('%', ''));
             // 夹取交给 setZoom（内部统一按 ZOOM_MIN/ZOOM_MAX 处理），这里只做数字解析
             if (!isNaN(v)) this.setZoom(v / 100);
+            else d.zoomInput.value = Math.round((this.zoom || 1) * 100) + '%';
         });
+        // 顶栏缩放入口：平时只显示百分比，点开才是滑杆 + 精确输入 + 两个快捷档
+        const zoomBtn = this.$('btnZoom');
+        const zoomPop = this.$('zoomPop');
+        const zoomWrap = this.$('zoomWrap');
+        if (zoomBtn && zoomPop) {
+            const setZoomPop = (open) => {
+                zoomPop.hidden = !open;
+                zoomBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            };
+            zoomBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const open = zoomPop.hidden;
+                setZoomPop(open);
+                if (open) {
+                    const r = this.$('zoomRange');
+                    if (r) r.focus();
+                }
+            });
+            document.addEventListener('pointerdown', (e) => {
+                if (zoomPop.hidden) return;
+                if (zoomWrap && zoomWrap.contains(e.target)) return;
+                setZoomPop(false);
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && !zoomPop.hidden) setZoomPop(false);
+            });
+            const z100 = this.$('btnZoom100');
+            if (z100) z100.addEventListener('click', () => { this.setZoom(1); setZoomPop(false); });
+            const zFit = this.$('btnZoomFit');
+            if (zFit) zFit.addEventListener('click', () => { this.fitZoom(); setZoomPop(false); });
+        }
         d.presetSearch.addEventListener('input', () => this.filterTree(d.presetSearch.value.trim()));
         const borderBackWall = this.$('btnBorderBackWall');
         if (borderBackWall) {
@@ -766,11 +805,31 @@ window.App = {
             });
         }
         d.tabs.addEventListener('click', e => {
+            // 右栏两个页签：属性 / 调色。属性页签下面的可见内容由选中对象决定，
+            // 不是每个上下文一个页签；data-tab 只作兼容标识。
+            const insp = e.target.closest('.tab[data-insp]');
+            if (insp) {
+                const kind = insp.dataset.insp;
+                if (kind === 'grade') this.switchTab('grade');
+                else if (kind === 'props') {
+                    const cur = this._activeTab || 'canvas';
+                    if (cur === 'grade') this.switchTab(this._lastPropTab || 'canvas');
+                    else if (cur === 'puzzle' || cur === 'grid') this.switchTab('canvas');
+                }
+                return;
+            }
             // 只认带 data-tab 的页签:工具栏分隔符后的收起按钮也带 .tab 样式,
             // 若把它当成页签会 switchTab(undefined),六个面板会一起被隐藏。
             const btn = e.target.closest('.tab[data-tab]');
             if (btn) this.switchTab(btn.dataset.tab);
         });
+        // 左轨「模板」下方的任务入口：拼图 / 切图（进出都是模式切换，不占右栏页签）
+        for (const [id, key] of [['btnTaskPuzzle', 'puzzle'], ['btnTaskGrid', 'grid']]) {
+            const btn = document.getElementById(id);
+            if (btn) btn.addEventListener('click', () => this.toggleTaskTab(key));
+        }
+        const taskExit = document.getElementById('btnTaskExit');
+        if (taskExit) taskExit.addEventListener('click', () => this.switchTab('canvas'));
         const canvasSubTabs = this.$('canvasSubTabs');
         if (canvasSubTabs) {
             canvasSubTabs.addEventListener('click', e => {
@@ -1519,6 +1578,8 @@ window.App = {
             }
             this.selectedEls = [];
             this.refreshElList();
+            // 空选回「画布」属性：只从文字 / 元素上下文回来，不打扰调色、拼图、切图与模板
+            if (this._activeTab === 'text' || this._activeTab === 'logo') this.switchTab('canvas');
             // 手动平移也退出跟随:否则窗口一变,视图会跳回居中、丢掉用户拖出来的视角
             this._followFit = false;
             this._pan = { sx: e.screenX, sy: e.screenY, px: this.panX, py: this.panY };
@@ -1693,6 +1754,8 @@ window.App = {
                     if (r.isAi) {
                         this.setStatus('AI 图层已缩放（拖角可继续）');
                         if (this._syncAiLayerEdit) this._syncAiLayerEdit();
+                    } else if (r.kind === 'frame') {
+                        this.setStatus('照片框已缩放（拖角可继续等比缩放）');
                     } else {
                         this.setStatus('字号 ' + Math.round(r.ref.fontSize || 0) + 'px（拖角可继续等比缩放）');
                     }
@@ -1709,7 +1772,7 @@ window.App = {
                 canvas.style.cursor = '';
                 if (r.moved) {
                     this.saveCurrentTemplate();
-                    this.setStatus('已旋转 ' + Math.round(r.ref.rotation || 0) + '°（按住 Shift 按 15° 吸附）');
+                    this.setStatus('已旋转 ' + Math.round((r.kind === 'frame' ? r.ref.rot : r.ref.rotation) || 0) + '°（按住 Shift 按 15° 吸附）');
                 }
                 this.scheduleRender();
                 return;
@@ -1989,6 +2052,8 @@ window.App = {
                 cornerDecorEnable: 0, cornerDecorType: 'line', cornerDecorSize: 30,
             },
             logoElements: [],
+            // 自由设计室：多张照片框 + 文字/贴纸/Logo 自由排版（独立画布，与拼图互斥）
+            board: { enabled: 0, ratio: '4:5', bgColor: '#ffffff', frames: [] },
             // 风格内建文字的双击覆盖（VINTAGE / VHS 等），空对象 = 全部用引擎默认字
             styleText: {},
             // 苹果信息卡的全部可自定义项(其余风格不读;空串 = 自动)
@@ -2742,6 +2807,7 @@ window.App = {
             this.refreshElList();
             this.refreshTemplateFields();
             this.refreshPuzzleUI();
+            if (this.refreshBoardUI) this.refreshBoardUI();
             this.updateHistoryButtons();
             this.applyModeControls();
         } finally {
@@ -2756,7 +2822,12 @@ window.App = {
         const pf = String(t.photoFrameStyle || '').toUpperCase();
         const frame = !!(pf && pf !== 'NONE');
         const card = !frame && (t.baseMargin || {}).bgBlurEnable === 1;
-        const showLayers = !frame && !card;
+        // 设计室是独立管线：整张版式由 board.frames 画，图层边框那 5 组（填充/描边/圆角/
+        // 阴影/发光）在单图管线里才生效，留着只会让设计室页面多出一堆拖了没反应的滑块。
+        const boardOn = typeof this.boardEnabled === 'function' && this.boardEnabled();
+        const showLayers = !frame && !card && !boardOn;
+        document.body.classList.toggle('board-mode', boardOn);
+        if (boardOn && this._canvasSubTab !== 'basic' && typeof this.setCanvasSubTab === 'function') this.setCanvasSubTab('basic');
         const q = (sel) => Array.prototype.slice.call(document.querySelectorAll(sel));
         q('.ctl-grp-layers').forEach(el => { el.style.display = showLayers ? '' : 'none'; });
         // 预设自带边框时，5 个图层组全部不适用。整页留空会让人以为面板坏了，
@@ -2764,20 +2835,21 @@ window.App = {
         const bps = document.getElementById('borderPresetState');
         if (bps) {
             bps.hidden = showLayers;
-            bps.dataset.kind = frame ? 'frame' : (card ? 'card' : 'layer');
+            bps.dataset.kind = boardOn ? 'board' : (frame ? 'frame' : (card ? 'card' : 'layer'));
             if (!showLayers) {
                 const name = t.templateName || '当前预设';
                 const title = document.getElementById('borderPresetTitle');
                 const text = document.getElementById('borderPresetText');
                 if (title) {
-                    title.textContent = frame
-                        ? `「${name}」的边框由预设绘制`
-                        : `「${name}」是卡片 / 模糊底样式`;
+                    title.textContent = boardOn ? '设计室模式下没有单张边框图层'
+                        : (frame ? `「${name}」的边框由预设绘制` : `「${name}」是卡片 / 模糊底样式`);
                 }
                 if (text) {
-                    text.textContent = frame
-                        ? '填充、描边、圆角、阴影都写在预设里，不能在这里单独微调。换用「圆角卡片」「极简细线」这类图层边框预设，就能逐项调整。'
-                        : '边框与背景模糊由预设和「画布与照片」里的参数控制，这里没有可单独调节的图层。换用图层边框预设即可逐项调整。';
+                    text.textContent = boardOn
+                        ? '设计室是一整张版式：每个照片框的圆角、白边、投影在右侧「元素」页签的照片框属性里调；填充、描边、发光等图层边框只服务单张照片，切回「单张」即可使用。'
+                        : (frame
+                            ? '填充、描边、圆角、阴影都写在预设里，不能在这里单独微调。换用「圆角卡片」「极简细线」这类图层边框预设，就能逐项调整。'
+                            : '边框与背景模糊由预设和「画布与照片」里的参数控制，这里没有可单独调节的图层。换用图层边框预设即可逐项调整。');
                 }
                 const n = Array.isArray(this.presets) && typeof this.isEditablePreset === 'function'
                     ? this.presets.filter(p => this.isEditablePreset(p)).length : 0;
@@ -2794,7 +2866,7 @@ window.App = {
         // 相框风格自己排版照片、卡片/模糊底走 renderCardStyle，两条管线都不看这个字段：
         // 露出来只会是“勾了没反应”。这里按当前实际渲染管线隐藏，切回默认模板时自动恢复。
         const syncRow = document.getElementById('rowCanvasSync');
-        if (syncRow) syncRow.style.display = (frame || card) ? 'none' : '';
+        if (syncRow) syncRow.style.display = (frame || card || boardOn) ? 'none' : '';
         // 齿孔掩膜只在默认图层管线读 filmTearConfig;相框样式 / 卡片(模糊底)渲染不走该管线(整组隐藏)
         // 当前样式条:把"现在走哪条渲染管线"显性化,解释为何部分控件消失
         const ms = document.getElementById('modeStatus');
@@ -2803,7 +2875,10 @@ window.App = {
             const isFrame = !!(frameName && frameName !== 'NONE');
             const isCard = !isFrame && (t.baseMargin || {}).bgBlurEnable === 1;
             let kind, name;
-            if (isFrame) {
+            if (boardOn) {
+                kind = '自由设计室';
+                name = '多张照片排版';
+            } else if (isFrame) {
                 kind = '相框样式';
                 const preset = this.presets.find(p => String(p.photoFrameStyle || '').toUpperCase() === frameName);
                 name = preset ? (preset.templateName || frameName) : frameName;
@@ -3864,6 +3939,51 @@ window.App = {
     // 这些元素是各图独立记忆的(见 app-sync.js 的同步语义注释),缩略图与主画布口径保持一致。
     renderFramedThumb(im) {
         if (!window.__render || !im) return;
+        // 设计室是「一整块版式 + 多个照片框」，board.frames 引用的是整个照片库而不是某一张图。
+        // 若还按老口径渲染"装框成品缩略图"，就是把整块设计室压成 200px 的白底小图，
+        // 每张照片的胶片条 / 左侧照片库都会变成同一张几乎空白的板 —— 看起来就是缩略图不见了。
+        // 设计室模式统一退回照片原图缩略图（与拼图模式一致），退出设计室后下次编辑会重新排队生成。
+        const curTpl = this.template;
+        const savedTpl = this.getTpl(im);
+        const boardOn = !!(savedTpl && savedTpl.board && savedTpl.board.enabled)
+            || !!(curTpl && curTpl.board && curTpl.board.enabled);
+        if (boardOn) {
+            im._thumbEl = im.el; im._tqAt = 0;
+            let raw = (im.el && im.el.src) || '';
+            im.thumb = null;
+            // 旋转/裁切过的底图是 canvas（纯几何不编码往返，没有 src）：原图 URL 拿不到，
+            // 就现场缩一张小图当缩略图，否则 <img src=""> 只剩碎图标 + 文件名（黑底块）。
+            if (!raw && im.el && typeof im.el.getContext === 'function') {
+                const ew = im.el.naturalWidth || im.el.width || 0;
+                const eh = im.el.naturalHeight || im.el.height || 0;
+                if (ew && eh) {
+                    const s = Math.min(1, 400 / Math.max(ew, eh));
+                    const c = document.createElement('canvas');
+                    c.width = Math.max(1, Math.round(ew * s));
+                    c.height = Math.max(1, Math.round(eh * s));
+                    const g = c.getContext('2d');
+                    if (g) {
+                        // 白底兜底：带角度的裁切画布四角是透明的，JPEG 直接写会变黑
+                        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+                        g.imageSmoothingQuality = 'medium';
+                        g.drawImage(im.el, 0, 0, c.width, c.height);
+                        raw = c.toDataURL('image/jpeg', 0.82);
+                    }
+                }
+                im.thumb = raw || null;   // fresh 判定靠它：thumb && _thumbEl === el
+            }
+            const hit = this._thumbEls && this._thumbEls.get(im);
+            if (hit && hit.isConnected) {
+                if (hit.src !== raw) hit.src = raw;
+            } else if (this.dom.thumbStrip) {
+                this.dom.thumbStrip.querySelectorAll('img.thumb').forEach(t => {
+                    const ti = t.dataset.idx != null ? parseInt(t.dataset.idx, 10) : -1;
+                    if (ti >= 0 && this.images[ti] === im && t.src !== raw) t.src = raw;
+                });
+            }
+            if (typeof this.renderPhotoLibrary === 'function') this.renderPhotoLibrary();
+            return;
+        }
         const prevCanvas = this.dom.canvas;
         const prevMax = this.displayMax;
         const prevImg = this.image;
@@ -5202,6 +5322,10 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         show('rowCanvasBgOpacity', isTex || isImg);
         show('rowCanvasBgScale', isTex || isImg);
         show('hintCanvasBg', isTex || isImg);
+        // 底图与纸纹共用这两根滑块，但叫法不同：底图是「浓淡 / 缩放」，不是「纸纹粗细」
+        const lp = $('lblCanvasBgOpacityLabel'), ls = $('lblCanvasBgScaleLabel');
+        if (lp) lp.textContent = isImg ? '底图浓淡' : '纸纹浓淡';
+        if (ls) ls.textContent = isImg ? '底图缩放' : '纸纹粗细';
     },
 
     onTextCustom() {
@@ -5425,7 +5549,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         this.setStatus('画布颜色已回到机型默认');
     },
 
-    // 上传背景：整张图 cover 铺满画布底（与平铺的「画布材质」区分）
+    // 上传背景：整张图默认 contain 完整显示（与平铺的「画布材质」区分），缩放可再放大
     async uploadCanvasBgImage() {
         const res = await window.qingframe.openImage();
         if (!res || res.error || !res.path) { if (res && res.error) this.setStatus(res.error); return; }
