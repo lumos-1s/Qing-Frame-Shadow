@@ -573,7 +573,11 @@
             say('「' + r.name + '」里没有可识别的调色参数（请确认是 Lightroom/Camera Raw 导出的 .xmp）');
             return;
         }
-        if (app && app.setGrade) app.setGrade(patch, { full: true, replace: true });
+        if (app && app.setGrade) {
+            // 导入 XMP = 替换整套调色，先压撤销（可 Ctrl+Z 回到导入前）
+            if (app.pushUndoBeforeChange) app.pushUndoBeforeChange();
+            app.setGrade(patch, { full: true, replace: true });
+        }
         const msg = '已导入 LR 预设「' + r.name + '」并替换当前调色：'
             + (applied.join('、') || '无')
             + (skipped.length ? '；未导入：' + skipped.join('、') : '');

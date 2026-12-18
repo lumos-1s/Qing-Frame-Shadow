@@ -224,12 +224,22 @@
             for (const c of window.QfsCurve.CHANS) {
                 if (cv[c.k] && !window.QfsCurve.isLinear(cv[c.k])) any = true;
             }
-            return this.setGrade({ curve: any ? cv : null });
+            const next = any ? cv : null;
+            // 曲线确实变了才压撤销：拖动中每帧调用由 650ms 窗口合并成一步；
+            // 重置本来就是直线的通道不留下空撤销步。
+            if (JSON.stringify(base.curve || null) !== JSON.stringify(next)) {
+                if (this.pushUndoCoalesced) this.pushUndoCoalesced('curve:' + chan, 650);
+            }
+            return this.setGrade({ curve: next });
         },
 
         resetCurve() {
             const im = this.image;
             if (!im) return false;
+            const cur = this.curveOf(im);
+            if (cur && window.QfsCurve.curveActive(cur) && this.pushUndoBeforeChange) {
+                this.pushUndoBeforeChange();
+            }
             const r = this.setGrade({ curve: null });
             this.drawCurve();
             this.setStatus('已重置曲线');

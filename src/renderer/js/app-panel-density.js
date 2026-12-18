@@ -18,8 +18,7 @@
     let app = null;
     let densityPref = 'auto';
     let folds = null;      // null = 还没读偏好，按默认值走
-    let menuOpen = false;
-
+    
     function savePrefs(patch) {
         if (!window.qingframe || !window.qingframe.savePrefs) return;
         try { window.qingframe.savePrefs(patch).catch(() => {}); } catch (_) { /* 测试环境无 IPC */ }
@@ -125,39 +124,10 @@
         }
     }
 
-    // ── ③ 页签收纳 ─────────────────────────────────────────────────────
-    function closeMenu() {
-        const menu = $('tabMoreMenu');
-        const btn = $('btnTabMore');
-        if (menu) menu.hidden = true;
-        if (btn) btn.setAttribute('aria-expanded', 'false');
-        menuOpen = false;
-    }
-
-    function toggleMenu(force) {
-        const menu = $('tabMoreMenu');
-        const btn = $('btnTabMore');
-        if (!menu || !btn) return;
-        const open = force === undefined ? !menuOpen : force;
-        menu.hidden = !open;
-        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        menuOpen = open;
-    }
-
-    // 激活的页签在弹出菜单里时，「更多」按钮直接显示它的名字，
-    // 否则用户切到「样式」后看不出自己身在哪个页签。
-    function syncMoreLabel() {
-        const btn = $('btnTabMore');
-        const menu = $('tabMoreMenu');
-        if (!btn || !menu) return;
-        const active = menu.querySelector('.tab[data-tab].active');
-        btn.textContent = active ? (active.textContent.trim() + ' ▾') : '更多 ▾';
-        btn.classList.toggle('has-active', !!active);
-    }
-
+    // ── ③ 页签切换 ───────────────────────────────────────────────────
+    // 右栏只剩「属性 / 调色」两个页签（P0 改造）：不再有「更多」菜单。
+    // 这里只负责密度与折叠提示跟着页签切换；任务模式与模板各自有入口。
     function onTab(name) {
-        syncMoreLabel();
-        closeMenu();
         applyDensity(name);
         syncFoldNotice();
     }
@@ -203,22 +173,6 @@
         applyFolds();
         syncDensityButtons();
 
-        const btn = $('btnTabMore');
-        if (btn) {
-            btn.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(); });
-        }
-        const menu = $('tabMoreMenu');
-        if (menu) {
-            menu.addEventListener('click', (e) => {
-                if (e.target.closest('.tab[data-tab]')) closeMenu();
-            });
-        }
-        document.addEventListener('click', (e) => {
-            if (menuOpen && !(e.target.closest('#tabMoreWrap'))) closeMenu();
-        });
-        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menuOpen) closeMenu(); });
-        syncMoreLabel();
-
         // 「当前样式」不是状态展示而是调色起点：点它去左侧边框列表换底子。
         // 用 span + role=button，避免给状态栏塞一个抢占视觉的按钮样式。
         const styleEl = $('stStyle');
@@ -236,10 +190,8 @@
 
         const expand = $('btnExpandAll');
         if (expand) expand.addEventListener('click', expandAll);
-        for (const id of ['btnFoldReset', 'btnMenuFoldReset']) {
-            const b = $(id);
-            if (b) b.addEventListener('click', (e) => { e.stopPropagation(); resetFolds(); closeMenu(); });
-        }
+        const foldReset = $('btnFoldReset');
+        if (foldReset) foldReset.addEventListener('click', (e) => { e.stopPropagation(); resetFolds(); });
 
         for (const [key, id] of Object.entries({ auto: 'btnDensityAuto', compact: 'btnDensityCompact', comfortable: 'btnDensityComfortable' })) {
             const b = $(id);

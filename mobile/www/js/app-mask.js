@@ -637,6 +637,8 @@
             if (!m) return false;
             if (window.QfsMask.MODES.indexOf(mode) < 0) return false;
             const idx = list.indexOf(m);
+            // m 是 grade.masks 里的活对象：先压撤销再改，否则快照里已是改后的值
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             m.mode = (idx === 0 && mode !== 'new') ? 'new' : mode;   // 第一个只能是 new
             this.setGrade({ masks: list });
             this.setActiveMask(id);
@@ -763,6 +765,7 @@
             const changed = wantOrig !== !!this._maskPreviewOriginal;
             const snap = changed ? this._snapshotPreviewCanvas() : null;
             this._maskPreviewOriginal = wantOrig;
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             this.setGrade({ masks });
             this._syncMaskOrigHint();
             if (snap) this._fadeSnapshot(snap);
@@ -784,6 +787,7 @@
                 this._maskPreviewOriginal = false;
                 this._syncMaskOrigHint();
             }
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             this.setGrade({ masks });
             this.setStatus('已删除蒙版');
             return true;
@@ -798,6 +802,8 @@
             const m = list.find((x) => x.id === id);
             if (!m) return false;
             const next = m.on === 0 ? 1 : 0;
+            // 先压撤销再改活对象（m 属于 grade.masks）
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             m.on = next;
             // 停用整个组时，亮度/颜色蒙版的「查看原图」必须退出：
             // 否则调色一直藏着，用户会以为停用把调色也弄丢了。
@@ -876,6 +882,7 @@
             if (this._maskPreviewOriginal && clean.type !== 'lum' && clean.type !== 'color') {
                 this._maskPreviewOriginal = false;
             }
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             this.setGrade({ masks });
             this.setStatus(keepMode ? '已粘贴蒙版（并入原组合）' : '已粘贴蒙版（独立调整层）');
             return true;
@@ -1374,8 +1381,13 @@
             const bindNum = (id, apply) => {
                 const el = $(id);
                 if (!el) return;
-                el.addEventListener('input', () => { apply(Number(el.value) || 0, false); });
-                el.addEventListener('change', () => { apply(Number(el.value) || 0, true); });
+                // 蒙版滑块（羽化/浓度/笔刷/亮度/色相…）：800ms 窗口合并连续 input
+                const pushOnce = () => {
+                    const mid = (this.activeMask(this.image) || {}).id || '';
+                    if (this.pushUndoCoalesced) this.pushUndoCoalesced('mask:' + id + ':' + mid, 800);
+                };
+                el.addEventListener('input', () => { pushOnce(); apply(Number(el.value) || 0, false); });
+                el.addEventListener('change', () => { pushOnce(); apply(Number(el.value) || 0, true); });
             };
             bindNum('slMaskFeather', (v, done) => this._patchMask({ feather: v }, done));
             bindNum('slMaskDensity', (v, done) => this._patchMask({ density: v }, done));
@@ -1404,7 +1416,10 @@
             bindNum('slMaskLo', (v, done) => this._patchLum(v, null, done));
             bindNum('slMaskHi', (v, done) => this._patchLum(null, v, done));
             const inv = $('cbMaskInv');
-            if (inv) inv.addEventListener('change', () => this._patchMask({ inv: inv.checked ? 1 : 0 }, true));
+            if (inv) inv.addEventListener('change', () => {
+                if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
+                this._patchMask({ inv: inv.checked ? 1 : 0 }, true);
+            });
             // 亮度/颜色蒙版：查看原图（隐藏调色，方便选区）；浮层上的「返回调色」走同一个开关
             const viewOrig = $('cbMaskViewOrig');
             if (viewOrig) viewOrig.addEventListener('change', () => this.setMaskOriginalPreview(viewOrig.checked));
@@ -1472,6 +1487,8 @@
                 else hue = (r - gg) / d + 4;
                 hue *= 60;
             }
+            // 点击取色 = 离散编辑：m.shape 是 grade.masks 里的活对象，先压撤销再改
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             m.shape.h = Math.round(((hue % 360) + 360) % 360);
             // 取色点的饱和度太低时把门槛降下来，否则「点了却一片都没选中」
             const sat = mx > 1e-6 ? d / mx : 0;
@@ -1598,7 +1615,9 @@
                         pending = { kind: 'newRadial', start: pt, orig: Object.assign({}, m.shape) };
                     }
                 } else if (m.type === 'brush') {
-                    drag = { kind: 'brush' };
+                    // 按下即落第一笔（活对象修改）：先压撤销，undoPushed 避免拖动中每帧重压
+                    if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
+                    drag = { kind: 'brush', undoPushed: true };
                     m.shape.strokes = m.shape.strokes || [];
                     m.shape.strokes.push({
                         size: m.shape.size || 18,
@@ -1659,11 +1678,13 @@
                     // 拖动超过阈值才把「空白处按下」升级成新形状
                     const moved = Math.hypot(pt.x - pending.start.x, pt.y - pending.start.y);
                     if (moved < 0.008) return;
+                    // 第一次真正改形状前压一条撤销步（单击未拖动不压）
+                    if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
                     if (pending.kind === 'newLine') {
                         m.shape.x1 = pending.start.x; m.shape.y1 = pending.start.y;
                         m.shape.x2 = pt.x; m.shape.y2 = pt.y;
                         pending = null;
-                        drag = { kind: 'p2' };
+                        drag = { kind: 'p2', undoPushed: true };
                     } else {
                         const cx = pending.start.x, cy = pending.start.y;
                         m.shape.cx = cx; m.shape.cy = cy;
@@ -1677,11 +1698,17 @@
                         drag = {
                             kind: 'size', rx0: m.shape.rx, ry0: m.shape.ry,
                             cx: cx, cy: cy,
-                            d0: Math.max(0.01, Math.hypot(pt.x - cx, pt.y - cy))
+                            d0: Math.max(0.01, Math.hypot(pt.x - cx, pt.y - cy)),
+                            undoPushed: true
                         };
                     }
                     this.drawMaskOverlay();
                     return;
+                }
+                // 形状拖动第一次真正改到 shape 前压撤销；整段拖动只压这一条
+                if (!drag.undoPushed) {
+                    drag.undoPushed = true;
+                    if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
                 }
                 if (drag.kind === 'moveLine') {
                     const dx = pt.x - drag.px, dy = pt.y - drag.py;

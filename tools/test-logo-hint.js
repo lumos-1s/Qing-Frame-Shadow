@@ -66,7 +66,8 @@ app.whenReady().then(async () => {
         if (await win.webContents.executeJavaScript('!!(window.App && window.App.dom && window.App.dom.canvas && window.App.presets)')) break;
         await new Promise(r => setTimeout(r, 250));
     }
-    await win.webContents.executeJavaScript("window.App.switchTab('logo')");
+    // Logo 图标库已搬到左栏 Logo 抽屉（右栏只剩图层与选中元素参数）
+    await win.webContents.executeJavaScript("window.App.setSideMode('logo')");
     await new Promise(r => setTimeout(r, 300));
 
     let fail = 0;

@@ -434,10 +434,116 @@ function drawCanvasBackground(ctx, template, img, cw, ch) {
     const scale = Math.max(0.1, (bg.scale != null ? bg.scale : 100) / 100);
     ctx.save();
     if (mode === 'image') {
-        // 自定义背景图：整张图 cover 铺满，不平铺（与「画布材质」区分）
+        // 自定义背景图：默认完整显示整张图（contain 等比缩放居中，不平铺），不裁切；
+        // 留白处露出底色 / 机型纸色；「底图缩放」>100 时才放大裁切。
         const bmp = getElementBitmap(bg.src || bg.texture);
         if (bmp && bmp.complete && bmp.naturalWidth && bmp.naturalHeight) {
-            const s = Math.max(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
+            const s = Math.min(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
+            const dw = bmp.naturalWidth * s, dh = bmp.naturalHeight * s;
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(bmp, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+        }
+    } else if (mode === 'blur') {
+        // 照片放大铺满 + 高斯模糊当底纸；外扩 3 倍半径避免角部采样到边缘透出底色
+        const radius = Math.max(1, Math.round((bg.opacity != null ? bg.opacity : 100) / 100 * 28 + 6));
+        const pad = Math.ceil(radius * 3);
+        ctx.filter = `blur(${radius}px)`;
+        if (img) ctx.drawImage(img, -pad, -pad, cw + pad * 2, ch + pad * 2);
+        ctx.filter = 'none';
+    } else if (mode === 'texture') {
+        const tex = getElementBitmap(bg.texture) || getTexture(bg.texture);
+        if (tex && tex.complete && tex.naturalWidth) {
+            const pattern = ctx.createPattern(tex, 'repeat');
+            if (pattern) {
+                pattern.setTransform(new DOMMatrix().scale(scale));
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = pattern;
+                ctx.fillRect(0, 0, cw, ch);
+            }
+        }
+    }
+    ctx.restore();
+}
+
+// layers 的顺序就是 z 序：photo 之前是背景，photo 之后是前景。
+// 画布尺寸按 photo 槽位比例与照片比例计算，照片 cover/contain 进槽位，不拉伸。
+// 机型卡延展画布的虚化补边：同一张照片 cover 铺满整张画布再糊开。
+// 不能直接在主画布的 ctx 上用 filter blur：画布边缘外的透明像素会把四角虚出一道透底，
+// 所以先在「整幅画布 + 四周留出羽化余量」的离屏画布上画好虚化底，再整块无滤镜贴回，
+// 主画布每一像素都取自不透明的内部区域（与 assign/extend 预览/导出一致）。
+let _devExtCv = null;
+function drawDeviceCanvasBlurBg(ctx, img, W, H, blurScale) {
+    if (!img || !window.AiLayers) return false;
+    const nw = img.naturalWidth || img.width || 0;
+    const nh = img.naturalHeight || img.height || 0;
+    if (!(nw > 0) || !(nh > 0)) return false;
+    let kx = 1, ky = 1;
+    try {
+        const t = ctx.getTransform();
+        kx = Math.hypot(t.a, t.b) || 1;
+        ky = Math.hypot(t.c, t.d) || 1;
+    } catch (_) {}
+    const wp = Math.max(1, Math.round(W * kx));
+    const hp = Math.max(1, Math.round(H * ky));
+    const scale = Math.max(0, Number(blurScale) || 0);
+    // 与既有背景模糊同比例：画布高 3% 为基准模糊半径，再乘用户强度滑杆
+    const blurPx = 0.03 * hp * scale;
+    const pad = blurPx > 0 ? Math.ceil(blurPx * 4) + 2 : 0;
+    const offW = wp + pad * 2, offH = hp + pad * 2;
+    let off = null;
+    try {
+        if (!_devExtCv) _devExtCv = document.createElement('canvas');
+        if (_devExtCv.width !== offW || _devExtCv.height !== offH) {
+            _devExtCv.width = offW;
+            _devExtCv.height = offH;
+        } else {
+            const c0 = _devExtCv.getContext('2d');
+            c0.setTransform(1, 0, 0, 1, 0, 0);
+            c0.clearRect(0, 0, offW, offH);
+        }
+        off = _devExtCv;
+    } catch (_) { off = null; }
+    if (!off) return false;
+    const octx = off.getContext('2d');
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    const slotBlur = offH > 0 ? blurPx / offH : 0;
+    const slot = { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: slotBlur, role: 'bg' };
+    window.AiLayers.drawPhoto(octx, img, offW, offH, window.AiLayers.photoSlot(slot, 1));
+    ctx.save();
+    ctx.drawImage(off, 0, 0, offW, offH, -pad / kx, -pad / ky, offW / kx, offH / ky);
+    ctx.restore();
+    return true;
+}
+
+// 图层圆角:cornerConfig 供边框(图层/描边)独立于照片圆角自由调整
+// ── AI 自由图层样式 ──
+// 画布底效果（对齐 lumofolio「画布材质」）：在 AI 图层管线的白底之上、图层之下绘制。
+// template.canvasColor = '#RRGGBB'   画布颜色（umolofolio「画布颜色」色板）
+// template.canvasBg = { mode: 'solid'|'blur'|'texture'|'image', texture: <内置纹理名|dataUrl>,
+//                       src: <自定义背景图 dataUrl>, opacity: 0-100, scale: 10-300 }
+// 任何字段缺失 / mode 为 solid 时保持纯底色，旧工程与现有预设渲染逐像素不变。
+// 画布底是否接管底色（接管后机型首层那张铺满的米色 rect 要让位）
+function canvasBgActive(template) {
+    if (!template) return false;
+    const color = typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '';
+    const bg = template.canvasBg;
+    const mode = bg && bg.mode;
+    return !!color || !!(mode && mode !== 'solid');
+}
+
+function drawCanvasBackground(ctx, template, img, cw, ch) {
+    const bg = template && template.canvasBg;
+    const mode = bg && bg.mode;
+    if (!mode || mode === 'solid') return;
+    const alpha = clamp((bg.opacity != null ? bg.opacity : 100) / 100, 0, 1);
+    const scale = Math.max(0.1, (bg.scale != null ? bg.scale : 100) / 100);
+    ctx.save();
+    if (mode === 'image') {
+        // 自定义背景图：默认完整显示整张图（contain 等比缩放居中，不平铺），不裁切；
+        // 留白处露出底色 / 机型纸色；「底图缩放」>100 时才放大裁切。
+        const bmp = getElementBitmap(bg.src || bg.texture);
+        if (bmp && bmp.complete && bmp.naturalWidth && bmp.naturalHeight) {
+            const s = Math.min(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
             const dw = bmp.naturalWidth * s, dh = bmp.naturalHeight * s;
             ctx.globalAlpha = alpha;
             ctx.drawImage(bmp, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
@@ -479,11 +585,33 @@ function renderAiLayerStyle(app) {
     if (!nw || !nh) { renderPlaceholder(app, '#ffffff'); return; }
 
     // 横向传播 canvasRatio：机型卡片这类海报要固定 2:3，而不是由照片槽反推
+    // maxBase 是纸面的长边上限。照片只占画面一小块（机型卡片的屏幕洞约 15% 宽），
+    // 纸面多大照片就多大：预览按 6000 已经够看，导出却会把它变成"卡片里的缩略图"
+    // （4000px 原图在 6000px 纸面上只剩 868px）。导出通道放宽到 8192（约 67MP，
+    // 与"打印超大 8192px"档同量级、同一笔内存开销），照片像素直接多 36%。
+    const exportLike = app.uiDprOverride === 1 || (typeof app.exportScale === 'number' && app.exportScale > 0);
+    const maxBase = exportLike ? 8192 : 6000;
+    // 机型卡片构图固定：先按版式固有条幅（经典 2:3 / 上下拼 4:5 / 左右拼 4:3）拿基准画布。
+    // 用户另选画布比例时只把画布向外延展（纸面变大），卡片内容仍按基准尺寸居中绘制，
+    // 相机、文字、屏幕照片都不会被拉伸或挤扁；非机型模板仍按所选比例直接出画布。
+    // 左右拼画幅从编译器常量取（SIDE_RATIO = 4:3）：写死旧版 1:1 会把 4:3 的图层放进
+    // 正方形基准框，内容只占中间 3/4 宽、屏幕照片与机身全部错位。
+    const isDeviceCard = !!(template.device && template.device.id);
+    const devVariant = String((template.device && template.device.variant) || '');
+    const sideRatio = (window.QfsDeviceLayouts && window.QfsDeviceLayouts.SIDE_RATIO) || '4:3';
+    const layoutRatio = isDeviceCard
+        ? (devVariant === 'stack' ? '4:5' : devVariant === 'side' ? sideRatio : '2:3')
+        : '';
     const size = window.AiLayers.computeFrameSize(nw, nh, layers, {
-        maxBase: 6000,
-        canvasRatio: template.canvasRatio
+        maxBase,
+        canvasRatio: layoutRatio || template.canvasRatio
     });
-    const canvasW = size.W, canvasH = size.H;
+    const box = (layoutRatio && typeof window.AiLayers.deviceCanvasBox === 'function')
+        ? window.AiLayers.deviceCanvasBox(size.W, size.H, template.canvasRatio, maxBase)
+        : { W: size.W, H: size.H, baseW: size.W, baseH: size.H, offX: 0, offY: 0 };
+    const baseW = box.baseW, baseH = box.baseH;
+    const canvasW = box.W, canvasH = box.H;
+    const offX = box.offX, offY = box.offY;
     const slot = size.slot;
     const ctx = setupCanvas(app, canvasW, canvasH);
 
@@ -491,16 +619,66 @@ function renderAiLayerStyle(app) {
     // 变成虚化的照片，屏幕洞和照片一旦差几像素，缝里露出的就是虚化照片——用户看到的是「屏幕边上一条脏带」。
     // 底色 / 纸纹 / 底图照常生效：机型卡片首层那张铺满的米色 rect 就是它的「纸」，
     // 右栏「画布底纸」正是给这张纸换色换纹的入口（默认无底色 + 纯色 → 米色纸照旧，逐像素不变）。
-    const isDeviceCard = !!(template.device && template.device.id);
     const cardBgMode = (template.canvasBg && template.canvasBg.mode) || 'solid';
     const skipPaper = isDeviceCard && cardBgMode === 'blur';
+    // 延展出的画布纸面沿用卡片底纸颜色，避免出现一圈白边
+    const paperLayer = isDeviceCard
+        ? layers.find((l) => l && l.type === 'rect' && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1)
+        : null;
+    const paperFill = paperLayer && typeof paperLayer.fill === 'string' && paperLayer.fill.trim()
+        ? paperLayer.fill.trim() : '';
+    // 画布底纸接管：底色 / 纸纹 / 底图（旧版已下线的 blur 模式不算）
+    const canvasPaperOn = !skipPaper && canvasBgActive(template);
+    const isClassicCard = isDeviceCard && devVariant !== 'stack' && devVariant !== 'side';
+    // 经典版「背景模糊」：开关打开且没有设画布底纸时，用主照片糊开当底（纸纱盖在上面保住深色字）。
+    const classicBgOn = isClassicCard && template.deviceBgOn === true && !canvasPaperOn && !skipPaper;
+    // 拼图版「背景模糊」：role:'bg' 照片层就是虚化底。老工程没写 deviceBgOn 时按「开着」处理；
+    // 关掉开关（或设了画布底纸）时跳过这层，露出底纸。
+    const mergeBgOff = !isClassicCard && template.deviceBgOn === false;
+    const S = window.QfsDeviceSchema;
+    const bgBlurScale = S && typeof S.deviceBgBlurScale === 'function'
+        ? S.deviceBgBlurScale(template) : 1;
     // 白底/自定义底：AI 的背景层可以完整覆盖它；画布颜色优先
     const cColor = skipPaper ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
-    ctx.fillStyle = cColor || (typeof template.aiBackground === 'string' ? template.aiBackground : '#ffffff');
+    const _aiBg = typeof template.aiBackground === 'string' ? template.aiBackground : '';
+    // 机型卡另选画布比例时，基准框（baseW × baseH）居中、多出来的区域用同一张照片虚化补满：
+    // 整卡等比完整显示（不裁切、不拉伸），延展区不再是纯纸色。原生比例下 boxed=false，逐像素不变。
+    const boxed = offX !== 0 || offY !== 0 || baseW !== canvasW || baseH !== canvasH;
+    const extBlurBg = boxed && isDeviceCard;
+    // 机型卡没设底纸且背景模糊关闭时的兜底纸色与版式自带米色纸一致，不留白
+    ctx.fillStyle = paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
     ctx.fillRect(0, 0, canvasW, canvasH);
+    if (extBlurBg && img) drawDeviceCanvasBlurBg(ctx, img, canvasW, canvasH, bgBlurScale);
+    // 卡片内部底色 / 画布底纸：只在基准框内接管，不盖住延展区的虚化补边
+    ctx.fillStyle = cColor || _aiBg || paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
+    if (boxed) ctx.fillRect(offX, offY, baseW, baseH);
+    else ctx.fillRect(0, 0, canvasW, canvasH);
+    const clipBaseBox = () => {
+        if (!boxed) return false;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(offX, offY, baseW, baseH);
+        ctx.clip();
+        return true;
+    };
 
     // 画布底效果（背景模糊 / 画布材质）：铺在底色之上、图层之下
+    const bgClipped = !skipPaper ? clipBaseBox() : false;
     if (!skipPaper) drawCanvasBackground(ctx, template, img, canvasW, canvasH);
+    if (bgClipped) ctx.restore();
+    // 经典版背景模糊：整张画布铺虚化照片，再盖一层半透明纸色（沿用卡片纸色）——
+    // 经典版文字是深色墨，纸纱让字在任何照片上都读得清，又保留纸的质感。
+    if (classicBgOn && img) {
+        const clipped = clipBaseBox();
+        const bgLayer = { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: 0.03, role: 'bg' };
+        window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(bgLayer, bgBlurScale));
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.fillStyle = paperFill || _aiBg || '#F7F4EC';
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        ctx.restore();
+        if (clipped) ctx.restore();
+    }
 
     // 一张卡片可能有多个照片槽：上下拼图就是「屏幕缩略图 + 下方原图」各一次。
     // 所以不能只切一段，按图层顺序逐段渲染，遇到 photo 就画照片。
@@ -511,32 +689,52 @@ function renderAiLayerStyle(app) {
     // 交给 app-render 的拖拽快通道缓存（和用户元素的 _skipUserEl 同一思路）。
     const skip = app._skipAiLayer;
     // 画布底 / 画布颜色接管底色时，跳过首层那张铺满的 rect，否则它会盖住效果。
-    // 机型卡片同样要跳（那张 rect 就是米色纸）；只有 blur 模式仍按老样子整组不参与。
-    // 只在绘制段里过滤，不动 layers 数组，避免打乱 photoIdxs。
-    const skipBase = canvasBgActive(template) && !skipPaper;
+    // 经典版开背景模糊时，那张铺满的米色 rect 也要让位（否则挡住虚化照片）。
+    // 拼图版的 role:'bg' 照片是预设自带的「虚化纸」，设了画布底纸或关掉背景模糊后要让位。
+    const skipBase = (canvasBgActive(template) || classicBgOn) && !skipPaper;
+    const skipBgPhotos = isDeviceCard && (canvasPaperOn || mergeBgOff);
     const keep = (l) => l !== skip && !(
         skipBase && l && l.type === 'rect' && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1
+    ) && !(
+        skipBgPhotos && l && l.type === 'photo' && String(l.role || '').toLowerCase() === 'bg'
     );
     // 机身 PNG/SVG 首帧还没加载完：加载完要求重绘一次（AiLayers 内部只通知一次，不会成环）
     const onAssetReady = () => { if (app.scheduleRender) app.scheduleRender(); };
+    // 卡片内容一律画在基准框（baseW × baseH）里：延展画布只改变纸面大小，
+    // 框内坐标系与固有条幅完全相同，相机不被拉伸。
+    const drawW = baseW, drawH = baseH;
+    if (boxed) {
+        ctx.save();
+        ctx.translate(offX, offY);
+    }
     let cursor = 0;
     for (const pIdx of photoIdxs) {
         const seg = layers.slice(cursor, pIdx).filter(keep);
-        window.AiLayers.render(ctx, seg, canvasW, canvasH, onAssetReady);
+        window.AiLayers.render(ctx, seg, drawW, drawH, onAssetReady);
         const pl = layers[pIdx];
-        if (pl !== skip) window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(pl));
+        const skipBg = skipBgPhotos && pl && String(pl.role || '').toLowerCase() === 'bg';
+        if (pl !== skip && !skipBg) window.AiLayers.drawPhoto(ctx, img, drawW, drawH, window.AiLayers.photoSlot(pl, bgBlurScale));
         cursor = pIdx + 1;
     }
     const tailLayers = layers.slice(cursor).filter(keep);
     // 第一个照片槽仍是「主槽」：拖照片改取景、蒙版定位都认它（照片已在上面那段画过，别重画）
     // 当前这一帧的 photo 槽（含可移动余量），拖照片改取景时要用
     app._photoSlot = slot;
-    app._photoRect = {
-        x: slot.x * canvasW, y: slot.y * canvasH,
-        w: slot.w * canvasW, h: slot.h * canvasH
-    };
+    // 槽位带旋转时（左右拼的倒置机身），画布上看得见的是宽高互换的那一块
+    const slotRot = Math.abs(Math.round(Number(slot.rotate) || 0)) % 180 === 90;
+    if (slotRot) {
+        const scx = offX + (slot.x + slot.w / 2) * drawW, scy = offY + (slot.y + slot.h / 2) * drawH;
+        const rw = slot.h * drawW, rh = slot.w * drawH;
+        app._photoRect = { x: scx - rw / 2, y: scy - rh / 2, w: rw, h: rh };
+    } else {
+        app._photoRect = {
+            x: offX + slot.x * drawW, y: offY + slot.y * drawH,
+            w: slot.w * drawW, h: slot.h * drawH
+        };
+    }
 
-    window.AiLayers.render(ctx, tailLayers, canvasW, canvasH, onAssetReady);
+    window.AiLayers.render(ctx, tailLayers, drawW, drawH, onAssetReady);
+    if (boxed) ctx.restore();
 
     // 全局光影（模板可选；AI 模板默认没有）
     applyGlobalLight(ctx, template.lightEffect, canvasW, canvasH);
@@ -554,7 +752,7 @@ function renderAiLayerStyle(app) {
     const cw = app.dom.canvas.width, ch = app.dom.canvas.height;
     const scl = canvasW > 0 ? cw / canvasW : 1;
     const textScl = (app.dom.canvas._logW > 1) ? cw / app.dom.canvas._logW : 1;
-    const stripTop = (slot.y + slot.h) * canvasH * scl;
+    const stripTop = (offY + (slot.y + slot.h) * drawH) * scl;
     const cardClip = beginCardClip(ctx, template, cw, ch);
     drawOrderedUserElements(ctx, template, cw, ch, { exif: true, scl: textScl, stripTop });
     drawDraftText(ctx, template, cw, ch, textScl);

@@ -49,8 +49,9 @@ const CHECK = `
   // 这里的精度断言只关心有图时的真实布局,先把空态撤掉。
   const inspector = document.getElementById('inspector');
   if (inspector) inspector.classList.remove('no-image');
-  // 参数文字已从「画布」拆到「文字」页签:先切到该页,否则量到的是 display:none 的 0px 轨道。
-  if (App.switchTab) App.switchTab('text');
+  // 参数文字在右栏「属性 → 文字信息」子页：先切到该页，否则量到的是 display:none 的 0px 轨道。
+  if (App.switchTab) App.switchTab('canvas');
+  if (App.setCanvasSubTab) App.setCanvasSubTab('textinfo');
   const val = document.getElementById('lblParamFontSize');
   const note = document.getElementById('lblParamFontNote');
   if (!val) throw new Error('找不到 lblParamFontSize');
@@ -90,6 +91,11 @@ const CHECK = `
   // 面板行只有 ~255px 宽,若"按图宽自适应"(66px)与滑块同行参与 flex 分配,
   // 滑块会从 97px 被压到 18px —— 1 像素 = 80 个档位,滑块等于废掉(用户报"一下就是10")。
   // 这里量 note 空/非空两种状态下的滑块宽度,要求一致。
+  // 测试用的裸模板可能被 syncEmptyGroups 收起所在分组；量宽度前把被测行及其祖先临时展开
+  // （与 test-range-input 同一做法，不改产品显隐逻辑）。
+  for (let p = sl.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+    if (getComputedStyle(p).display === 'none') p.style.display = p.classList.contains('param-row') ? 'flex' : 'block';
+  }
   const noteBox = document.getElementById('lblParamFontNote');
   const keep = noteBox.textContent;
   noteBox.textContent = '';

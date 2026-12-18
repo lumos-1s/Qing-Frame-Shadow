@@ -259,9 +259,11 @@ window.App = Object.assign(window.App || {}, {
             // 「画布」，看起来就像拼图没恢复。优先按草稿记下的页签；老草稿没有
             // tab 字段，但拼图是开着的，就回到拼图页签。
             const wantTab = String(draft.tab || '');
-            const hasTab = !!(this.dom && this.dom.tabs
-                && Array.from(this.dom.tabs.querySelectorAll('.tab[data-tab]'))
-                    .some(t => t.dataset.tab === wantTab));
+            // 右栏只剩「属性 / 调色」两个页签后，不再靠 .tab[data-tab] 枚举上下文：
+            // 只要对应面板还在（panel-canvas/text/logo/template/puzzle/grid/grade），就能恢复。
+            const wantPanel = wantTab === 'border' ? 'canvas' : wantTab;
+            const panelEl = wantPanel ? document.getElementById('panel-' + wantPanel) : null;
+            const hasTab = !!(panelEl && panelEl.classList.contains('tab-panel'));
             const puzzleOn = !!(this.template && this.template.puzzle && this.template.puzzle.enabled);
             const backTab = hasTab ? wantTab : (puzzleOn ? 'puzzle' : '');
             if (backTab) this.switchTab(backTab);

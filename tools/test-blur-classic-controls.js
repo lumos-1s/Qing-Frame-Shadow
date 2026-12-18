@@ -9,7 +9,7 @@
 //  ⑤ 主体大小由通用「图片缩放」独占（不再有第二个重复滑块）
 //  ⑥ 主体阴影 0%(无) / 100%(原样) / 200%(环绕暗晕) 三档行为正确
 //  ⑦ 「留白宽度」已移除：面板与引擎都不再接受这个字段
-//  ⑧ 分组归属：文字三根在「底部文字排版」组（画布栏），文字栏只有「去调」入口
+//  ⑧ 分组归属：文字三根在「底部文字排版」组（左轨文字抽屉 A 区），跨栏指路牌已移除
 'use strict';
 
 const fs = require('fs');
@@ -218,31 +218,30 @@ const PROBE = `(async () => {
     A.updatePersonalVisibility();
     out.noBandRow = !document.getElementById('rowBlurBandScale');
 
-    // ⑧ 分组与指路：三根文字滑块独立成「底部文字排版」组留在画布栏（参照系是照片底边），
-    //    文字栏只放一个「去调」入口 —— 用户在文字栏找不到时，至少知道该去哪儿。
+    // ⑧ 分组归属：三根文字滑块独立成「底部文字排版」组，已搬到左轨文字抽屉 A 区，
+    //    与参数文字/品牌行同处一处；旧的跨栏指路牌（hintBlurTextWhere / btnGotoBlurText）
+    //    与右栏文字入口（grpTextEntry）全部移除，不再有两块「东西在隔壁」的牌子。
     const grpBT = document.getElementById('grpBlurText');
     out.grp = {
         exists: !!grpBT,
+        inTextInfo: !!(grpBT && grpBT.closest('#canvasSubTextInfo')),
+        notInLeftText: !(grpBT && grpBT.closest('#panel-text')),
         inCanvas: !!(grpBT && grpBT.closest('#panel-canvas')),
         title: grpBT ? ((grpBT.querySelector('.pg-title') || {}).textContent || '').trim() : '',
         rows: grpBT ? Array.prototype.map.call(grpBT.querySelectorAll('.param-row'), (r) => r.id) : [],
         resetInside: !!(grpBT && grpBT.querySelector('#btnBlurReset')),
         sepGone: !document.getElementById('sepBlurText')
     };
+    // 跨栏指路牌与右栏文字入口应彻底消失
+    out.gotoGone = !document.getElementById('btnGotoBlurText')
+        && !document.getElementById('hintBlurTextWhere')
+        && !document.getElementById('grpTextEntry')
+        && !document.getElementById('btnCanvasTextPanel')
+        && !document.getElementById('btnCanvasAddText');
     A.template.photoFrameStyle = 'BLUR_CLASSIC';
     A.updatePersonalVisibility();
-    const hintWhere = document.getElementById('hintBlurTextWhere');
-    out.whereShown = !!hintWhere && getComputedStyle(hintWhere).display !== 'none';
-    const btnGoto = document.getElementById('btnGotoBlurText');
-    if (btnGoto) btnGoto.click();
-    out.afterGoto = {
-        canvasActive: document.getElementById('panel-canvas').classList.contains('active'),
-        textActive: document.getElementById('panel-text').classList.contains('active'),
-        flash: !!(grpBT && grpBT.classList.contains('grp-flash'))
-    };
     A.template.photoFrameStyle = 'CARD_SIMPLE';
     A.updatePersonalVisibility();
-    out.whereHiddenCard = !hintWhere || getComputedStyle(hintWhere).display === 'none';
     out.grpHiddenCard = !grpBT || getComputedStyle(grpBT).display === 'none';
     // 与文字栏的「参数位置(左/中/右)」撞名，改叫「上下位置」
     out.offsetLabel = ((document.querySelector('#rowBlurTextOffset label') || {}).textContent || '').trim();
@@ -358,17 +357,14 @@ async function main() {
         '单行模式（仅参数/日期）自动收起行间距与品牌间距',
         JSON.stringify(r.single));
     check(r.noBandRow, '「留白宽度」滑块已移除', String(r.noBandRow));
-    check(r.grp.exists && r.grp.inCanvas && r.grp.title === '底部文字排版',
-        '文字三根滑块独立成「底部文字排版」组，仍留在画布栏', JSON.stringify(r.grp));
+    check(r.grp.exists && r.grp.inTextInfo && r.grp.notInLeftText && r.grp.inCanvas && r.grp.title === '底部文字排版',
+        '文字三根滑块独立成「底部文字排版」组，已搬回右栏「属性 → 文字信息」子页', JSON.stringify(r.grp));
     check(r.grp.rows.join() === 'rowBlurTextOffset,rowBlurTextGap,rowBlurBrandGap' && r.grp.resetInside,
         '组内只有上下位置 / 行间距 / 品牌间距 + 复位键', JSON.stringify(r.grp.rows));
     check(r.grp.sepGone, '旧的分隔标题已被组标题取代', String(r.grp.sepGone));
     check(r.offsetLabel === '上下位置', '「文字位置」改名「上下位置」，不与文字栏「参数位置」撞名', r.offsetLabel);
-    check(r.whereShown, '经典 / 日期风格下，文字栏露出「去调」入口', String(r.whereShown));
-    check(r.afterGoto.canvasActive && !r.afterGoto.textActive && r.afterGoto.flash,
-        '点「去调」切到画布页签并高亮该组', JSON.stringify(r.afterGoto));
-    check(r.whereHiddenCard && r.grpHiddenCard, '其它风格：入口与整组一起隐藏',
-        JSON.stringify({ hint: r.whereHiddenCard, group: r.grpHiddenCard }));
+    check(r.gotoGone, '跨栏指路牌与右栏文字入口已移除（单一入口）', String(r.gotoGone));
+    check(r.grpHiddenCard, '其它风格：整组一起隐藏', JSON.stringify({ group: r.grpHiddenCard }));
     check(r.echo.dim === '12' && r.echo.gap === '180' && r.echo.serialized,
         '模板值回显到滑块并随预设序列化', JSON.stringify(r.echo));
     check(r.echo.dimLabel === '40%' || /%/.test(r.echo.dimLabel || ''),

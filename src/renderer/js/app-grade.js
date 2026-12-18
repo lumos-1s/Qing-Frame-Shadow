@@ -1248,12 +1248,19 @@
         const bindRange = (inp, apply, settleMs) => {
             if (!inp) return;
             let t = 0;
+            // 连续滑块：同一根滑块 800ms 内的连续 input 合并成一条撤销步；
+            // 以前这类滑块只改了参数、不压撤销，按钮/菜单重置同理。
+            const pushOnce = () => {
+                if (self.pushUndoCoalesced) self.pushUndoCoalesced('tone:' + inp.id, 800);
+            };
             inp.addEventListener('input', () => {
+                pushOnce();
                 apply(Number(inp.value) || 0);
                 clearTimeout(t);
                 t = setTimeout(() => self.rebuildGrade('full'), settleMs || 220);
             });
             inp.addEventListener('change', () => {
+                pushOnce();
                 clearTimeout(t);
                 apply(Number(inp.value) || 0);
                 // 松手不同步烘全分辨率：那是 1~3 秒的主线程阻塞，正好压在松手那一帧，
@@ -1286,6 +1293,7 @@
         const pres = $('cbCbPreserve');
         if (pres) {
             pres.addEventListener('change', () => {
+                if (self.pushUndoBeforeChange) self.pushUndoBeforeChange();
                 const cur = self.gradeOf(self.image).cb || defaultCb();
                 commit({ cb: Object.assign({}, cur, { preserve: pres.checked ? 1 : 0 }) });
                 self.rebuildGrade('full');
@@ -1294,6 +1302,7 @@
         const cbReset = $('btnCbReset');
         if (cbReset) {
             cbReset.addEventListener('click', () => {
+                if (self.pushUndoBeforeChange) self.pushUndoBeforeChange();
                 commit({ cb: null });
                 self.rebuildGrade('full');
                 self.setStatus('色彩平衡已重置');
@@ -1304,6 +1313,7 @@
         const gmOn = $('cbGmOn');
         if (gmOn) {
             gmOn.addEventListener('change', () => {
+                if (self.pushUndoBeforeChange) self.pushUndoBeforeChange();
                 const cur = self.gradeOf(self.image).gm || defaultGm();
                 commit({ gm: Object.assign({}, cur, { on: gmOn.checked ? 1 : 0 }) });
                 self.rebuildGrade('full');
@@ -1312,13 +1322,19 @@
         const bindColor = (id, key) => {
             const el = $(id);
             if (!el) return;
+            // 取色器拖动期间 input 连续触发：800ms 窗口合并成一步
+            const pushOnce = () => {
+                if (self.pushUndoCoalesced) self.pushUndoCoalesced('gm-col:' + id, 800);
+            };
             el.addEventListener('input', () => {
+                pushOnce();
                 const cur = self.gradeOf(self.image).gm || defaultGm();
                 commit({ gm: Object.assign({}, cur, { [key]: el.value, on: 1 }) });
                 clearTimeout(el._gmT);
                 el._gmT = setTimeout(() => self.rebuildGrade('full'), 200);
             });
             el.addEventListener('change', () => {
+                pushOnce();
                 const cur = self.gradeOf(self.image).gm || defaultGm();
                 commit({ gm: Object.assign({}, cur, { [key]: el.value, on: 1 }) });
                 self.rebuildGrade('full');
@@ -1675,9 +1691,13 @@
             return !!c;
         },
 
-        resetGrade() {
+        resetGrade(opts) {
             const im = this.image;
             if (!im) return false;
+            // 重置调色是离散操作（按钮 title 明写「可撤销」）：直接改 im.grade 不走
+            // setGrade，必须自己先压一条撤销步。resetAll 已经压过总快照，传
+            // { undo: false } 避免一步变两步。
+            if (!(opts && opts.undo === false) && this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             im.grade = defaultGrade();
             this._activeMaskId = null;
             // 重置调色后没有可预览的「原图 vs 调色」差异，退出蒙版原图预览
@@ -1748,14 +1768,23 @@
 
         // 把当前照片的调色参数复制给指定下标。「应用到全部」和「应用到选中」
         // 共用这一份深拷贝逻辑，避免两个入口各写一遍、以后只修一处。
-        _applyGradeTo(targets, message) {
+        _applyGradeTo(targets, message, opts) {
             const im = this.image;
             if (!im) return false;
             const p = normalizeGrade(im.grade);
+            const doUndo = !(opts && opts.undo === false);
             let n = 0;
             for (const idx of new Set(targets || [])) {
                 const it = (this.images || [])[idx];
                 if (!it || it === im) continue;
+                // 批量套用给每张目标图各压一条撤销步（与 applyGradePreset / _syncTplToTargets
+                // 同一口径）。以前只改 it.grade 不压栈，切到目标图按 Ctrl+Z 会提示
+                // 「没有可撤销的操作」。组合动作（边框+调色）由调用方传 undo:false 避免两步。
+                if (doUndo && this.pushUndoForImage) {
+                    const baseTpl = (this.getTpl && this.getTpl(it))
+                        || (this.defaultTemplate && this.defaultTemplate()) || null;
+                    if (baseTpl) this.pushUndoForImage(it, baseTpl);
+                }
                 // 曲线是点数组的嵌套结构、混色器是两层的带参数结构，必须深拷贝：
                 // 浅拷贝会让所有照片共用同一份数据互相串台
                 const cv = p.curve ? JSON.parse(JSON.stringify(p.curve)) : null;
@@ -1768,6 +1797,9 @@
                     det: p.det ? Object.assign({}, p.det) : null
                 });
                 it._grade = { neutral: isNeutral(p), canvas: null, low: null, lowKey: '', fullKey: '' };
+                // 与 applyGradePreset / resetGrade 对齐：目标图的旧烘焙链缓存跟着作废，
+                // 否则旧参数留下的全尺寸中间画布会一直滞留在 _gradeCache 里。
+                it._gradeCache = null;
                 n++;
             }
             if (this.buildThumbnails) this.buildThumbnails();
@@ -1821,7 +1853,8 @@
             }
             const silent = !!(opts && opts.silent);
             return this._applyGradeTo(list, silent ? null
-                : ((n) => '调色参数已同步到 ' + n + ' 张照片'));
+                : ((n) => '调色参数已同步到 ' + n + ' 张照片'),
+                { undo: !(opts && opts.undo === false) });
         },
 
         syncGradeUI() {
@@ -1893,7 +1926,10 @@
         resetGradeSection(name) {
             const im = this.image;
             if (!im) return false;
+            if (name !== 'fx' && name !== 'light' && name !== 'color') return false;
             const p = this.gradeOf(im);
+            // 单段复位同理：先压撤销，再改参数（fx 段还会直接改模板上的晕影/颗粒）。
+            if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
             if (name === 'fx') {
                 const det = Object.assign({}, (p && p.det) || {});
                 det.tex = 0;
@@ -1922,8 +1958,7 @@
                 this.setGrade({ det });
             } else {
                 const keys = name === 'light' ? ['exp', 'con', 'hi', 'sh', 'white', 'black', 'gam']
-                    : name === 'color' ? ['temp', 'tint', 'vib', 'sat'] : null;
-                if (!keys) return false;
+                    : ['temp', 'tint', 'vib', 'sat'];
                 const patch = {};
                 for (const k of keys) patch[k] = 0;
                 this.setGrade(patch);
@@ -1957,29 +1992,25 @@
                 clearTimeout(im._gradeThumbT);
                 im._gradeThumbT = setTimeout(() => this.renderFramedThumb(im), 260);
             };
-            // 一次拖动只压一次撤销快照：拖动开始时记下「拖动前」的状态，
-            // 拖动过程中 input 只改参数不压栈，否则一次拖动能生成几十个撤销点。
-            // 去重不靠「标记 + change 重置」那种易漏的时序（change 不一定触发，
-            // 例如键盘方向键调完、或程序化设值），改成比对栈顶快照的内容：
-            // 只要栈顶快照与当前状态完全一样，说明这次拖动已经压过了，不再重复压。
-            const pushGradeUndoOnce = () => {
-                if (!this.pushUndo) return;
-                const top = this.undoStack && this.undoStack[this.undoStack.length - 1];
-                if (top && this.sameUndoState(top)) return;
-                this.pushUndo();
-            };
+            // 一次拖动只压一次撤销快照：拖动中的 input 用 pushUndoCoalesced 合并
+            // （窗口内每次 input 都续期，松手后再动同一根滑块才开新步）。
+            // 旧实现用「栈顶快照 == 当前状态」判重：第一次 input 后栈顶仍是拖动前状态，
+            // 从第二次 input 起必然不相等，拖动中每帧都会重复压栈，一次拖动几十个撤销点。
             for (const f of GRADE_FIELDS) {
                 const s = sliders[f.k];
                 if (!s) continue;
-                s.addEventListener('focus', pushGradeUndoOnce);
+                const pushOnce = () => {
+                    if (this.pushUndoCoalesced) this.pushUndoCoalesced('grade:' + f.k, 800);
+                };
                 s.addEventListener('input', () => {
                     // 拖动中只换降采样，别让每一次 input 都去烘焙 2400 万像素
-                    pushGradeUndoOnce();
+                    pushOnce();
                     this.setGrade({ [f.k]: Number(s.value) || 0 });
                     clearTimeout(settle);
                     settle = setTimeout(() => { this.rebuildGrade('full'); syncThumb(); }, 220);
                 });
                 s.addEventListener('change', () => {
+                    pushOnce();
                     clearTimeout(settle);
                     // 同上：松手不立刻同步烘全分辨率，先让这一帧的低清结果画出去，
                     // 80ms 后再在空闲时补全。syncThumb 也跟着这个时机走。

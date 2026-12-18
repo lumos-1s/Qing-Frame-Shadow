@@ -300,7 +300,12 @@
                         im._gradeThumbT = setTimeout(() => this.renderFramedThumb(im), 260);
                     }
                 };
+                // 细节 / 校准 / 混色器滑块：连续 input 用 800ms 窗口合并成一条撤销步
+                const pushOnce = () => {
+                    if (this.pushUndoCoalesced) this.pushUndoCoalesced('gx:' + (inp.id || ''), 800);
+                };
                 inp.addEventListener('input', () => {
+                    pushOnce();
                     apply(Number(inp.value) || 0);
                     // 拖动时即时回填：只靠 syncGradeExtraUI（切图/撤销/套预设才跑）
                     // 会让标签在整个拖动过程里停在旧值，看上去像控件没反应。
@@ -309,6 +314,7 @@
                     settle = setTimeout(() => { this.rebuildGrade('full'); thumb(); }, 220);
                 });
                 inp.addEventListener('change', () => {
+                    pushOnce();
                     clearTimeout(settle);
                     apply(Number(inp.value) || 0);
                     showLabel(rec);
@@ -378,6 +384,8 @@
                 mixReset.addEventListener('click', () => {
                     // 点颜色样本也在这个组里：只清八条色带会让「重置」看起来没生效
                     const hadSamples = this._pcSamples().length > 0;
+                    const cur = this.gradeOf(this.image);
+                    if ((cur.mix || hadSamples) && this.pushUndoBeforeChange) this.pushUndoBeforeChange();
                     this.setGrade(hadSamples ? { mix: null, samples: null } : { mix: null });
                     this._pcRefresh();
                     this.setStatus(hadSamples ? '已重置混色器与点颜色样本' : '已重置混色器');
@@ -484,6 +492,8 @@
                     const m = Object.assign({}, cur.mix || {});
                     m[band.k] = Object.assign({ h: 0, s: 0, l: 0 }, m[band.k] || {},
                         { [st.metric]: st.pending });
+                    // 拖动期每帧 setGrade：900ms 窗口合并成一条撤销步
+                    if (this.pushUndoCoalesced) this.pushUndoCoalesced('mix-pick', 900);
                     this.setGrade({ mix: m });
                     this.setStatus('「' + band.label + '」' + (METRIC_LABEL[st.metric] || '') +
                         ' ' + fmt(st.pending));
@@ -711,6 +721,7 @@
                 };
                 list.push(smp);
                 st.idx = list.length - 1;
+                if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
                 this.setGrade({ samples: list });
                 setOn(false);
                 this._pcRefresh();
@@ -751,6 +762,7 @@
                         const i = Number(del.dataset.del) || 0;
                         const list = this._pcSamples().slice();
                         list.splice(i, 1);
+                        if (this.pushUndoBeforeChange) this.pushUndoBeforeChange();
                         this.setGrade({ samples: list.length ? list : null });
                         // 删除当前选中项之前的样本时，后面的样本整体前移一格。
                         // 只夹上界会让 idx 原地指向"下一个颜色"，滑块静默改错样本。
@@ -808,6 +820,7 @@
                     const list = this._pcSamples().slice();
                     const cur = list[st.idx];
                     if (!cur) return;
+                    if (this.pushUndoCoalesced) this.pushUndoCoalesced('pc:' + f.k, 800);
                     list[st.idx] = Object.assign({}, cur, { [f.k]: v });
                     pushFrame(list);
                     clearTimeout(settle);
@@ -820,6 +833,7 @@
                     const list = this._pcSamples().slice();
                     const cur = list[st.idx];
                     if (cur) {
+                        if (this.pushUndoCoalesced) this.pushUndoCoalesced('pc:' + f.k, 800);
                         list[st.idx] = Object.assign({}, cur, { [f.k]: v });
                         this.setGrade({ samples: list });
                     }

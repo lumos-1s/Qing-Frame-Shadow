@@ -227,7 +227,7 @@ app.whenReady().then(async () => {
     })()`);
     a = await win.webContents.executeJavaScript(READ);
     line(a.images === 0 && a.sideMode === 'border' && a.photoTabHidden,
-        '⑥ 拼图照片库模式下删光照片，左栏退回素材库且照片入口收起',
+        '⑥ 拼图照片库模式下删光照片，左栏退回素材库（照片抽屉入口收起）',
         `images=${a.images} sideMode=${a.sideMode} photoTabHidden=${a.photoTabHidden}`,
         'images=0 / sideMode=border / photoTabHidden=true');
 

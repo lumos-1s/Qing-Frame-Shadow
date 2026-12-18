@@ -2,6 +2,8 @@
  "templateName": "RICOH GR IV",
  "templateTag": "机型",
  "canvasRatio": "2:3",
+ "brand": "RICOH",
+ "model": "GR IV",
  "color": "black",
  "group": "ricoh-gr4",
  "body": "ricoh-gr4",
@@ -14,7 +16,9 @@
   "RICOH GR IV",
   "RICOH GR4",
   "理光GR IV",
-  "理光GR4"
+  "理光GR4",
+  "GRIV",
+  "RICOH GRIV"
  ],
  "layers": [
   {
@@ -49,19 +53,19 @@
   },
   {
    "type": "photo",
-   "x": 0.1464,
-   "y": 0.4197,
-   "w": 0.457,
-   "h": 0.1996,
+   "x": 0.1461,
+   "y": 0.412,
+   "w": 0.4632,
+   "h": 0.2009,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.1464,
-   "y": 0.4197,
-   "w": 0.457,
-   "h": 0.1996,
+   "x": 0.1461,
+   "y": 0.412,
+   "w": 0.4632,
+   "h": 0.2009,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
@@ -70,15 +74,15 @@
    "type": "image",
    "src": "assets/devices/ricoh-gr4.png",
    "x": 0.1,
-   "y": 0.3396,
+   "y": 0.3438,
    "w": 0.8,
-   "h": 0.3089
+   "h": 0.3003
   },
   {
    "type": "text",
    "x": 0.5,
    "y": 0.783,
-   "text": "f/2.8 · 1/250 s · ISO 200",
+   "text": "f/4 · 1/160 s · ISO 200",
    "size": 0.015,
    "color": "#4A524C",
    "align": "center",
@@ -103,7 +107,5 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ],
- "brand": "RICOH",
- "model": "GR IV"
+ ]
 }

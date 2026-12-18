@@ -35,7 +35,9 @@ function decode(inFile, outFile) {
 }
 
 function thumb(id) {
-    const file = path.join(DEV, id + '.png');
+    // 侧栏缩略图用原件（屏幕没挖洞），没有原件才退回挖洞素材——与主进程 deviceThumbOf 同规则。
+    const origin = path.join(DEV, id + '-src.png');
+    const file = fs.existsSync(origin) ? origin : path.join(DEV, id + '.png');
     const im = nativeImage.createFromPath(file);
     if (im.isEmpty()) throw new Error('读不到素材: ' + file);
     const out = im.resize({ width: 200 });

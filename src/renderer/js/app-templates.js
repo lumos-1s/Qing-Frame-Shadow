@@ -1297,6 +1297,17 @@ window.App = Object.assign(window.App || {}, {
                 this.setStatus('已套用年度照片墙，已进入拼图');
             }
         }
+        // 「我的边框调节」住在右栏「属性」里，自动落到这套预设真正能调的那一页：
+        //   可编辑图层边框 → 边框参数（填充 / 描边 / 圆角 / 阴影 / 发光）
+        //   相框 / 卡片模糊底等 → 画布与照片（背景模糊 / 画布底纸等在那里）
+        // 机型套用、拼图/切图任务、画板模式有各自的面板上下文，不抢；启动恢复无 itemEl 也不跳。
+        if (itemEl && p && !this._deviceApplying && !(p.puzzle && p.puzzle.enabled)
+            && this._activeTab !== 'puzzle' && this._activeTab !== 'grid'
+            && !(typeof this.boardEnabled === 'function' && this.boardEnabled())) {
+            const editable = typeof this.isEditablePreset === 'function' && this.isEditablePreset(p);
+            if (this._activeTab !== 'canvas' && typeof this.switchTab === 'function') this.switchTab('canvas');
+            if (typeof this.setCanvasSubTab === 'function') this.setCanvasSubTab(editable ? 'border' : 'basic');
+        }
         return true;
     },
 
@@ -1485,7 +1496,8 @@ window.App = Object.assign(window.App || {}, {
         }
 
         // ② 调色（蒙版存在 grade.masks 里，一起清掉）
-        if (this.resetGrade) this.resetGrade();
+        //    总快照已在上面压过，传 undo:false 避免重置调色再压一条重复步
+        if (this.resetGrade) this.resetGrade({ undo: false });
 
         // ③ 边框样式 / 拼图版式，以及每图模板缓存
         this.clearTpl(im);

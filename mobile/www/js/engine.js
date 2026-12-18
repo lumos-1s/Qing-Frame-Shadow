@@ -188,6 +188,13 @@ function _renderToCanvasInner(app, compare) {
         return;
     }
 
+    // 0) 自由画板：多张照片框 + 文字/贴纸/Logo 自由排版（独立画布，不画单图底版）
+    const bd0 = template && template.board;
+    if (bd0 && bd0.enabled) {
+        renderBoard(app);
+        return;
+    }
+
     // 0) AI 自由图层模板：layers 里的 photo 槽位决定照片位置，背景/前景由顺序决定
     if (aiLayersOf(template) && window.AiLayers) {
         renderAiLayerStyle(app);
@@ -410,6 +417,54 @@ function renderTemplateStyle(app) {
     app.applyZoomStyle();
 }
 
+// 机型卡延展画布的虚化补边：同一张照片 cover 铺满整张画布再糊开。
+// 不能直接在主画布的 ctx 上用 filter blur：画布边缘外的透明像素会把四角虚出一道透底，
+// 所以先在「整幅画布 + 四周留出羽化余量」的离屏画布上画好虚化底，再整块无滤镜贴回，
+// 主画布每一像素都取自不透明的内部区域（与 assign/extend 预览/导出一致）。
+let _devExtCv = null;
+function drawDeviceCanvasBlurBg(ctx, img, W, H, blurScale) {
+    if (!img || !window.AiLayers) return false;
+    const nw = img.naturalWidth || img.width || 0;
+    const nh = img.naturalHeight || img.height || 0;
+    if (!(nw > 0) || !(nh > 0)) return false;
+    let kx = 1, ky = 1;
+    try {
+        const t = ctx.getTransform();
+        kx = Math.hypot(t.a, t.b) || 1;
+        ky = Math.hypot(t.c, t.d) || 1;
+    } catch (_) {}
+    const wp = Math.max(1, Math.round(W * kx));
+    const hp = Math.max(1, Math.round(H * ky));
+    const scale = Math.max(0, Number(blurScale) || 0);
+    // 与既有背景模糊同比例：画布高 3% 为基准模糊半径，再乘用户强度滑杆
+    const blurPx = 0.03 * hp * scale;
+    const pad = blurPx > 0 ? Math.ceil(blurPx * 4) + 2 : 0;
+    const offW = wp + pad * 2, offH = hp + pad * 2;
+    let off = null;
+    try {
+        if (!_devExtCv) _devExtCv = document.createElement('canvas');
+        if (_devExtCv.width !== offW || _devExtCv.height !== offH) {
+            _devExtCv.width = offW;
+            _devExtCv.height = offH;
+        } else {
+            const c0 = _devExtCv.getContext('2d');
+            c0.setTransform(1, 0, 0, 1, 0, 0);
+            c0.clearRect(0, 0, offW, offH);
+        }
+        off = _devExtCv;
+    } catch (_) { off = null; }
+    if (!off) return false;
+    const octx = off.getContext('2d');
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    const slotBlur = offH > 0 ? blurPx / offH : 0;
+    const slot = { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: slotBlur, role: 'bg' };
+    window.AiLayers.drawPhoto(octx, img, offW, offH, window.AiLayers.photoSlot(slot, 1));
+    ctx.save();
+    ctx.drawImage(off, 0, 0, offW, offH, -pad / kx, -pad / ky, offW / kx, offH / ky);
+    ctx.restore();
+    return true;
+}
+
 // 图层圆角:cornerConfig 供边框(图层/描边)独立于照片圆角自由调整
 // ── AI 自由图层样式 ──
 // 画布底效果（对齐 lumofolio「画布材质」）：在 AI 图层管线的白底之上、图层之下绘制。
@@ -434,10 +489,11 @@ function drawCanvasBackground(ctx, template, img, cw, ch) {
     const scale = Math.max(0.1, (bg.scale != null ? bg.scale : 100) / 100);
     ctx.save();
     if (mode === 'image') {
-        // 自定义背景图：整张图 cover 铺满，不平铺（与「画布材质」区分）
+        // 自定义背景图：默认完整显示整张图（contain 等比缩放居中，不平铺），不裁切；
+        // 留白处露出底色 / 机型纸色；「底图缩放」>100 时才放大裁切。
         const bmp = getElementBitmap(bg.src || bg.texture);
         if (bmp && bmp.complete && bmp.naturalWidth && bmp.naturalHeight) {
-            const s = Math.max(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
+            const s = Math.min(cw / bmp.naturalWidth, ch / bmp.naturalHeight) * scale;
             const dw = bmp.naturalWidth * s, dh = bmp.naturalHeight * s;
             ctx.globalAlpha = alpha;
             ctx.drawImage(bmp, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
@@ -485,13 +541,16 @@ function renderAiLayerStyle(app) {
     // 与"打印超大 8192px"档同量级、同一笔内存开销），照片像素直接多 36%。
     const exportLike = app.uiDprOverride === 1 || (typeof app.exportScale === 'number' && app.exportScale > 0);
     const maxBase = exportLike ? 8192 : 6000;
-    // 机型卡片构图固定：先按版式固有条幅（经典 2:3 / 上下拼 4:5 / 左右拼 1:1）拿基准画布。
+    // 机型卡片构图固定：先按版式固有条幅（经典 2:3 / 上下拼 4:5 / 左右拼 4:3）拿基准画布。
     // 用户另选画布比例时只把画布向外延展（纸面变大），卡片内容仍按基准尺寸居中绘制，
     // 相机、文字、屏幕照片都不会被拉伸或挤扁；非机型模板仍按所选比例直接出画布。
+    // 左右拼画幅从编译器常量取（SIDE_RATIO = 4:3）：写死旧版 1:1 会把 4:3 的图层放进
+    // 正方形基准框，内容只占中间 3/4 宽、屏幕照片与机身全部错位。
     const isDeviceCard = !!(template.device && template.device.id);
     const devVariant = String((template.device && template.device.variant) || '');
+    const sideRatio = (window.QfsDeviceLayouts && window.QfsDeviceLayouts.SIDE_RATIO) || '4:3';
     const layoutRatio = isDeviceCard
-        ? (devVariant === 'stack' ? '4:5' : devVariant === 'side' ? '1:1' : '2:3')
+        ? (devVariant === 'stack' ? '4:5' : devVariant === 'side' ? sideRatio : '2:3')
         : '';
     const size = window.AiLayers.computeFrameSize(nw, nh, layers, {
         maxBase,
@@ -532,15 +591,35 @@ function renderAiLayerStyle(app) {
     // 白底/自定义底：AI 的背景层可以完整覆盖它；画布颜色优先
     const cColor = skipPaper ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
     const _aiBg = typeof template.aiBackground === 'string' ? template.aiBackground : '';
+    // 机型卡另选画布比例时，基准框（baseW × baseH）居中、多出来的区域用同一张照片虚化补满：
+    // 整卡等比完整显示（不裁切、不拉伸），延展区不再是纯纸色。原生比例下 boxed=false，逐像素不变。
+    const boxed = offX !== 0 || offY !== 0 || baseW !== canvasW || baseH !== canvasH;
+    const extBlurBg = boxed && isDeviceCard;
     // 机型卡没设底纸且背景模糊关闭时的兜底纸色与版式自带米色纸一致，不留白
-    ctx.fillStyle = cColor || _aiBg || paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
+    ctx.fillStyle = paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
     ctx.fillRect(0, 0, canvasW, canvasH);
+    if (extBlurBg && img) drawDeviceCanvasBlurBg(ctx, img, canvasW, canvasH, bgBlurScale);
+    // 卡片内部底色 / 画布底纸：只在基准框内接管，不盖住延展区的虚化补边
+    ctx.fillStyle = cColor || _aiBg || paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
+    if (boxed) ctx.fillRect(offX, offY, baseW, baseH);
+    else ctx.fillRect(0, 0, canvasW, canvasH);
+    const clipBaseBox = () => {
+        if (!boxed) return false;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(offX, offY, baseW, baseH);
+        ctx.clip();
+        return true;
+    };
 
     // 画布底效果（背景模糊 / 画布材质）：铺在底色之上、图层之下
+    const bgClipped = !skipPaper ? clipBaseBox() : false;
     if (!skipPaper) drawCanvasBackground(ctx, template, img, canvasW, canvasH);
+    if (bgClipped) ctx.restore();
     // 经典版背景模糊：整张画布铺虚化照片，再盖一层半透明纸色（沿用卡片纸色）——
     // 经典版文字是深色墨，纸纱让字在任何照片上都读得清，又保留纸的质感。
     if (classicBgOn && img) {
+        const clipped = clipBaseBox();
         const bgLayer = { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: 0.03, role: 'bg' };
         window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(bgLayer, bgBlurScale));
         ctx.save();
@@ -548,6 +627,7 @@ function renderAiLayerStyle(app) {
         ctx.fillStyle = paperFill || _aiBg || '#F7F4EC';
         ctx.fillRect(0, 0, canvasW, canvasH);
         ctx.restore();
+        if (clipped) ctx.restore();
     }
 
     // 一张卡片可能有多个照片槽：上下拼图就是「屏幕缩略图 + 下方原图」各一次。
@@ -572,7 +652,6 @@ function renderAiLayerStyle(app) {
     const onAssetReady = () => { if (app.scheduleRender) app.scheduleRender(); };
     // 卡片内容一律画在基准框（baseW × baseH）里：延展画布只改变纸面大小，
     // 框内坐标系与固有条幅完全相同，相机不被拉伸。
-    const boxed = offX !== 0 || offY !== 0 || baseW !== canvasW || baseH !== canvasH;
     const drawW = baseW, drawH = baseH;
     if (boxed) {
         ctx.save();
@@ -1660,6 +1739,18 @@ function exifStateFor(decor, image, template) {
     const tpl = template || {};
     const manual = (tpl.manualExif && typeof tpl.manualExif === 'object') ? tpl.manualExif : {};
     const src = stripExifSrc(manual, image);
+    // 等效焦距换算（t.focalEq）也要作用到 EXIF 参数条：与 engine-styles 的水印文字同一口径，
+    // 只认照片 EXIF 的 0xA405，手填焦距按原图比例换算。
+    const FE = (typeof window !== 'undefined') ? window.FocalEq : null;
+    if ((tpl.focalEq || 0) === 1 && src.focal && FE) {
+        const auto = (image && image.exif) || {};
+        const f35 = Number(auto.focal35) || 0;
+        if (f35 > 0) {
+            const eq = FE.equivalentFor(src.focal, auto.focal, f35);
+            const conv = FE.format(src.focal, eq);
+            if (conv && conv !== src.focal) src.focal = conv;
+        }
+    }
     const parts = [
         src.brand && src.model ? `${src.brand} ${src.model}` : (src.brand || src.model || ''),
         (src.shutter != null ? src.shutter : ''), (src.aperture != null ? src.aperture : ''),
@@ -1817,6 +1908,118 @@ function drawExifStrip(ctx, text, stripTop, cw, ch) {
     }
     ctx.fillStyle = stripFill;
     ctx.fillText(text, cw / 2, ty);
+}
+
+// ── 自由画板（board）：多张照片框 + 文字/贴纸/Logo 自由排版 ───────────────
+// 画布比例由 board.ratio 决定（基准长边 2000，setupCanvas 再按预览/导出缩放）。
+// 所有照片框几何都是 0..1 归一化（相对画布宽高），换比例/导出尺寸时自动等比。
+function boardRatioWH(ratio) {
+    const wh = parseRatio(ratio || '4:5');
+    const rw = (wh && wh[0] > 0 && wh[1] > 0) ? wh[0] / wh[1] : 0.8;
+    const long = 2000;
+    if (rw >= 1) return [long, Math.max(50, Math.round(long / rw))];
+    return [Math.max(50, Math.round(long * rw)), long];
+}
+
+function boardResolveImage(app, f) {
+    const srcs = (app.images && app.images.length) ? app.images : (app.image ? [app.image] : []);
+    if (!srcs.length) return null;
+    if (f && Number.isInteger(f.imageIndex) && srcs[f.imageIndex]) return srcs[f.imageIndex];
+    if (f && f.imagePath) {
+        const hit = srcs.find(x => x && x.name === f.imagePath);
+        if (hit) return hit;
+    }
+    return null;
+}
+
+// 单张照片框：圆角裁切 + cover/contain 取景 + 外框（相纸白边/描边）+ 投影。
+function drawPhotoFrame(ctx, f, W, H, app) {
+    if (!f || f.hidden) return;
+    const x = (Number(f.x) || 0) * W, y = (Number(f.y) || 0) * H;
+    const w = Math.max(1, (Number(f.w) || 0) * W), h = Math.max(1, (Number(f.h) || 0) * H);
+    if (w < 1 || h < 1) return;
+    const cx = x + w / 2, cy = y + h / 2;
+    const rot = (Number(f.rot) || 0) * Math.PI / 180;
+    const short = Math.min(w, h);
+    const r0 = clamp(Number(f.radius) || 0, 0, 0.5) * short;
+    const bw = Math.max(0, Number(f.border && f.border.width) || 0) * Math.min(W, H);
+    const op = clamp((f.opacity == null ? 100 : Number(f.opacity)) / 100, 0, 1);
+    const sh = f.shadow || {};
+    const shOn = sh.enabled !== 0 && sh.enabled !== false;
+    const shColor = `rgba(0,0,0,${clamp(sh.opacity == null ? 0.32 : Number(sh.opacity), 0, 1)})`;
+    const shBlur = clamp(sh.blur == null ? 0.018 : Number(sh.blur), 0, 1) * Math.min(W, H);
+    const shOffY = clamp(sh.offsetY == null ? 0.01 : Number(sh.offsetY), -1, 1) * Math.min(W, H);
+    ctx.save();
+    ctx.globalAlpha = op;
+    ctx.translate(cx, cy);
+    if (rot) ctx.rotate(rot);
+    // 外框（相纸留白/描边）：在照片矩形外扩出一圈
+    if (bw > 0) {
+        const rr = Math.min(r0 + bw, w / 2 + bw, h / 2 + bw);
+        ctx.save();
+        if (shOn) { ctx.shadowColor = shColor; ctx.shadowBlur = shBlur; ctx.shadowOffsetY = shOffY; }
+        ctx.fillStyle = (f.border && f.border.color) || '#ffffff';
+        buildRoundedPath(ctx, -w / 2 - bw, -h / 2 - bw, w + bw * 2, h + bw * 2, rr, rr, rr, rr);
+        ctx.fill();
+        ctx.restore();
+    } else if (shOn) {
+        ctx.save();
+        ctx.shadowColor = shColor; ctx.shadowBlur = shBlur; ctx.shadowOffsetY = shOffY;
+        ctx.fillStyle = '#ffffff';
+        buildRoundedPath(ctx, -w / 2, -h / 2, w, h, r0, r0, r0, r0);
+        ctx.fill();
+        ctx.restore();
+    }
+    // 照片本体：圆角裁剪
+    ctx.save();
+    buildRoundedPath(ctx, -w / 2, -h / 2, w, h, r0, r0, r0, r0);
+    ctx.clip();
+    const im = boardResolveImage(app, f);
+    const src = im ? (photoSrc(im) || im.el) : null;
+    const iw = src && (src.naturalWidth || src.width), ih = src && (src.naturalHeight || src.height);
+    if (src && iw && ih) {
+        const fit = f.fit === 'contain' ? Math.min : Math.max;
+        const s = fit(w / iw, h / ih) * Math.max(0.05, Number(f.zoom) || 1);
+        const dw = iw * s, dh = ih * s;
+        const dx = -dw / 2 + clamp(Number(f.offsetX) || 0, -1, 1) * w / 2;
+        const dy = -dh / 2 + clamp(Number(f.offsetY) || 0, -1, 1) * h / 2;
+        ctx.drawImage(src, dx, dy, dw, dh);
+    }
+    ctx.restore();
+    ctx.restore();
+}
+
+function renderBoard(app) {
+    const tpl = app.template || {};
+    const board = tpl.board || {};
+    const [W, H] = boardRatioWH(board.ratio);
+    const ctx = setupCanvas(app, W, H);
+    // 底：纯色（默认白），再叠画布底纸（纹理/底图）—— 与单图共用同一套底纸设置
+    ctx.fillStyle = (typeof board.bgColor === 'string' && board.bgColor) ? board.bgColor : '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+    if (canvasBgActive(tpl)) drawCanvasBackground(ctx, tpl, null, W, H);
+    // 照片框：按 z 升序（小的在下）
+    const frames = Array.isArray(board.frames) ? board.frames.slice() : [];
+    frames.sort((a, b) => (Number(a.z) || 0) - (Number(b.z) || 0));
+    for (const f of frames) drawPhotoFrame(ctx, f, W, H, app);
+    // setupCanvas 返回的是已 scale 的 ctx（save 过一层）。画板内容全部按基准坐标 W/H 画完，
+    // 这里必须把它 restore 回单位变换 —— 否则随后叠的用户元素/选中框按后备像素坐标绘制时
+    // 会被再缩一次（选中框比照片框小一圈且偏左上，文字/Logo 也错位）。
+    ctx.restore();
+    // 用户元素（文字 / 贴纸 / Logo）：与单图、拼图同一口径（后备像素 + scl，单位变换）
+    const cv = app.dom.canvas;
+    const cw = cv.width || 1, ch = cv.height || 1;
+    const scl = (cv._logW > 1) ? cw / cv._logW : 1;
+    ctx.save();
+    try {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        drawOrderedUserElements(ctx, tpl, cw, ch, { scl, cornerDecor: false });
+        drawDraftText(ctx, tpl, cw, ch, scl);
+    } finally {
+        ctx.restore();
+    }
+    app._photoRect = null;
+    if (typeof app.applyZoomStyle === 'function') app.applyZoomStyle();
 }
 
 // ── 卡片样式(原版 renderCardStyle:独立管线,不画图层)──

@@ -370,8 +370,8 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
 #historyDock button {
-  width: 36px; height: 32px; border: none; border-radius: var(--r-pill);
-  background: transparent; color: var(--text-2); font-size: 17px;
+  width: 44px; height: 44px; border: none; border-radius: var(--r-pill);
+  background: transparent; color: var(--text-2); font-size: 18px;
 }
 #historyDock button:disabled { opacity: .25; }
 #stage.cropping #historyDock { display: none; }
@@ -959,6 +959,9 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   border-color: var(--primary); color: var(--primary); background: var(--primary-soft);
 }
 .text-acts button:disabled { opacity: .4; }
+/* 调色页工具排成两列：四颗按钮 2×2，不再三颗挤一行、剩一颗孤零零掉下去 */
+.grade-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grade-acts button { width: 100%; min-width: 0; padding-left: 6px; padding-right: 6px; }
 .puzzle-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
 .act-btn { min-height: 44px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text); font-size: 14px; }
 .act-btn.primary { background: var(--primary); color: var(--on-primary); border: none; font-weight: 500; }
@@ -1630,6 +1633,10 @@ button { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent
   .export-btn { padding: 0 11px; margin-left: 6px; font-size: 12.5px; }
   .exif-top { width: 42px; font-size: 9px; }
   .hdr-title b { font-size: 14.5px; }
+}
+@media (max-width: 340px) {
+  /* 320 小屏：撤销/重做竖排贴右边，避开居中的照片本身 */
+  #historyDock { flex-direction: column; }
 }
 
 /* ── 原生控件统一到琥珀色（滑杆/复选/颜色块） ─────────────────── */

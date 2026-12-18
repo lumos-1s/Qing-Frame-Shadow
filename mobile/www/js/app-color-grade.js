@@ -950,13 +950,19 @@
             settle = setTimeout(() => app.rebuildGrade('full'), 220);
         };
         chk.addEventListener('change', () => {
+            if (app.pushUndoBeforeChange) app.pushUndoBeforeChange();
             if (chk.checked) commit({ on: 1 });
             else { app.setGrade({ bw: null }); app.rebuildGrade('full'); }
         });
         inputs.forEach((inp, i) => {
             if (!inp) return;
-            inp.addEventListener('input', () => commit({ [app.BW_KEYS[i]]: Number(inp.value) || 0 }));
+            // 黑白混合滑块：连续 input 用 800ms 窗口合并成一条撤销步
+            const pushOnce = () => {
+                if (app.pushUndoCoalesced) app.pushUndoCoalesced('bw:' + (inp.id || i), 800);
+            };
+            inp.addEventListener('input', () => { pushOnce(); commit({ [app.BW_KEYS[i]]: Number(inp.value) || 0 }); });
             inp.addEventListener('change', () => {
+                pushOnce();
                 commit({ [app.BW_KEYS[i]]: Number(inp.value) || 0 });
                 clearTimeout(settle);
                 app.rebuildGrade('full');
@@ -1020,12 +1026,18 @@
             const bind = (inp, apply) => {
                 if (!inp) return;
                 let settle = 0;
+                // 颜色分级滑块：连续 input 用 800ms 窗口合并成一条撤销步
+                const pushOnce = () => {
+                    if (this.pushUndoCoalesced) this.pushUndoCoalesced('cg:' + (inp.id || ''), 800);
+                };
                 inp.addEventListener('input', () => {
+                    pushOnce();
                     apply(Number(inp.value) || 0);
                     clearTimeout(settle);
                     settle = setTimeout(() => { this.rebuildGrade('full'); thumb(); }, 220);
                 });
                 inp.addEventListener('change', () => {
+                    pushOnce();
                     clearTimeout(settle);
                     apply(Number(inp.value) || 0);
                     this.rebuildGrade('full');
@@ -1071,6 +1083,7 @@
             const reset = $('btnCgReset');
             if (reset) {
                 reset.addEventListener('click', () => {
+                    if (this.gradeOf(this.image).cg && this.pushUndoBeforeChange) this.pushUndoBeforeChange();
                     this.setGrade({ cg: null });
                     this.setStatus('已重置颜色分级');
                 });

@@ -21,7 +21,10 @@ const IDENTICAL = [
     ['src/renderer/js/app-ai-layers.js', 'ps-plugin/js/app-ai-layers.js', 'app-ai-layers.js'],
     ['src/renderer/js/focal-eq.js', 'ps-plugin/js/focal-eq.js', 'focal-eq.js'],
     ['src/renderer/js/qfs-img.js', 'ps-plugin/js/qfs-img.js', 'qfs-img.js'],
-    ['src/shared/color-space.js', 'ps-plugin/js/color-space.js', 'color-space.js']
+    ['src/shared/color-space.js', 'ps-plugin/js/color-space.js', 'color-space.js'],
+    // 机型库的元数据/版式编译器：与桌面、手机端共用同一份纯函数。
+    ['src/shared/device-schema.js', 'ps-plugin/js/device-schema.js', 'device-schema.js'],
+    ['src/shared/device-layouts.js', 'ps-plugin/js/device-layouts.js', 'device-layouts.js']
 ];
 
 // 有意裁剪的分支：插件不做 collage/flow，也不做桌面专属的元素/性能优化。
@@ -46,7 +49,9 @@ const EXEMPT = {
         'flowSplitWideRects',
         'buildFlowRectsAroundGlyph',
         'drawCollageBorder', 'puzzleProxyEdgeOf', 'srcPxW', 'srcPxH', 'puzzleProxyOf',
-        'sw2', 'sh2', 'prewarmPuzzleProxies', '_pzBlurTmpOf'
+        'sw2', 'sh2', 'prewarmPuzzleProxies', '_pzBlurTmpOf',
+        // 桌面专属：自由画板（多照片框自由排版）管线，插件端不做画板
+        'boardRatioWH', 'boardResolveImage', 'drawPhotoFrame', 'renderBoard'
     ],
     // 桌面专属：风格内建文字编辑
     'engine-styles.js': ['styleTextOf', 'styleTextMeasure', 'run'],
@@ -135,7 +140,8 @@ FORKS.forEach(([src, dst, label]) => {
     const modules = [
         'app-stub.js', 'presets-bundle.js', 'style-params.js', 'style-caps.js',
         'border-params.js', 'text-params.js', 'color-space.js', 'qfs-img.js',
-        'exif.js', 'focal-eq.js', 'app-ai-layers.js', 'engine.js', 'engine-styles.js', 'main.js'
+        'exif.js', 'focal-eq.js', 'app-ai-layers.js', 'device-schema.js', 'device-layouts.js',
+        'device-bundle.js', 'device-panel.js', 'engine.js', 'engine-styles.js', 'main.js'
     ];
     const missing = modules.filter((name) => {
         const re = new RegExp('<script[^>]+src=["\']js\\/' + name.replace(/\./g, '\\.') + '["\']');

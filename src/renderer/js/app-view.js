@@ -150,15 +150,46 @@ window.App = Object.assign(window.App || {}, {
         if (typeof this.syncRulers === 'function') this.syncRulers();
     },
 
-    // 画布页的三个子页：'basic'（画布与照片）/ 'border'（边框）/ 'device'（机型）。
+    // 机型场景不显示「边框」子页：机型卡自带版式与背景组，画布的
+    // 填充/描边/圆角/阴影/发光图层对它不生效；左轨停在「机型」库时也先收起。
+    _canvasBorderAvailable() {
+        if (this._sideMode === 'device') return false;
+        if (typeof this._isDeviceTemplate === 'function' && this._isDeviceTemplate()) return false;
+        return true;
+    },
+
+    // 「边框」子页按钮的显隐跟随机型状态；正停在边框页时自动退回可用子页。
+    syncCanvasSubTabAvailability() {
+        const allow = typeof this._canvasBorderAvailable === 'function' ? this._canvasBorderAvailable() : true;
+        const btn = document.querySelector('#canvasSubTabs [data-subtab="border"]');
+        if (btn) btn.hidden = !allow;
+        if (!allow && this._canvasSubTab === 'border') {
+            const deviceOn = typeof this._isDeviceTemplate === 'function' && this._isDeviceTemplate();
+            this.setCanvasSubTab(deviceOn ? 'device' : 'basic');
+        }
+        return allow;
+    },
+
+    // 画布页的四个子页：'basic'（画布与照片）/ 'border'（边框）/
+    // 'textinfo'（文字信息：落款文字、风格水印、签名头像、相机参数与 EXIF）/ 'device'（机型）。
     // 边框原先在「更多」菜单里，是核心能力却要两级点击；现在并回画布页。
     // 机型的版式、取景滑块与重框/删除也从左栏挪到这里：左栏只负责挑机型。
     setCanvasSubTab(sub) {
-        let s = sub === 'border' ? 'border' : sub === 'device' ? 'device' : 'basic';
+        const allowBorder = typeof this._canvasBorderAvailable === 'function' ? this._canvasBorderAvailable() : true;
+        let s = sub === 'border' && allowBorder ? 'border'
+            : sub === 'textinfo' ? 'textinfo'
+            : sub === 'device' ? 'device' : 'basic';
+        if (sub === 'border' && !allowBorder) {
+            // 机型库 / 机型卡里边框不可用：机型卡直接落到「机型」页，其余回「画布」。
+            s = (typeof this._isDeviceTemplate === 'function' && this._isDeviceTemplate()) ? 'device' : 'basic';
+        }
         // 机型子页只对机型卡开放：切到普通预设/普通照片后不允许停留。
         if (s === 'device' && typeof this._isDeviceTemplate === 'function' && !this._isDeviceTemplate()) {
             s = 'basic';
         }
+        // 边框按钮跟着可用性显隐（机型库 / 机型卡里收起，离开后自动恢复）
+        const borderBtn = document.querySelector('#canvasSubTabs [data-subtab="border"]');
+        if (borderBtn) borderBtn.hidden = !allowBorder;
         this._canvasSubTab = s;
         const tabs = document.getElementById('canvasSubTabs');
         if (tabs) {
@@ -170,9 +201,11 @@ window.App = Object.assign(window.App || {}, {
         }
         const basic = document.getElementById('canvasSubBasic');
         const border = document.getElementById('panel-border');
+        const textInfo = document.getElementById('canvasSubTextInfo');
         const device = document.getElementById('canvasSubDevice');
         if (basic) basic.hidden = s !== 'basic';
         if (border) border.hidden = s !== 'border';
+        if (textInfo) textInfo.hidden = s !== 'textinfo';
         if (device) device.hidden = s !== 'device';
         // 右栏「属性」的上下文标题跟着子页 / 设计室模式走
         this._syncCanvasContextTitle();
@@ -185,7 +218,7 @@ window.App = Object.assign(window.App || {}, {
         if (!ctx || ctx.hidden) return;
         const boardOn = typeof this.boardEnabled === 'function' && this.boardEnabled();
         const s = this._canvasSubTab || 'basic';
-        ctx.textContent = '属性 · ' + (boardOn ? '设计室' : ({ basic: '画布与照片', border: '边框参数', device: '机型' }[s] || '画布与照片'));
+        ctx.textContent = '属性 · ' + (boardOn ? '设计室' : ({ basic: '画布与照片', border: '边框参数', textinfo: '文字信息', device: '机型' }[s] || '画布与照片'));
     },
 
     // 左栏跟随右栏页签：调色页自动切到调色预设，切图页自动收起素材栏。
@@ -284,11 +317,35 @@ window.App = Object.assign(window.App || {}, {
         }
     },
 
+    // 左栏「独立文字」抽屉底部的跳转入口：把右栏打开到「属性 → 文字信息」子页
+    // （落款文字 / 风格水印 / 签名头像 / 相机参数与 EXIF 参数条都归在那边）。
+    openTextInfoPanel() {
+        try {
+            if (localStorage.getItem('qfs_inspector_collapsed') === '1') {
+                localStorage.setItem('qfs_inspector_collapsed', '0');
+            }
+        } catch (_) { /* 隐私模式 */ }
+        document.body.classList.remove('inspector-collapsed');
+        if (this.dom && this.dom.inspectorRail) this.dom.inspectorRail.hidden = true;
+        if (this.switchTab) this.switchTab('canvas');
+        if (this.setCanvasSubTab) this.setCanvasSubTab('textinfo');
+        if (this.fitZoom && this._followFit) setTimeout(() => this.fitZoom(), 40);
+    },
+
     // 进入任务模式：把「属性」切到对应上下文（拼图 / 切图）。任务按钮自己也走这里，
     // 再点一次当前任务就回画布（由 app.js 绑定）。
     toggleTaskTab(name) {
-        if (this._activeTab === name) this.switchTab('canvas');
-        else this.switchTab(name);
+        if (this._activeTab === name) { this.switchTab('canvas'); return; }
+        // 左轨「拼图」入口直接开拼图模式：只切页签不会置 enabled，格子画不出来、
+        // 照片抽屉也不会露出。已有自定义版式时保留，缺 slots 由 refreshPuzzleUI 补齐。
+        if (name === 'puzzle' && this.template && !(this.template.puzzle && this.template.puzzle.enabled)) {
+            if (typeof this.onSettingCommit === 'function') this.onSettingCommit();
+            const pk = this.template.puzzle || (this.template.puzzle = this.defaultTemplate().puzzle);
+            pk.enabled = 1;
+            if (typeof this.ensurePuzzleSlotsCount === 'function') this.ensurePuzzleSlotsCount(pk);
+            if (typeof this.saveCurrentTemplate === 'function') this.saveCurrentTemplate();
+        }
+        this.switchTab(name);
     },
 
     switchTab(name) {
@@ -329,7 +386,7 @@ window.App = Object.assign(window.App || {}, {
         // 否则去 Logo/文字页拖元素时，点击会先被透明蒙版层吃掉（看起来像画布点不动）。
         if (name !== 'grade' && this._activeMaskId) this.setActiveMask(null);
         if (name === 'logo') this.renderLogoPools();
-        // 照片抽屉常驻左轨（P1）；拼图进/出仍自动切过去并还原左侧上一个抽屉
+        // 照片抽屉只在拼图 / 设计室露出（P1 后常态化）；拼图进/出仍自动切过去并还原左侧上一个抽屉
         if (typeof this.updateSideModeForTab === 'function') this.updateSideModeForTab(name);
         // 离开拼图页签即退出拼图（切图也一样）：只关开关，版式与格子里的照片都留在模板里。
         // 不做「切回自动恢复」——用户明确要求点拼图外就取消。

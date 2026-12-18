@@ -60,15 +60,14 @@ app.whenReady().then(async () => {
             await wait(600);
             out.afterImport = stateOf();
 
-            // 0) 参考线浮标在编辑页已收进「更多工具」，画布上只留图层与撤销两组浮钮
+            // 0) 参考线浮标在编辑页已收进「更多工具」；图层浮钮只在「版式」页出现，
+            //    风格页的画布留给预览本身。
             const gb = document.getElementById('btnGrid');
             const lf = document.getElementById('btnLayerDrawer');
-            const gr = gb.getBoundingClientRect();
             const lr = lf.getBoundingClientRect();
             out.controls = {
                 gridHidden: gb.hidden, gridDisplay: getComputedStyle(gb).display,
-                fabShown: !lf.hidden && lr.width > 0,
-                fabSize: [Math.round(lr.width), Math.round(lr.height)]
+                fabHidden: lf.hidden, fabShownInStyle: !lf.hidden && lr.width > 0
             };
 
             // 1) 更多工具里能找到标尺，默认关
@@ -121,6 +120,17 @@ app.whenReady().then(async () => {
             document.querySelector('[data-tab="style"]').click();
             await wait(320);
             out.back = stateOf();
+            document.querySelector('[data-tab="edit"]').click();
+            await wait(360);
+            const lrEdit = lf.getBoundingClientRect();
+            out.editFab = {
+                shown: !lf.hidden && lrEdit.width > 0,
+                size: [Math.round(lrEdit.width), Math.round(lrEdit.height)],
+                rulerOn: !stateOf().hidden
+            };
+            document.querySelector('[data-tab="style"]').click();
+            await wait(360);
+            out.backToStyle = { fabHidden: lf.hidden };
 
             // 4) 再开一次更多工具关掉标尺，舞台恢复原本的 10px 边距
             document.getElementById('btnHdrMore').click();
@@ -145,9 +155,13 @@ app.whenReady().then(async () => {
         '默认不显示标尺', JSON.stringify(r.initial));
     check(r.afterImport && r.afterImport.available && r.afterImport.hidden,
         '导入照片后标尺仍按开关保持关闭', JSON.stringify(r.afterImport));
-    check(r.controls && r.controls.gridDisplay === 'none' && r.controls.fabShown
-        && r.controls.fabSize[0] > 0 && r.controls.fabSize[1] >= 44,
-        '编辑页参考线收进菜单，画布只留图层浮钮', JSON.stringify(r.controls));
+    check(r.controls && r.controls.gridDisplay === 'none' && r.controls.fabHidden
+        && !r.controls.fabShownInStyle,
+        '风格页不显示图层浮钮，画布不被浮钮压住', JSON.stringify(r.controls));
+    check(r.editFab && r.editFab.shown && r.editFab.size[0] > 0 && r.editFab.size[1] >= 44
+        && r.editFab.rulerOn,
+        '切到版式页才出现图层浮钮且标尺仍在', JSON.stringify(r.editFab));
+    check(r.backToStyle && r.backToStyle.fabHidden, '离开版式页后图层浮钮再次收起', JSON.stringify(r.backToStyle));
     check(r.menu && r.menu.has && r.menu.status === '关', '更多工具里有画布标尺入口', JSON.stringify(r.menu));
     check(r.on && r.on.enabled && !r.on.hidden && r.on.stageClass,
         '开启后覆盖层显示且舞台让出边距', JSON.stringify(r.on));

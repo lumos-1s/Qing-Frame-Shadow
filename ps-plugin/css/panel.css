@@ -236,9 +236,82 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
   border-radius:4px; padding:6px 8px; color:#8fbfae; font:10px/1.5 Consolas, monospace;
 }
 
+/* ── 页签：风格 / 机型 ── */
+.tabbar { display:flex; gap:2px; padding:2px; background:var(--panel); border-radius:5px; }
+.tabbar button {
+  flex:1; min-height:26px; border:none; border-radius:4px; background:transparent;
+  color:var(--muted); font-size:11px; cursor:pointer;
+}
+.tabbar button:hover { color:var(--text); }
+.tabbar button.on { background:var(--panel-2); color:var(--primary); font-weight:600; }
+
+/* ── 机型卡片 ── */
+.device-panel { display:flex; flex-direction:column; gap:6px; }
+.device-current { display:flex; flex-direction:column; gap:2px; padding-bottom:4px; border-bottom:1px solid var(--line-soft); }
+.device-current-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0; }
+.device-current-head b { font-size:11px; font-weight:600; }
+.device-current-head button {
+  flex:0 0 auto; min-height:22px; padding:0 8px; font-size:10px;
+  background:transparent; border:1px solid var(--line); border-radius:4px; color:var(--muted); cursor:pointer;
+}
+.device-current-head button:hover { border-color:var(--danger); color:var(--danger); }
+.device-label { margin:4px 0 0; color:var(--muted); font-size:10px; }
+.device-chip-row { display:flex; flex-wrap:wrap; gap:4px; padding:2px 0; }
+.chip {
+  min-height:24px; padding:0 9px; font-size:10px;
+  background:transparent; border:1px solid var(--line); border-radius:12px;
+  color:var(--muted); cursor:pointer;
+}
+.chip:hover:not(.active) { border-color:#555; color:var(--text); }
+.chip.active { border-color:var(--primary); color:var(--primary); background:rgba(61,217,176,.08); }
+.chip:disabled { opacity:.35; cursor:default; }
+.device-current .ctl-row { display:flex; align-items:center; gap:6px; min-height:26px; }
+.device-current .ctl-row label { flex:0 0 46px; color:var(--muted); font-size:10px; }
+.device-current .ctl-row input[type=range] { flex:1; min-width:0; height:20px; accent-color:var(--primary); }
+.device-current .ctl-row output { flex:0 0 38px; text-align:right; color:var(--primary); font-size:10px; font-variant-numeric:tabular-nums; }
+.device-current .ctl-row input[type=color] {
+  flex:0 0 34px; min-height:22px; padding:0; background:var(--panel);
+  border:1px solid var(--line); border-radius:3px;
+}
+.device-tools { display:flex; gap:6px; align-items:center; }
+.device-tools input[type=search] { flex:1; }
+.device-tools button {
+  flex:0 0 auto; min-height:26px; padding:0 10px; font-size:10px;
+  background:transparent; border:1px solid var(--line); border-radius:4px; color:var(--muted); cursor:pointer;
+}
+.device-tools button:hover { border-color:var(--primary); color:var(--primary); }
+.device-brands { display:flex; flex-wrap:wrap; gap:4px; }
+.device-grid {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
+  max-height:230px; overflow-y:auto; scrollbar-width:thin; padding:1px 1px 2px;
+}
+.device-card {
+  display:flex; flex-direction:column; align-items:stretch; gap:2px;
+  padding:4px 4px 5px; background:transparent; color:var(--text);
+  border:1px solid var(--line-soft); border-radius:5px; cursor:pointer; overflow:hidden;
+}
+.device-card[hidden] { display:none; }
+.device-card:hover:not(.active) { border-color:var(--line); background:var(--panel); }
+.device-card.active { border-color:var(--primary); background:rgba(61,217,176,.08); }
+.device-thumb {
+  display:flex; align-items:center; justify-content:center;
+  height:52px; padding:3px; background:#181818; border-radius:3px; overflow:hidden;
+}
+.device-thumb img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
+.device-name {
+  font-size:10px; line-height:1.25; text-align:center; color:var(--text);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.device-card.active .device-name { color:var(--primary); }
+.device-meta {
+  font-size:9px; line-height:1.2; text-align:center; color:var(--faint);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+
 /* 套用过程中锁住参数区，避免边写回边改模板造成状态错位 */
 .wrap.busy #presetWall, .wrap.busy #presetSearch, .wrap.busy #borderParams,
-.wrap.busy #textParams, .wrap.busy #exifPanel, .wrap.busy #outputPanel {
+.wrap.busy #textParams, .wrap.busy #exifPanel, .wrap.busy #outputPanel,
+.wrap.busy #devicePanel, .wrap.busy #mainTabs {
   pointer-events:none; opacity:.5;
 }
 

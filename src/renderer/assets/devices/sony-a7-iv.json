@@ -2,6 +2,21 @@
  "templateName": "SONY A7 IV",
  "templateTag": "机型",
  "canvasRatio": "2:3",
+ "brand": "SONY",
+ "model": "A7 IV",
+ "color": "black",
+ "group": "sony-a7-iv",
+ "body": "sony-a7-iv",
+ "category": "全画幅",
+ "aliases": [
+  "A7 IV",
+  "A7IV",
+  "SONY A7 IV",
+  "SONY A7IV",
+  "A7_4",
+  "SONY A7_4",
+  "A74"
+ ],
  "layers": [
   {
    "type": "rect",
@@ -14,7 +29,7 @@
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.07,
+   "y": 0.2,
    "text": "SONY A7 IV",
    "size": 0.019,
    "color": "#202523",
@@ -22,78 +37,72 @@
    "weight": 600,
    "letterSpacing": 0.2,
    "maxW": 0.88,
-   "maxLines": 1,
-   "bind": "device.name"
+   "maxLines": 1
   },
   {
    "type": "line",
-   "x1": 0.24,
-   "y1": 0.098,
-   "x2": 0.76,
-   "y2": 0.098,
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
    "color": "#D6D0C2",
    "width": 1
   },
   {
    "type": "photo",
-   "x": 0.2149,
-   "y": 0.3871,
-   "w": 0.3776,
-   "h": 0.1523,
+   "x": 0.2195,
+   "y": 0.4744,
+   "w": 0.3805,
+   "h": 0.1651,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.2149,
-   "y": 0.3871,
-   "w": 0.3776,
-   "h": 0.1523,
+   "x": 0.2195,
+   "y": 0.4744,
+   "w": 0.3805,
+   "h": 0.1651,
    "radius": 0.002,
    "fill": "#000000",
-   "fillOpacity": 0.05
+   "fillOpacity": 0.06
   },
   {
    "type": "image",
    "src": "assets/devices/sony-a7-iv.png",
    "x": 0.1,
-   "y": 0.2195,
+   "y": 0.3056,
    "w": 0.8,
-   "h": 0.361
+   "h": 0.3768
   },
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.6425,
-   "text": "f/4.5 · 1/160 s · ISO 100",
-   "size": 0.014,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
    "color": "#4A524C",
    "align": "center",
    "weight": 500,
    "letterSpacing": 0.02,
    "maxW": 0.8,
    "maxLines": 1,
-   "bind": "exif.spec",
-   "placeholder": "f/4.5 · 1/160 s · ISO 100"
+   "bind": "exif.spec"
   },
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.6705,
-   "text": "2026.12",
-   "size": 0.012,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
    "color": "#8C9289",
    "align": "center",
    "weight": 400,
-   "letterSpacing": 0.08,
+   "letterSpacing": 0.02,
    "maxW": 0.6,
    "maxLines": 1,
    "bind": "exif.date",
-   "place": "",
-   "placeholder": "2026.12"
+   "place": "杭州"
   }
- ],
- "brand": "SONY",
- "model": "A7 IV",
- "category": "全画幅"
+ ]
 }

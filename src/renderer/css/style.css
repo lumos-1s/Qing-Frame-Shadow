@@ -361,6 +361,7 @@ html.dark .export-split #btnExportSettings { background: #34C49F; }
     cursor: pointer;
     transition: color .14s ease, background-color .14s ease, border-color .14s ease;
 }
+.side-rail-btn[hidden] { display: none; }
 .side-rail-btn svg { width: 18px; height: 18px; flex: 0 0 auto; }
 .side-rail-btn:hover { color: var(--text); background: var(--surface); }
 .side-rail-btn.active {
@@ -438,7 +439,8 @@ html.dark .side-rail-btn.active { box-shadow: inset 0 0 0 1px rgba(61, 217, 176,
 /* 空状态：文字抽屉已不在右栏 #inspector 里，这里补一套同样的置灰/收起规则 */
 #sidebar.no-image #sideTextBody { opacity: .62; transition: opacity .25s ease; }
 #sidebar.no-image .side-text-panel { pointer-events: none; }
-#sidebar.no-image #panel-text .param-group { display: none; }
+#sidebar.no-image #panel-text .param-group,
+#sidebar.no-image #panel-text .pg-section-title { display: none; }
 #sidebar.no-image #panel-text .param-empty-note { display: block; }
 .side-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-body[hidden] { display: none; }
@@ -462,6 +464,37 @@ html.dark .side-rail-btn.active { box-shadow: inset 0 0 0 1px rgba(61, 217, 176,
 .photo-lib-item:hover { border-color: var(--primary); transform: translateY(-1px); }
 .photo-lib-item.main { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
 .photo-lib-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* 拖拽换序：和胶片条同一套反馈（原项变淡、悬停目标描边） */
+.photo-lib-grid.dragging .photo-lib-item { opacity: .55; }
+.photo-lib-item.dragging { opacity: .9; }
+.photo-lib-item.drag-over { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* 设计室：照片从抽屉拖到画布上的落点预览（跟随指针，不拦截事件） */
+.board-drop-preview {
+    position: absolute; z-index: 8; pointer-events: none;
+    border: 2px dashed var(--primary); border-radius: var(--r-s);
+    background: var(--primary-soft);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .28);
+    transition: left .04s linear, top .04s linear, width .04s linear, height .04s linear;
+}
+/* 照片框属性：对齐 / 分布 / 尺寸 两组六列按钮（窄栏自动放得下） */
+.frame-align-block { margin-top: calc(4px * var(--font-scale)); }
+.frame-align-title {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+    padding: 0 calc(2px * var(--font-scale));
+    font-size: var(--fs-10); color: var(--text-3);
+}
+.frame-align-title #frameAlignHint { font-size: var(--fs-9); color: var(--text-3); opacity: .85; }
+.btn-row.btn-6 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1-5); }
+.btn-row.btn-6 .mini-btn {
+    flex: none; min-width: 0; white-space: nowrap;
+    padding-left: calc(4px * var(--font-scale)); padding-right: calc(4px * var(--font-scale));
+    font-size: var(--fs-11);
+}
+.photo-lib-src {
+    position: absolute; top: 3px; left: 3px;
+    font-size: var(--fs-9); line-height: 1.1; padding: calc(2px * var(--font-scale)) var(--sp-1); border-radius: 4px;
+    background: var(--thumb-active); color: #fff; font-weight: 600; pointer-events: none;
+}
 .photo-lib-slot {
     position: absolute; top: 3px; right: 3px;
     min-width: 16px; height: 16px; padding: 0 4px;
@@ -1134,9 +1167,10 @@ html.dark .import-progress { background: rgba(30,32,40,.94); }
 }
 .canvas-subtab {
     flex: 1 1 0; min-width: 0;
-    padding: calc(5px * var(--font-scale)) var(--sp-2);
+    padding: calc(5px * var(--font-scale)) 3px;
     border: none; border-radius: 7px; background: transparent;
     color: var(--text-2); font-size: var(--fs-11); cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     transition: color .15s, background-color .15s;
 }
 .canvas-subtab:hover { color: var(--text); }
@@ -5822,3 +5856,235 @@ body.board-mode #grpBoardMode .pz-hint { padding-top: var(--sp-1-5); }
 }
 #canvasSubDevice .dev-foot-gap { flex: 1; }
 #canvasSubDevice .dev-foot .dev-link { margin: 0; padding: 3px 6px; }
+
+/* ══════════════════════════════════════════════════════════
+   文字工作台（左轨「文字」抽屉）精修
+   —— 不改 id、不改结构：所有脚本与回归仍按旧 id 读写。
+   ① 分区标题做成吸顶分隔条（文字 + 右侧渐隐发丝线），长面板滚动时不丢区
+   ② 收紧标签/数值列与行内间隙，把横向空间还给滑块与输入框（窄栏下滑块从 13px 变成 ~50px）
+   ③ 文字状态提示降噪、添加文字入口做成虚线占位式按钮
+   ④ 统一输入 / 下拉 / 滑块 / 复选框 / 取色的悬停与焦点反馈
+   ⑤ 极窄容器（≤215px）下签名区改为上下排布，签名库不再被挤成一条竖线
+   ══════════════════════════════════════════════════════════ */
+/* 顶边不留内边距：sticky 分区标题的 top:0 以滚动容器内容盒为基准，若这里留 8px 的
+   padding-top，吸顶后的标题条会从 y=8 才开始盖，滚动到标题正下方时上一组的标题字
+   会从那 8px 缝里露出来（像「参数文字」浮在「A · 画布落款」上方）。上方的呼吸
+   留白改由首个分区标题自己的 padding-top 提供。 */
+.side-text-panel {
+    padding: 0 var(--sp-2-5) calc(20px * var(--font-scale));
+}
+/* 数字输入：去掉原生步进器——深色主题下它是块白底三角，且悬停/聚焦时就地展开盖住
+   右侧数字（44px 宽的「字号」框里 28 被截成「2ε」）。键盘 ↑↓ 与直接输入照常可用。 */
+.side-text-panel input[type=number]::-webkit-inner-spin-button,
+.side-text-panel input[type=number]::-webkit-outer-spin-button {
+    -webkit-appearance: none; display: none; margin: 0;
+}
+/* 窄抽屉里 10px 滚动条太占横向空间（181px 的抽屉占 5%），收成 6px */
+.side-text-panel::-webkit-scrollbar { width: 6px; height: 6px; }
+.side-text-panel::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border: 1px solid transparent; background-clip: padding-box;
+}
+.side-text-panel::-webkit-scrollbar-thumb:hover { background-color: var(--text-3); }
+
+/* 分区标题：吸顶 + 文字右侧延伸渐隐发丝线 */
+.side-text-panel .pg-section-title {
+    position: sticky; top: 0; z-index: 3;
+    display: flex; align-items: center; gap: 8px;
+    margin: 0 calc(-1 * var(--sp-2-5));
+    padding: calc(10px * var(--font-scale)) var(--sp-2-5) calc(6px * var(--font-scale));
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: var(--fs-11); font-weight: 700; letter-spacing: 1px; text-transform: none;
+    line-height: 1.3; white-space: nowrap;
+}
+.side-text-panel .pg-section-title::after {
+    content: ""; flex: 1 1 auto; min-width: 16px; height: 1px;
+    background: linear-gradient(90deg, var(--border-strong), transparent);
+}
+/* 标题紧跟的第一组：标题本身已有分隔，组顶发丝线去掉，避免双线 */
+.side-text-panel .pg-section-title + .param-group { border-top: 0; padding-top: 0; }
+
+/* 分组标题：上方比下方松，层级靠留白而不是堆边框 */
+.side-text-panel .pg-title {
+    padding: calc(10px * var(--font-scale) * var(--density)) 2px calc(5px * var(--font-scale) * var(--density));
+    letter-spacing: .2px;
+}
+
+/* 行：收紧标签 / 数值列，把空间让给滑块与输入框 */
+.side-text-panel .param-group { padding-left: 2px; padding-right: 2px; }
+.side-text-panel .param-row {
+    gap: 6px;
+    padding: calc(5px * var(--font-scale) * var(--density)) 2px;
+}
+.side-text-panel .param-row > label { flex: 0 0 66px; line-height: 1.35; }
+.side-text-panel .param-row .pval { flex: 0 0 calc(40px * var(--font-scale)); }
+.side-text-panel .param-row .pval-wide { flex: 0 0 calc(50px * var(--font-scale)); }
+.side-text-panel .param-row .pval-num {
+    flex: 0 0 calc(32px * var(--font-scale));
+    width: calc(32px * var(--font-scale));
+}
+/* 文字字号行：数字框固定宽、重复的只读标签让位给滑块，否则窄栏下滑块只剩 9px */
+.side-text-panel #rowElTextSize .ctl-num {
+    flex: 0 0 calc(44px * var(--font-scale));
+    width: calc(44px * var(--font-scale));
+    text-align: center;
+}
+.side-text-panel #rowElTextSize .pval {
+    position: absolute !important; width: 1px; height: 1px;
+    padding: 0; margin: -1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.side-text-panel .param-row .chk-hint { line-height: 1.4; flex: 0 0 auto; }
+
+/* 输入类控件：凹一档底色 + 明确的悬停 / 焦点反馈 */
+.side-text-panel .param-row select,
+.side-text-panel .param-row input[type=text],
+.side-text-panel .param-row .ctl-tx,
+.side-text-panel .param-row .ctl-sel,
+.side-text-panel .param-row .ctl-num {
+    background: var(--bg-soft);
+    transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.side-text-panel .param-row select:hover,
+.side-text-panel .param-row input[type=text]:hover,
+.side-text-panel .param-row .ctl-tx:hover,
+.side-text-panel .param-row .ctl-num:hover { border-color: var(--text-3); }
+.side-text-panel .param-row select:focus,
+.side-text-panel .param-row input[type=text]:focus,
+.side-text-panel .param-row .ctl-tx:focus,
+.side-text-panel .param-row .ctl-num:focus {
+    border-color: var(--primary); background: var(--surface);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.side-text-panel .param-row .pval-num:focus {
+    border-color: var(--primary); background: var(--surface);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* 焦点环：滑块 / 复选框 / 取色 */
+.side-text-panel input[type=range]:focus-visible { outline: none; }
+.side-text-panel input[type=range]:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px var(--primary-soft), 0 1px 5px rgba(0, 0, 0, .3);
+}
+.side-text-panel .ctl-chk:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.side-text-panel input[type=color]:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; border-radius: 6px; }
+
+/* 胶囊开关（苹果信息卡 / 联名水印「显示」项）：整颗胶囊即状态，内层小方框收成纯无障碍输入 */
+.side-text-panel .apple-chips .apple-chip {
+    position: relative;
+    padding: calc(3px * var(--font-scale)) calc(7px * var(--font-scale));
+    color: var(--text-2);
+    transition: border-color .12s, background .12s, color .12s;
+}
+.side-text-panel .apple-chips .apple-chip .ctl-chk {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); border: 0; opacity: 0; pointer-events: none;
+}
+.side-text-panel .apple-chips .apple-chip:has(input:focus-visible) {
+    outline: 2px solid var(--primary); outline-offset: 1px;
+}
+.side-text-panel .apple-chips .apple-chip:not(:has(input:checked)):hover {
+    border-color: var(--primary-line); color: var(--text);
+}
+
+/* 添加文字：虚线占位式入口（可加点位），与普通工具按钮区分 */
+.side-text-panel #btnAddFreeText {
+    display: flex; align-items: center; justify-content: center;
+    padding: calc(7px * var(--font-scale)) calc(8px * var(--font-scale));
+    border: 1px dashed var(--border-strong); border-radius: var(--r-s);
+    background: transparent; color: var(--text-2);
+    font-weight: 600; line-height: 1.35; white-space: normal;
+}
+.side-text-panel #btnAddFreeText:hover { border-style: solid; border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
+.side-text-panel #btnAddFreeText[aria-pressed="true"] {
+    border-style: solid; border-color: var(--primary);
+    color: var(--primary-text); background: var(--primary-soft);
+}
+
+/* 文字状态行：默认安静（灰点+弱文字），选中文字后点亮为青绿 */
+.side-text-panel .el-status {
+    display: flex; align-items: flex-start; gap: 6px;
+    padding: calc(3px * var(--font-scale)) 2px calc(5px * var(--font-scale));
+    margin: 0; border-radius: 0;
+    background: transparent; color: var(--text-3);
+    font-size: var(--fs-11); line-height: 1.55;
+    white-space: normal; overflow: visible; text-overflow: clip;
+}
+.side-text-panel .el-status::before {
+    content: ""; flex: 0 0 auto; width: 5px; height: 5px;
+    margin-top: calc(5px * var(--font-scale));
+    border-radius: 50%; background: var(--text-3); opacity: .75;
+}
+.side-text-panel .el-status.on { color: var(--primary-text); }
+.side-text-panel .el-status.on::before { background: var(--primary); opacity: 1; box-shadow: 0 0 0 3px var(--primary-soft); }
+
+/* 联名水印的「字标 / 主文案」双输入：没有样式时会并排撑出抽屉，统一改为上下排整行宽 */
+.side-text-panel .apple-pair {
+    flex: 1 1 auto; min-width: 0;
+    display: flex; flex-direction: column; gap: 5px;
+}
+.side-text-panel .apple-pair .ctl-tx { flex: 0 0 auto; width: 100%; }
+/* 标签换到上方：这两格是用户要敲字的输入框，应该吃满整行宽 */
+.side-text-panel .param-row:has(> .apple-pair) { flex-wrap: wrap; align-items: flex-start; }
+.side-text-panel .param-row:has(> .apple-pair) > label { flex: 0 0 100%; padding-top: 0; }
+.side-text-panel .param-row:has(> .apple-pair) .apple-pair { flex: 1 1 100%; }
+
+/* 其它细部：按钮行 / 提示框 / 空态提示对齐新节奏 */
+.side-text-panel .btn-row { padding: calc(6px * var(--font-scale)) 2px calc(2px * var(--font-scale)); }
+.side-text-panel .btn-row .mini-btn { padding: calc(6px * var(--font-scale)) calc(10px * var(--font-scale)); }
+.side-text-panel .hint-box {
+    margin: 6px 2px 8px; padding: calc(7px * var(--font-scale)) calc(9px * var(--font-scale));
+    border-radius: var(--r-m); line-height: 1.55;
+}
+.side-text-panel .param-empty-note {
+    margin: 2px 0 var(--sp-2-5); padding: var(--sp-3);
+    border-radius: var(--r-m); line-height: 1.7;
+}
+
+/* 右栏「属性 → 文字信息」子页（落款文字 / 风格水印 / 签名头像 / 相机参数与 EXIF 参数条）：
+   容器同时挂 .side-text-panel 复用文字抽屉那套控件排版，但内容随右栏 .insp-body 一起滚动，
+   不能再套一层独立滚动与抽屉内边距。 */
+#canvasSubTextInfo {
+    flex: none; min-height: 0; overflow: visible;
+    padding: 0 0 calc(8px * var(--font-scale));
+}
+#canvasSubTextInfo .pg-section-title {
+    margin: 0 0 2px;
+    padding-left: 2px; padding-right: 2px;
+}
+#canvasSubTextInfo .pg-section-title:first-of-type { margin-top: 2px; }
+/* 左抽屉底部的跳转入口：独立文字之外的水印 / 相机参数都在右栏 */
+.side-text-jump {
+    margin-top: calc(14px * var(--font-scale));
+    padding-top: calc(10px * var(--font-scale));
+    border-top: 1px solid var(--border);
+}
+
+/* 标准与极窄抽屉（≤250px）：签名区、多行文字输入改为上下排，输入区吃满整行 */
+@container sidebar (max-width: 250px) {
+    .side-text-panel .sign-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+    .side-text-panel .sign-stack > label { flex: none; padding-top: 0; }
+    .side-text-panel .sign-main { width: 100%; }
+    .side-text-panel #rowElTextContent { flex-wrap: wrap; align-items: flex-start; }
+    .side-text-panel #rowElTextContent > label { flex: 0 0 100%; }
+    .side-text-panel #rowElTextContent > textarea { flex: 1 1 100%; width: 100%; }
+}
+
+/* 极窄抽屉（≤215px）：进一步收边距，长说明换行独占一行 */
+@container sidebar (max-width: 215px) {
+    .side-text-panel { padding-left: var(--sp-2); padding-right: var(--sp-2); }
+    .side-text-panel .pg-section-title {
+        margin-left: calc(-1 * var(--sp-2)); margin-right: calc(-1 * var(--sp-2));
+        padding-left: var(--sp-2); padding-right: var(--sp-2);
+    }
+    /* 长说明的复选框行：说明独占下一行，避免在窄栏里被挤成三行小字 */
+    .side-text-panel #rowSignModel,
+    .side-text-panel #rowGlassDate,
+    .side-text-panel #rowAvatarShow,
+    .side-text-panel #rowElTextShadowOffset { flex-wrap: wrap; }
+    .side-text-panel #rowSignModel > .chk-hint,
+    .side-text-panel #rowGlassDate > .chk-hint,
+    .side-text-panel #rowAvatarShow > .chk-hint,
+    .side-text-panel #rowElTextShadowOffset > .chk-hint { flex: 1 0 100%; order: 9; padding-right: 0; }
+}

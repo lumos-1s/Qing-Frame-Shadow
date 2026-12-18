@@ -4332,7 +4332,7 @@
         }).join('');
         return `${currentStrip()}
             ${gradePresetsHtml()}
-            <div class="text-acts">
+            <div class="text-acts grade-acts">
                 <button id="btnGradeAuto" type="button">自动调色</button>
                 <button id="btnGradeRandom" type="button">随机配方</button>
                 <button id="btnWbPick" type="button"${state.wbPick ? ' class="active"' : ''} aria-pressed="${state.wbPick ? 'true' : 'false'}">白平衡吸管</button>
@@ -4349,7 +4349,7 @@
             ${colorSchemesHtml()}
             ${(window.QF_GradeMask && window.QF_GradeMask.html(g)) || ''}
             ${(window.QF_EditPanel && window.QF_EditPanel.fxHtml(state.template)) || ''}
-            <div class="text-acts">
+            <div class="text-acts grade-acts">
                 <button id="btnGradeCopy" type="button">复制调色</button>
                 <button id="btnGradePaste" type="button"${state.gradeClip ? '' : ' disabled'}>粘贴调色</button>
                 ${state.images.length > 1 ? '<button id="btnGradeApplyAll" type="button">应用到全部</button>' : ''}
@@ -4765,8 +4765,8 @@
     function updateLayerFab() {
         const b = document.getElementById('btnLayerDrawer');
         if (!b) return;
-        const show = state.page === 'edit' && !!state.image
-            && state.tab !== 'puzzle' && state.tab !== 'crop';
+        // 只有「版式」页在编辑图层；风格/调色页把它收起来，别压住预览画面。
+        const show = state.page === 'edit' && state.tab === 'edit' && !!state.image;
         b.hidden = !show;
         if (!show) return;
         const c = document.getElementById('layerFabCount');
@@ -4776,7 +4776,7 @@
         const el = document.getElementById('layerDrawer');
         const body = document.getElementById('layerDrawerBody');
         if (!el || !body) return;
-        if (state.tab === 'puzzle' || state.tab === 'crop' || !state.image) {
+        if (state.tab !== 'edit' || !state.image) {
             layerDrawerOpen = false;
             el.hidden = true;
             return;
@@ -4791,7 +4791,7 @@
         bindLayerDrawer(body);
     }
     function openLayerDrawer() {
-        if (!state.image || state.tab === 'puzzle' || state.tab === 'crop') return;
+        if (!state.image || state.tab !== 'edit') return;
         layerDrawerOpen = true;
         renderLayerDrawer();
         haptic(6);

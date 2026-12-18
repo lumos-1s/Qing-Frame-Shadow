@@ -166,7 +166,8 @@ app.whenReady().then(async () => {
                 0x010F: byDoc.make || window.qfMockExifMake || 'SONY',
                 0x0110: byDoc.model || window.qfMockExifModel || 'ILCE-6000',
                 0x829A: { num: 1, den: 125 }, 0x829D: { num: 56, den: 10 },
-                0x8827: 100, 0x920A: { num: 35, den: 1 }, 0xA405: 52
+                0x8827: 100, 0x920A: { num: 35, den: 1 }, 0xA405: 52,
+                0xA434: 'FE 35mm F1.8', 0x9003: '2025:03:15 12:34:56'
             };
         };
         await window.QF_PS_POC.detectExif();
@@ -536,6 +537,200 @@ app.whenReady().then(async () => {
         const migEntry = migV2['浮影白框|'] || {};
         const migV1 = localStorage.getItem('qfs_preset_edits_v1');
         const migSchema = localStorage.getItem('qfs_settings_schema');
+
+        // ── 机型卡片：与桌面同一份机型库（三种版式）+ 预览 + 文案行 + 背景模糊 + EXIF + 写回 ──
+        const dp = window.QF_DevicePanel;
+        const devList = window.QF_DEVICES || [];
+        const styleTabBtn = document.querySelector('#mainTabs [data-tab="style"]');
+        const deviceTabBtn = document.querySelector('#mainTabs [data-tab="device"]');
+        const tplBeforeDevice = window.QF_BorderParams.current();
+        const placedBeforeDevice = window.qfMockPlaced.length;
+        deviceTabBtn.click();
+        await wait(200);
+        const deviceTabVisible = document.getElementById('styleView').hidden === true
+            && document.getElementById('deviceView').hidden === false;
+        const deviceCount = document.querySelectorAll('#deviceList [data-device]').length;
+        const deviceThumbCount = document.querySelectorAll('#deviceList .device-thumb img').length;
+        const deviceThumbsOk = Array.from(document.querySelectorAll('#deviceList .device-thumb img'))
+            .every((img) => /devices\\/thumbs\\/[^/]+\\.webp$/.test(img.getAttribute('src') || ''));
+        const deviceBrandCount = document.querySelectorAll('#devicePanel [data-device-brand]').length;
+
+        // 品牌筛选 / 搜索
+        document.querySelector('#devicePanel [data-device-brand="NIKON"]').click();
+        const deviceNikonCount = Array.from(document.querySelectorAll('#deviceList [data-device]'))
+            .filter((b) => !b.hidden).length;
+        const expectNikon = devList.filter((d) => d.brand === 'NIKON').length;
+        document.querySelector('#devicePanel [data-device-brand="全部"]').click();
+        const devSearch = document.getElementById('deviceQuery');
+        devSearch.value = 'a7s';
+        devSearch.dispatchEvent(new Event('input', { bubbles: true }));
+        const deviceSearchCount = Array.from(document.querySelectorAll('#deviceList [data-device]'))
+            .filter((b) => !b.hidden).length;
+        devSearch.value = '';
+        devSearch.dispatchEvent(new Event('input', { bubbles: true }));
+
+        // 按 EXIF 识别（当前照片 EXIF 为 SONY ILCE-6000 → SONY A6000）
+        document.getElementById('btnDeviceAuto').click();
+        await wait(140);
+        const autoMatchedId = (dp.current() && dp.current().device && dp.current().device.id) || '';
+
+        // 点选 SONY A7S II：默认上下拼（4:5）
+        document.querySelector('#deviceList [data-device="sony-a7s2"]').click();
+        await wait(260);
+        const ratioOfPreview = () => {
+            const cv = document.getElementById('previewCanvas');
+            return cv && cv.height ? cv.width / cv.height : 0;
+        };
+        const devTexts = (t) => ((t && t.layers) || []).filter((l) => l && l.type === 'text');
+        const devBindText = (t, bind) => (devTexts(t).find((l) => l.bind === bind) || {}).text || '';
+        const devRowText = (t, row) => (devTexts(t).find((l) => l.row === row) || {}).text || '';
+        const devStack = dp.current() || {};
+        const stackRatio = ratioOfPreview();
+        const stackDefaultOk = !!(devStack.device && devStack.device.variant === 'stack'
+            && devStack.device.stackStyle === 'split');
+        const deviceParamCtls = document.querySelectorAll('#borderParams [data-bp], #textParams [data-tp]').length;
+        const deviceBorderNote = document.getElementById('borderParams').textContent;
+        const deviceExifAutoHidden = document.getElementById('chkExifAuto').parentElement.hidden === true;
+
+        // 三种版式比例：经典 2:3（不印焦距）、左右拼 4:3（镜头/焦距/日期）、上下拼·左机右文 4:5
+        document.querySelector('[data-device-layout="classic"]').click();
+        await wait(260);
+        const devClassic = dp.current() || {};
+        const classicRatio = ratioOfPreview();
+        const classicTexts = devTexts(devClassic);
+        const classicTitle = classicTexts[0] ? classicTexts[0].text : '';
+        const classicSpec = classicTexts[1] ? classicTexts[1].text : '';
+        const classicDate = classicTexts[2] ? classicTexts[2].text : '';
+
+        document.querySelector('[data-device-layout="side"]').click();
+        await wait(260);
+        const devSide = dp.current() || {};
+        const sideRatio = ratioOfPreview();
+        const sideLens = devBindText(devSide, 'exif.lens');
+        const sideSpec = devBindText(devSide, 'exif.spec');
+        const sideDate = devBindText(devSide, 'exif.date');
+        const sideModel = devRowText(devSide, 'model');
+
+        document.querySelector('[data-device-layout="stack"]').click();
+        await wait(160);
+        document.querySelector('[data-device-stack="aside"]').click();
+        await wait(260);
+        const devAside = dp.current() || {};
+        const asideRatio = ratioOfPreview();
+        const asideBrand = devRowText(devAside, 'brand');
+        const asideModel = devRowText(devAside, 'model');
+        const asideLens = devBindText(devAside, 'exif.lens');
+        const asideSpec = devBindText(devAside, 'exif.spec');
+        const asideDate = devBindText(devAside, 'exif.date');
+
+        // 文案行：关掉日期行后图层消失，再打开恢复；纸色不因重编译丢失
+        const rowsBefore = ((devAside.device || {}).rows || []).slice();
+        document.querySelector('[data-device-row="date"]').click();
+        await wait(220);
+        const devRowsOff = dp.current() || {};
+        const rowsOff = ((devRowsOff.device || {}).rows || []).slice();
+        const dateRowGone = !devTexts(devRowsOff).some((l) => l.row === 'date');
+        document.querySelector('[data-device-row="date"]').click();
+        await wait(240);
+        const devRowsOn = dp.current() || {};
+        const dateRowBack = devBindText(devRowsOn, 'exif.date');
+        const rowsBack = ((devRowsOn.device || {}).rows || []).slice();
+
+        // 背景模糊开关 / 强度 / 纸色 / 取景
+        const devSchema = window.QfsDeviceSchema;
+        const blurDefault = devSchema.deviceBgBlurOf(devRowsOn);
+        document.getElementById('btnDeviceBgOn').click();
+        const devBgOff = (dp.current() || {}).deviceBgOn === false;
+        document.getElementById('btnDeviceBgOn').click();
+        const devBgOn = (dp.current() || {}).deviceBgOn === true;
+        const blurSlider = document.getElementById('deviceBgBlur');
+        blurSlider.value = '40';
+        blurSlider.dispatchEvent(new Event('input', { bubbles: true }));
+        const blurAfter = devSchema.deviceBgBlurOf(dp.current() || {});
+        const paperEl = document.getElementById('devicePaper');
+        paperEl.value = '#223344';
+        paperEl.dispatchEvent(new Event('change', { bubbles: true }));
+        const paperTpl = dp.current() || {};
+        const paperFill = ((paperTpl.layers || []).find((l) => l && l.type === 'rect'
+            && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1) || {}).fill;
+        const zoomEl = document.getElementById('deviceZoom');
+        zoomEl.value = '150';
+        zoomEl.dispatchEvent(new Event('input', { bubbles: true }));
+        const photoZoom = (((dp.current() || {}).layers || []).find((l) => l && l.type === 'photo'
+            && String(l.role || '').toLowerCase() !== 'bg') || {}).zoom;
+        // 两侧照片旋转：转一圈回到 0°
+        const spinBtn0 = document.querySelector('[data-device-spin="0"]');
+        const spinAvailable = !!spinBtn0;
+        const spinSeq = [];
+        for (let i = 0; i < 4; i++) {
+            const sb = document.querySelector('[data-device-spin="0"]');
+            if (!sb) break;
+            sb.click();
+            spinSeq.push(((((dp.current() || {}).layers || []).find((l) => l && l.type === 'photo'
+                && String(l.role || '').toLowerCase() !== 'bg') || {}).photoRot) || 0);
+        }
+        const paperAfterRecompile = (() => {
+            document.querySelector('[data-device-layout="stack"]').click();
+            return dp.current();
+        })();
+        await wait(60);
+        const paperKept = ((paperAfterRecompile.layers || []).find((l) => l && l.type === 'rect'
+            && l.x === 0 && l.y === 0 && l.w === 1 && l.h === 1) || {}).fill;
+        document.querySelector('[data-device-stack="aside"]').click();
+        await wait(160);
+
+        // 手改 EXIF 参数/型号会写进机型卡图层，清空型号恢复机型库默认抬头
+        const apInput = document.querySelector('[data-exif="aperture"]');
+        apInput.value = 'f/2.8';
+        apInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const specManualAperture = devBindText(dp.current() || {}, 'exif.spec');
+        const modelInput = document.querySelector('[data-exif="model"]');
+        modelInput.value = 'A7S III TEST';
+        modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const modelManual = devRowText(dp.current() || {}, 'model');
+        modelInput.value = '';
+        modelInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const modelRestored = devRowText(dp.current() || {}, 'model');
+        apInput.value = 'f/5.6';
+        apInput.dispatchEvent(new Event('input', { bubbles: true }));
+        const specRestored = devBindText(dp.current() || {}, 'exif.spec');
+
+        // 套用写回：用的是机型卡片模板
+        document.getElementById('btnBorder').click();
+        for (let i = 0; i < 120 && window.QF_PS_POC.isBusy(); i++) await wait(50);
+        await wait(200);
+        const devPlaced = window.qfMockPlaced.slice(placedBeforeDevice);
+        const devAppliedTpl = window.QF_PS_POC.lastTemplate() || {};
+        const devStatus = document.getElementById('status').textContent;
+
+        // 取消机型：实时模板回到进入机型页之前的风格
+        document.getElementById('btnDeviceClear').click();
+        await wait(220);
+        const clearedCurrentNull = dp.current() === null;
+        const clearedLiveStyle = !!(window.QF_BorderParams.current()
+            && !window.QF_BorderParams.current().device
+            && window.QF_BorderParams.current() === tplBeforeDevice);
+        const borderControlsBack = document.querySelectorAll('#borderParams [data-bp]').length;
+
+        // 再选一张机型 → 切回风格页还原风格模板 → 切回机型页保留的机型卡重新接回
+        document.querySelector('#deviceList [data-device="sony-a7s2"]').click();
+        await wait(140);
+        const reapplyId = (dp.current() && dp.current().device && dp.current().device.id) || '';
+        styleTabBtn.click();
+        await wait(200);
+        const tabBackStyleVisible = document.getElementById('styleView').hidden === false
+            && document.getElementById('deviceView').hidden === true;
+        const liveBackToStyle = !!(window.QF_PS_POC.lastTemplate()
+            && !window.QF_PS_POC.lastTemplate().device
+            && window.QF_BorderParams.current() === tplBeforeDevice);
+        deviceTabBtn.click();
+        await wait(260);
+        const liveDeviceAgain = (window.QF_PS_POC.lastTemplate() || {});
+        const deviceAgainOk = !!(liveDeviceAgain.device && liveDeviceAgain.device.id === 'sony-a7s2');
+        styleTabBtn.click();
+        await wait(160);
+        const liveStyleFinal = !!(window.QF_PS_POC.lastTemplate()
+            && !window.QF_PS_POC.lastTemplate().device);
 
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,

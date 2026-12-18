@@ -46,11 +46,13 @@ for (const f of fs.readdirSync(DEVICES).filter((n) => /\.json$/i.test(n))) {
 }
 check(devices.length >= 5, '库里有多台可编译的经典机型', String(devices.length));
 
-// 旋转 90° 之后「看得见的那一块」：中心不变、宽高互换
+// 旋转 90° 之后「看得见的那一块」：中心不变、像素宽高互换（按画布高/宽 SIDE_ASPECT 换算回分数）
 const seenBox = (l) => {
+    const S = L.canvasAspect(L.SIDE_RATIO) || 1;
     const rot = Math.abs(Math.round(Number(l.rotate) || 0)) % 180 === 90;
     if (!rot) return { x: l.x, y: l.y, w: l.w, h: l.h };
-    return { x: r4(l.x + l.w / 2 - l.h / 2), y: r4(l.y + l.h / 2 - l.w / 2), w: l.h, h: l.w };
+    const w = r4(l.h * S), h = r4(l.w / S);
+    return { x: r4(l.x + l.w / 2 - w / 2), y: r4(l.y + l.h / 2 - h / 2), w, h };
 };
 const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
     && a.x + a.w <= b.x + b.w + 1e-4 && a.y + a.h <= b.y + b.h + 1e-4;
@@ -73,7 +75,13 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
         } else if (img.rotate !== -90) { bad = d.id + ' 机身没转'; break; }
         // 屏幕里的照片要正着看：机身倒，内容不跟着倒
         if (hole.rotate != null) { bad = d.id + ' 屏幕里的照片还跟着机身转'; break; }
-        if (t.canvasRatio !== '1:1' || t.variant !== 'side') { bad = d.id + ' 版式/比例不对'; break; }
+        if (t.canvasRatio !== '4:3' || t.variant !== 'side') { bad = d.id + ' 版式/比例不对'; break; }
+        // 左右各取一半：左右两栏各占画布宽 0.5，四个竖向槽位上下贴边
+        const halves = t.layers.filter((l) => l && l.type === 'photo');
+        if (!halves.some((l) => l.x === 0 && l.w === 0.5 && l.y === 0 && l.h === 1)
+            || !halves.some((l) => l.x === 0.5 && l.w === 0.5 && l.y === 0 && l.h === 1)) {
+            bad = d.id + ' 左右没有各占一半'; break;
+        }
         if (!inside(hole, seenBox(img))) { bad = d.id + ' 洞跑出机身'; break; }
         // 洞与屏幕比例：放倒时是屏幕像素比例的倒数（屏幕变竖），正立时就是屏幕本身的比例
         const screen = d.template.layers.find((l) => l && l.type === 'photo' && !l.role);
@@ -81,7 +89,9 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
         const want = upright
             ? (screen.w / screen.h) / aspect
             : aspect / (screen.w / screen.h);
-        if (Math.abs(hole.w / hole.h / want - 1) > 0.02) { bad = d.id + ' 洞的比例与屏幕不符'; break; }
+        // 洞存的是 0..1 画布分数；4:3 画布下要按画布高/宽换算回像素比例再比
+        const holePixelRatio = (hole.w / hole.h) / (L.canvasAspect(t.canvasRatio) || 1);
+        if (Math.abs(holePixelRatio / want - 1) > 0.02) { bad = d.id + ' 洞的比例与屏幕不符'; break; }
         // 右半：一张模糊纸 + 一张完整照片（顺序不能反，否则纸会盖住照片）
         const right = t.layers.filter((l) => l && l.type === 'photo' && (l.x || 0) >= 0.49);
         if (right.length !== 2) { bad = d.id + ' 右半层数不对'; break; }
@@ -92,13 +102,16 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
         const body = seenBox(img);
         if (body.x < 0 || body.y < 0 || body.x + body.w > 0.5001
             || body.y + body.h > 0.9999) { bad = d.id + ' 机身跑出左栏'; break; }
-        // 倒过来的机身：可见框的宽高正好是旋转前那一对（宽机变竖、竖机变横）
-        if (!upright && (Math.abs(body.w - img.h) > 1e-4 || Math.abs(body.h - img.w) > 1e-4)) {
-            bad = d.id + ' 可见框不是宽高互换'; break;
-        }
-        // 旋转前的框必须与素材像素比例一致，否则图片会被拉伸
+        // 正立机身：可见框像素高/宽 = 素材；放倒机身：旋转后像素高/宽 = 素材倒数（宽机变竖、竖机变横）
         const asset = (d.size && d.size.w > 0 && d.size.h > 0) ? d.size.h / d.size.w : null;
-        if (asset && Math.abs((img.h / img.w) / asset - 1) > 0.01) {
+        const sideAspect = L.canvasAspect(t.canvasRatio) || 1;
+        if (asset) {
+            const dispHW = (body.h / body.w) * sideAspect;
+            const wantHW = upright ? asset : (1 / asset);
+            if (Math.abs(dispHW / wantHW - 1) > 0.01) { bad = d.id + ' 可见框比例不对'; break; }
+        }
+        // 旋转前的框像素高/宽必须与素材一致，否则图片会被拉伸（4:3 画布下分数比要乘回画布高/宽）
+        if (asset && Math.abs((img.h / img.w) * sideAspect / asset - 1) > 0.01) {
             bad = d.id + ' 机身框比例与素材不符'; break;
         }
     }
@@ -122,9 +135,10 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
     check(model && model.bind === 'device.name', '② 型号行靠 bind 找，不靠位置猜');
     const y = t.layers.filter((l) => l && l.type === 'text' && l.row).map((l) => l.y);
     check(y.every((v, i) => i === 0 || v > y[i - 1]), '② 文案自上而下递增', y.join(','));
-    // 全开时沿用旧版节奏：brand .006 / date .156 起
+    // 全开时沿用旧版节奏（0.150 画布宽口径）；换成 4:3 画布后竖向量按 1/SIDE_ASPECT 折算
     const top = y[0];
-    near(y[y.length - 1] - top, 0.150, 0.0005, '② 全开时首末行偏移与旧节奏一致');
+    const VS = 1 / (L.canvasAspect(L.SIDE_RATIO) || 1);
+    near(y[y.length - 1] - top, 0.150 * VS, 0.0005, '② 全开时首末行偏移按画布宽度口径保持旧节奏');
 }
 
 // ── ③ 勾掉几行：整块收紧并重新居中，洞仍在机身内、不留下挖空的行 ──
@@ -443,6 +457,16 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
             '⑫ 手改过的文案没被冲掉');
         check(App._migrateSideGeometry.call({ template: old, _deviceAll: () => [d] },
             { id: d.id, rows: L.ROW_KEYS }) === false, '⑫ 迁移是幂等的（新版再打开不会反复重排）');
+
+        // 旧版 1:1 左右拼工程：画幅不同也要自动重编译成 4:3（左右各半，几何按新比例重算）
+        const old11 = JSON.parse(JSON.stringify(L.buildSideTemplate(d.template, d.size, d, { rows: L.ROW_KEYS })));
+        old11.canvasRatio = '1:1';
+        const mig11 = App._migrateSideGeometry.call({ template: old11, _deviceAll: () => [d] },
+            { id: d.id, rows: L.ROW_KEYS });
+        check(mig11 === true && old11.canvasRatio === '4:3', '⑫ 旧 1:1 左右拼工程自动升级为 4:3',
+            `mig=${mig11} ratio=${old11.canvasRatio}`);
+        check(App._migrateSideGeometry.call({ template: old11, _deviceAll: () => [d] },
+            { id: d.id, rows: L.ROW_KEYS }) === false, '⑫ 4:3 升级后同样幂等');
 
         // ── ⑫bis 大疆 / 影石这类旧左右拼：机身曾逆时针放倒，打开时重编译回正立 ──
         const uprightDev = devices.find((x) => L.sideKeepsUpright(x.template, x));

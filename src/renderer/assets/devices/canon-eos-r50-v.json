@@ -1,0 +1,117 @@
+{
+ "templateName": "CANON EOS R50 V",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "color": "black",
+ "group": "canon-eos-r50-v",
+ "body": "canon-eos-r50-v",
+ "aliases": [
+  "EOS R50 V",
+  "EOSR50V",
+  "CANON EOS R50 V",
+  "CANON EOSR50V",
+  "Canon EOS R50 V",
+  "Canon EOS R50V",
+  "EOS R50V",
+  "EOS R50 V 黑",
+  "EOS R50 V 黑色",
+  "CANON EOS R50 V 黑",
+  "CANON EOS R50 V 黑色",
+  "佳能 R50 V",
+  "佳能R50V",
+  "佳能 R50V",
+  "佳能 R50 V 黑",
+  "佳能 R50 V 黑色"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "CANON EOS R50 V",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2192,
+   "y": 0.4265,
+   "w": 0.4075,
+   "h": 0.1799,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2192,
+   "y": 0.4265,
+   "w": 0.4075,
+   "h": 0.1799,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/canon-eos-r50-v.png",
+   "x": 0.1,
+   "y": 0.3337,
+   "w": 0.8,
+   "h": 0.3207
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.02,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ],
+ "brand": "CANON",
+ "model": "EOS R50 V",
+ "category": "APS-C"
+}

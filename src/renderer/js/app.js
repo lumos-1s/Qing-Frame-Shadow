@@ -837,6 +837,9 @@ window.App = {
                 if (btn) this.setCanvasSubTab(btn.dataset.subtab);
             });
         }
+        // 左栏「独立文字」抽屉底部的入口：跳到右栏「属性 → 文字信息」
+        const btnTextInfo = this.$('btnOpenTextInfo');
+        if (btnTextInfo) btnTextInfo.addEventListener('click', () => this.openTextInfoPanel());
         const myTemplates = this.$('btnMyTemplates');
         if (myTemplates) myTemplates.addEventListener('click', () => this.switchTab('template'));
         // 对比原图:Pointer 统一鼠标/触屏;另支持 空格 按住短按。
@@ -1061,8 +1064,6 @@ window.App = {
         if (window.QfsStyleParamsUI) window.QfsStyleParamsUI.bind(this);
         const btnBlurReset = document.getElementById('btnBlurReset');
         if (btnBlurReset) btnBlurReset.addEventListener('click', () => this.resetBlurAdvanced());
-        const btnGotoBlurText = document.getElementById('btnGotoBlurText');
-        if (btnGotoBlurText) btnGotoBlurText.addEventListener('click', () => this.gotoBlurTextGroup());
 
         const cbPC = document.getElementById('cbParamColor');
         if (cbPC) cbPC.addEventListener('change', () => {
@@ -1939,8 +1940,8 @@ window.App = {
             const canRestore = !!(this.image && this.image.orig && this.restoreOriginalPhoto);
             const items = [
                 ['适应窗口', () => this.fitZoom && this.fitZoom()],
-                ['1:1 实际大小', () => this.zoomActual && this.zoomActual()],
-                ['对比原图 (空格按住)', () => this.toggleCompare && this.toggleCompare()],
+                ['1:1 实际大小', () => this.actualSize && this.actualSize()],
+                ['对比原图 (空格按住)', () => this.setCompare && this.image && this.setCompare(!this.draggingCompare)],
                 ['裁切照片…', () => this.openCrop()],
                 ['旋转 90°', () => this.rotateCurrentPhoto()],
             ];
@@ -2285,10 +2286,16 @@ window.App = {
         le.filmGrainIntensity = fgv;
         le.filmGrainEnable = fgv > 0 ? 1 : 0;
 
-        if ($('cbExifText')) decor.exifAutoText = $('cbExifText').checked ? 1 : 0;
+        // 机型卡不读 exifAutoText（参数条由自己的图层重写）；隐藏的复选框若还留着旧勾选，
+        // 同步回去只会往机型模板里写垃圾字段，这里直接跳过。
+        const isDevCard = !!(this.template.device && this.template.device.id) || this.template.templateTag === '机型';
+        if ($('cbExifText') && !isDevCard) decor.exifAutoText = $('cbExifText').checked ? 1 : 0;
         if ($('cbFocalEq')) this.template.focalEq = $('cbFocalEq').checked ? 1 : 0;
         this.updateFocalEqHint();
         this.updateExifTextHint();
+        // focalEq 刚写进模板，而 syncManualExif()（本函数前面）跑时它还是旧值：
+        // 机型卡的参数行按最新 focalEq 再重写一次，勾选/取消才会立刻反映到焦距上。
+        if (isDevCard && this._applyExifToCard) this._applyExifToCard({ save: false });
         // 四角装饰（cornerDecor）不再提供 UI：只有「杂志大刊头」等预设自带该效果，
         // 这里绝不回写 enable，否则任何一次参数改动都会把所有预设的角饰打开。
 
@@ -2309,8 +2316,17 @@ window.App = {
         });
         const manual = {};
         v.forEach(([k, val]) => { if (val) manual[k] = val; });
+        const prevMan = (this.template.manualExif && typeof this.template.manualExif === 'object')
+            ? this.template.manualExif : {};
         this.template.manualExif = Object.keys(manual).length ? manual : null;
         this.updateExifLine();
+        // 机型卡的参数行 / 品牌型号抬头是烘焙进模板图层的静态文字（不像普通水印那样每帧读
+        // manualExif），手改相机参数后必须立刻按新值重写图层，否则画面不跟着变。
+        // 只对机型模板生效（方法内部有守卫），普通模板的图层不受影响。
+        if (this._applyExifToCard) {
+            const restoreMeta = !!(prevMan.brand || prevMan.model) && !manual.brand && !manual.model;
+            this._applyExifToCard({ save: false, restoreMeta });
+        }
     },
 
     updateExifLine() {
@@ -2448,16 +2464,42 @@ window.App = {
             el.style.display = show ? '' : 'none';
         }
         // 「EXIF 参数条」只对通用图层/卡片边框有效：相框风格由 engine-styles 自己画参数条，
-        // 这一项勾了也不会变。按当前风格显隐，别让用户对着一个没反应的开关猜。
+        // 机型卡也由自己的参数行/日期行按 EXIF 重写，这一项勾了都不会变。按当前风格显隐，
+        // 别让用户对着一个没反应的开关猜。
+        const isDevice = typeof this._isDeviceTemplate === 'function'
+            ? this._isDeviceTemplate()
+            : !!(this.template.device && this.template.device.id) || this.template.templateTag === '机型';
         const exifRow = document.getElementById('rowExifText');
         if (exifRow) {
             const pf = String(this.template.photoFrameStyle || '').toUpperCase();
-            exifRow.style.display = (pf && pf !== 'NONE') ? 'none' : '';
+            // 机型场景（左轨机型库 / 当前是机型卡）不显示 EXIF 参数条：机型卡的参数行
+            // 由自己的图层按 EXIF 重写，这开关勾了也没有任何作用。
+            const inDevice = isDevice || this._sideMode === 'device';
+            exifRow.style.display = ((pf && pf !== 'NONE') || inDevice) ? 'none' : '';
         }
-        // 进阶说明文字 / 复位 / 指路入口按风格显隐（这些不是参数行，不进声明表）。
+        // 「等效焦距换算」只影响显示出来的焦距：经典机型卡的参数行本来就不印焦距
+        // （无 focal 标记），露着这项勾了也看不到变化；上下拼 / 左右拼的带焦距行才显示。
+        const eqRow = document.getElementById('rowFocalEq');
+        if (eqRow) {
+            let hideEq = false;
+            if (isDevice) {
+                const hit = typeof this._exifCardLayers === 'function' ? this._exifCardLayers() : null;
+                hideEq = !(hit && hit.spec && hit.spec.focal);
+            }
+            eqRow.style.display = hideEq ? 'none' : '';
+        }
+        // 机型卡不用通用模板的「参数文字」（参数字号 / 缩放 / 颜色 / 位置 / 类型）和「签名 / 头像」
+        // （组成是机型自己的标题 / 参数 / 日期图层），机型库模式下也先一并收起；离开后恢复。
+        const inDeviceCtx = isDevice || this._sideMode === 'device';
+        for (const id of ['grpParamText', 'grpSign']) {
+            const g = document.getElementById(id);
+            if (g) g.style.display = inDeviceCtx ? 'none' : '';
+        }
+        // 进阶说明文字 / 复位按钮按风格显隐（这些不是参数行，不进声明表）。
+        // 底部文字排版在右栏「属性 → 文字信息」子页，旧的指路入口 hintBlurTextWhere 已移除。
         const advStyle = String(this.template.photoFrameStyle || '').toUpperCase();
         const advOn = BLUR_ADV_STYLES.indexOf(advStyle) !== -1;
-        for (const id of ['btnBlurReset', 'hintBlurAdvanced', 'hintBlurTextWhere']) {
+        for (const id of ['btnBlurReset', 'hintBlurAdvanced']) {
             const el = document.getElementById(id);
             if (el) el.style.display = advOn ? '' : 'none';
         }
@@ -2472,29 +2514,6 @@ window.App = {
     resetBlurAdvanced() {
         // 统一走声明表复位（delete 字段，而不是写回默认值）。
         if (window.QfsStyleParamsUI) window.QfsStyleParamsUI.reset(this);
-    },
-
-    // 文字栏里的「去调」入口：那三根滑块在画布栏，这里负责把人送过去。
-    // 只切页签不够 —— 参数栏是长列表，切过去仍停在原来的滚动位置，所以还要滚到组 + 闪一下，
-    // 否则用户到了画布页签还是看不到目标，等于没跳。
-    gotoBlurTextGroup() {
-        this.switchTab('canvas');
-        // 从文字抽屉点「去调」：顺便收起文字抽屉回素材，避免左栏还停在文字设置
-        if (this._sideMode === 'text' && typeof this.setSideMode === 'function') {
-            this.setSideMode(this._sideModeBeforeText || 'border', { activateTab: false });
-        }
-        // 边框子页里没有这组滑块，先回到「画布与照片」再滚。
-        this.setCanvasSubTab('basic');
-        const grp = document.getElementById('grpBlurText');
-        if (!grp) return;
-        grp.classList.remove('collapsed');
-        if (typeof grp.scrollIntoView === 'function') {
-            grp.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        }
-        grp.classList.remove('grp-flash');
-        void grp.offsetWidth; // 读一次布局，让动画能被重新触发
-        grp.classList.add('grp-flash');
-        setTimeout(() => grp.classList.remove('grp-flash'), 1200);
     },
 
     // 行全被能力表隐藏时,把整组一起收起 —— 否则右侧只剩一个光标题的空卡片。
@@ -2529,6 +2548,24 @@ window.App = {
             } else if (!collapsed && g.style.display !== 'none') {
                 g.style.display = 'none';
                 g.dataset.emptyCollapsed = '1';
+            }
+        }
+        // 分区标题跟着内容走：本区下面的分组全被收起时（比如当前样式没有任何水印组），
+        // 连标题一起收，别在抽屉里留一个孤零零的「B · 风格水印」。
+        // 判据用 inline display 而不是 computedStyle：无照片空态时 CSS 会把分组全藏掉，
+        // 若按 computed 判空就会把标题的 display:none 写进 inline，导入照片后标题回不来。
+        const sidePanels = document.querySelectorAll('.side-text-panel');
+        for (let p = 0; p < sidePanels.length; p++) {
+            const kids = sidePanels[p].children;
+            for (let i = 0; i < kids.length; i++) {
+                const el = kids[i];
+                if (!el.classList.contains('pg-section-title')) continue;
+                let has = false;
+                for (let j = i + 1; j < kids.length && !kids[j].classList.contains('pg-section-title'); j++) {
+                    const g = kids[j];
+                    if (g.classList.contains('param-group') && g.style.display !== 'none') { has = true; break; }
+                }
+                el.style.display = has ? '' : 'none';
             }
         }
     },
@@ -3698,6 +3735,15 @@ window.App = {
                 else sc.imageIndex -= list.filter(j => j < sc.imageIndex).length;
             }
         }
+        // 设计室照片框同样按下标引用照片：指向被删图的清掉（留空框），后面的整体左移
+        const bd = this.template && this.template.board;
+        if (bd && Array.isArray(bd.frames)) {
+            for (const f of bd.frames) {
+                if (!f || f.imageIndex == null) continue;
+                if (kill.has(f.imageIndex)) { f.imageIndex = undefined; f.imagePath = ''; }
+                else f.imageIndex -= list.filter(j => j < f.imageIndex).length;
+            }
+        }
         // 记住当前主图对象:删完索引会变,不能靠索引判断它是否被删
         const cur = this.image;
         for (let k = list.length - 1; k >= 0; k--) this.images.splice(list[k], 1);
@@ -4055,6 +4101,43 @@ window.App = {
         }
     },
 
+    // 缩略图右键菜单：胶片条与左侧照片池（照片抽屉）共用同一套。
+    // 目标口径：右键落在「已多选且勾了多张」的条目上就对整批操作，否则只对右键的这一张。
+    openPhotoCtxMenu(e, i) {
+        e.preventDefault();
+        e.stopPropagation();
+        const many = this.batchSel.length > 1 && this.batchSel.includes(i);
+        const targets = many ? this.batchSel.slice() : [i];
+        // 同步源 = 当前编辑图，不计入目标数（与 app-sync.js 的目标集口径一致）
+        const syncN = many ? targets.filter(k => k !== this.currentIdx).length : 1;
+        const tail = many ? `（${syncN} 张）` : '';
+        const items = [];
+        // 设计室：右键照片可直接替换选中照片框 / 新加框，不用先点一下再找入口
+        if (typeof this.boardEnabled === 'function' && this.boardEnabled()) {
+            const picked = (typeof this.boardSelectedFrames === 'function') ? this.boardSelectedFrames() : [];
+            if (picked.length) {
+                items.push([picked.length > 1 ? `替换选中照片框（${picked.length} 个）` : '替换选中照片框',
+                    () => this.boardReplaceFrameImage(i),
+                    '把选中照片框里的照片换成这一张，位置 / 白边 / 旋转 / 层级都保留']);
+            }
+            items.push([`加入设计室（新建照片框）`, () => this.boardAddFrame(i),
+                '在设计室里新建一个照片框，放入这张照片']);
+            items.push(['—', null]);
+        }
+        this.openCtx(e.clientX, e.clientY, items.concat([
+            [`同步调色参数${tail}`, () => this.applyGradeToTargets(targets),
+                '只把当前照片的调色参数（曲线 / 混色器 / 蒙版等）复制给目标，边框不动'],
+            [`同步边框 + 调色${tail}`, () => this.syncSettingsToTargets(targets),
+                '边框和调色参数一起复制；目标自己的贴纸、自由文字、拼图仍保留'],
+            [many ? `同步边框（${syncN} 张）` : '同步边框',
+                () => many ? this.applyBorderToSelected() : this.syncBorderTo(i),
+                '只复制边框与参数条，调色参数不动'],
+            ['—', null],
+            [many ? `删除选中 ${targets.length} 张` : '删除',
+                () => many ? this.confirmRemoveImages(targets) : this.removeImage(i)],
+        ]));
+    },
+
     buildThumbnails() {
         const strip = this.dom.thumbStrip;
         strip.innerHTML = '';
@@ -4113,31 +4196,8 @@ window.App = {
             cb.title = '勾选用于批量放图';
             cb.checked = isSel;
             cb.addEventListener('click', e => { e.stopPropagation(); this.toggleBatch(i, cb); });
-            // 桌面右键菜单：三种同步 + 删除。目标沿用旧口径——右键落在「已勾选且
-            // 勾了多张」的缩略图上就对整批操作，否则只对右键的这一张操作。
-            // 三条同步分别是：只调色 / 边框+调色 / 只边框，中间用分隔线和删除隔开。
-            const ctxI = i;
-            wrap.addEventListener('contextmenu', e => {
-                e.preventDefault();
-                e.stopPropagation();
-                const many = this.batchSel.length > 1 && this.batchSel.includes(ctxI);
-                const targets = many ? this.batchSel.slice() : [ctxI];
-                // 同步源 = 当前编辑图，不计入目标数（与 app-sync.js 的目标集口径一致）
-                const syncN = many ? targets.filter(k => k !== this.currentIdx).length : 1;
-                const tail = many ? `（${syncN} 张）` : '';
-                this.openCtx(e.clientX, e.clientY, [
-                    [`同步调色参数${tail}`, () => this.applyGradeToTargets(targets),
-                        '只把当前照片的调色参数（曲线 / 混色器 / 蒙版等）复制给目标，边框不动'],
-                    [`同步边框 + 调色${tail}`, () => this.syncSettingsToTargets(targets),
-                        '边框和调色参数一起复制；目标自己的贴纸、自由文字、拼图仍保留'],
-                    [many ? `同步边框（${syncN} 张）` : '同步边框',
-                        () => many ? this.applyBorderToSelected() : this.syncBorderTo(ctxI),
-                        '只复制边框与参数条，调色参数不动'],
-                    ['—', null],
-                    [many ? `删除选中 ${targets.length} 张` : '删除',
-                        () => many ? this.confirmRemoveImages(targets) : this.removeImage(ctxI)],
-                ]);
-            });
+            // 桌面右键菜单：三种同步 + 删除。与左侧照片池共用 openPhotoCtxMenu。
+            wrap.addEventListener('contextmenu', e => this.openPhotoCtxMenu(e, i));
             // 桌面胶片条：左键拖一张放到另一张上即改顺序。
             // 不改 this.images 里的对象，只改数组位置；拼图槽位存的是下标，必须同步重映射。
             wrap.addEventListener('pointerdown', (e) => {
@@ -4229,13 +4289,24 @@ window.App = {
         this.images = imgs;
         const pos = new Map(imgs.map((im, i) => [im, i]));
         // 拼图槽位存的是 this.images 的下标；旧下标 → 旧对象 → 新下标，不能留在原地。
+        // slots 既可能是对象（{0:{...}} 稀疏存储）也可能是数组，两种都要遍历到。
         const pk = (typeof this.tplPuzzle === 'function') ? this.tplPuzzle() : null;
-        if (pk && Array.isArray(pk.slots)) {
-            for (const sc of pk.slots) {
+        if (pk && pk.slots) {
+            for (const sc of (Array.isArray(pk.slots) ? pk.slots : Object.values(pk.slots))) {
                 if (!sc || sc.imageIndex == null) continue;
                 const im = old[sc.imageIndex];
                 if (!im) continue;
                 sc.imageIndex = pos.has(im) ? pos.get(im) : undefined;
+            }
+        }
+        // 设计室照片框同样按下标引用照片，一起重映射，否则排序后框里会换错图
+        const bd = this.template && this.template.board;
+        if (bd && Array.isArray(bd.frames)) {
+            for (const f of bd.frames) {
+                if (!f || f.imageIndex == null) continue;
+                const im = old[f.imageIndex];
+                if (!im) continue;
+                f.imageIndex = pos.has(im) ? pos.get(im) : undefined;
             }
         }
         this.batchSel = imgs.map((im, i) => selSet.has(im) ? i : -1).filter(i => i >= 0);
@@ -4688,12 +4759,10 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
             this.batchElOps();
         });
         // ── 文字工具：新建 / 内容 / 字体 / 字号 / 颜色 ──
-        // 「添加文字」在右侧「文字」页签（beginAddText 内部会切过去），
-        // 但新布局取消了「文字」页签按钮，所以画布栏另外留了两个常驻入口：
-        // btnCanvasAddText（直接进添加模式）与 btnCanvasTextPanel（打开文字面板调 EXIF 参数条等）。
+        // 独立文字在左轨「文字」抽屉（sideTabText 常驻入口）；落款文字 / 风格水印 /
+        // 签名头像 / 相机参数与 EXIF 参数条在右栏「属性 → 文字信息」子页。
+        // 旧的画布栏两个跳转按钮 btnCanvasAddText / btnCanvasTextPanel 已移除。
         bindBtn('btnAddFreeText', () => this.addFreeText());
-        bindBtn('btnCanvasAddText', () => this.beginAddText());
-        bindBtn('btnCanvasTextPanel', () => this.switchTab('text'));
         // 左轨 Logo 抽屉里的「图层 / 元素…」：等价于旧版的「Logo」页签
         bindBtn('btnOpenElPanel', () => this.switchTab('logo'));
         {
@@ -6224,7 +6293,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         this.refreshPhotoMeta();
         const ins = this.dom.inspector;
         if (ins) ins.classList.toggle('no-image', empty);
-        // 文字抽屉已搬到左栏，空态也要跟着置灰收起（样式见 #sidebar.no-image）
+        // 左栏「文字」抽屉现在是独立文字工具，空态同样跟着置灰收起（样式见 #sidebar.no-image）
         if (this.dom.sidebar) this.dom.sidebar.classList.toggle('no-image', empty);
         if (this.dom.placeholder) this.dom.placeholder.style.display = empty ? 'flex' : 'none';
         if (this.dom.canvas) this.dom.canvas.style.display = empty ? 'none' : 'block';

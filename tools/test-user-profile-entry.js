@@ -86,15 +86,15 @@ app.whenReady().then(async () => {
             topName: !!document.getElementById('topUserName'),
             accountBox: !!document.querySelector('#topbar .account, header .account'),
             hasBtn: !!btn,
-            inTextPanel: !!(btn && btn.closest('#panel-text')),
+            inTextInfo: !!(btn && btn.closest('#canvasSubTextInfo')),
             inSignGroup: !!(group && group.querySelector('#rowAvatarShow')),
             text: btn ? btn.textContent.trim() : ''
         };
     })()`);
     check(!sA.topPill && !sA.topAvatar && !sA.topName && !sA.accountBox,
         '顶栏不再有「设置用户」头像环', JSON.stringify(sA));
-    check(sA.hasBtn && sA.inTextPanel && sA.inSignGroup,
-        '昵称/头像入口在「文字 → 签名 / 头像」组里', JSON.stringify(sA));
+    check(sA.hasBtn && sA.inTextInfo && sA.inSignGroup,
+        '昵称/头像入口在右栏「文字信息 → 签名 / 头像」组里', JSON.stringify(sA));
     check(/^昵称与头像/.test(sA.text), '按钮文字从「昵称与头像」开始', sA.text);
 
     // ── B：可点性 —— 载入一个支持签名的预设后，入口所在组必须真的显形 ──
@@ -112,23 +112,26 @@ app.whenReady().then(async () => {
         A.template = ${JSON.stringify(signPreset)};
         A.normalizeTemplate();
         A.afterImageSelect();
-        A.switchTab('text');
+        A.openTextInfoPanel ? A.openTextInfoPanel() : A.switchTab('canvas');
+        if (!A.openTextInfoPanel && A.setCanvasSubTab) A.setCanvasSubTab('textinfo');
         return true;
     })()`);
     await sleep(400);
     const shown = await exec(`(() => {
         const b = document.getElementById('btnEditUserProfile');
         const group = b && b.closest('.param-group');
+        const sub = document.getElementById('canvasSubTextInfo');
         const r = b ? b.getBoundingClientRect() : null;
         return {
-            panelActive: document.getElementById('panel-text').classList.contains('active'),
+            panelActive: document.getElementById('panel-canvas').classList.contains('active'),
+            subActive: !!sub && !sub.hidden,
             groupShown: !!group && getComputedStyle(group).display !== 'none',
             h: r ? Math.round(r.height) : 0,
             w: r ? Math.round(r.width) : 0
         };
     })()`);
-    check(shown.panelActive && shown.groupShown && shown.h > 10 && shown.w > 40,
-        '「签名 + 参数」预设下，入口按钮在「文字」页签里可见可点', JSON.stringify(shown));
+    check(shown.panelActive && shown.subActive && shown.groupShown && shown.h > 10 && shown.w > 40,
+        '「签名 + 参数」预设下，入口按钮在右栏「文字信息」子页里可见可点', JSON.stringify(shown));
 
     await exec(`document.getElementById('btnEditUserProfile').click()`);
     await sleep(150);

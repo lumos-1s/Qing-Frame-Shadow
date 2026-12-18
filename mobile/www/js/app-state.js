@@ -112,8 +112,10 @@ window.App = Object.assign(window.App || {}, {
         if (this._gesture) this._gesture = false;
         // 手势期间什么都没改（点一下滑块没拖 / 文本框点进又点出）：把 beginGesture 刚压的
         // 快照退回去。否则撤销栈里多一条「按了 Ctrl+Z 画面不动」的空步，重做栈也被清空。
-        if (this._gesturePushed && this.undoStack.length && this._templateEquals) {
-            if (this._templateEquals(this.undoStack[this.undoStack.length - 1], this.template)) {
+        // 比较口径必须与 sameUndoState 一致（模板 + 调色 + RAW + 几何）：只比模板 JSON
+        // 会把「只改了调色」的手势误判成空手势，连快照一起弹掉。
+        if (this._gesturePushed && this.undoStack.length && this.sameUndoState) {
+            if (this.sameUndoState(this.undoStack[this.undoStack.length - 1])) {
                 this.undoStack.pop();
                 if (this._gestureRedo) this.redoStack = this._gestureRedo;
                 this.updateHistoryButtons();
@@ -168,13 +170,70 @@ window.App = Object.assign(window.App || {}, {
         this.undoStack.push(this.cloneTemplate());
         if (this.undoStack.length > this.MAX_UNDO) this.undoStack.shift();
         this.redoStack = [];
+        // 新开了历史步：连续调节的合并窗口作废，下一次拖动要重新压栈。
+        this._coalKey = null;
+        this._coalAt = 0;
         this.updateHistoryButtons();
+    },
+
+    // 离散操作前压栈：栈顶已是当前状态就不重复压（避免同一状态连压空步）。
+    // 模板手势（bindRanges / 边框微调）期间由 beginGesture 统一压过，不再重复。
+    pushUndoBeforeChange() {
+        if (!this.template) return false;
+        if (this._gesture || this._gesturePushed) return false;
+        const top = this.undoStack[this.undoStack.length - 1];
+        if (top && this.sameUndoState(top)) return false;
+        this.pushUndo();
+        return true;
+    },
+
+    // 连续交互（拖调色滑块 / 拖曲线 / 拖蒙版 / 方向键微移）的撤销去重：
+    // 同一个 key 在 ms 毫秒内连续触发的变更只压第一次的「变更前」快照，
+    // 期间每次调用都续期窗口，所以拖得再久也只有一个撤销点；
+    // 中间一旦夹了别的离散操作（pushUndo 会清 _coalKey），下次连续调节重新压栈。
+    pushUndoCoalesced(key, ms) {
+        if (!this.template) return false;
+        if (this._gesture || this._gesturePushed) return false;
+        const now = Date.now();
+        const win = ms || 700;
+        if (this._coalKey === key && now - this._coalAt < win) {
+            this._coalAt = now;
+            return false;
+        }
+        const top = this.undoStack[this.undoStack.length - 1];
+        if (top && this.sameUndoState(top)) {
+            // 栈顶快照已经等于当前状态：它本身就是这一步的回退点，不重复压。
+            this._coalKey = key;
+            this._coalAt = now;
+            return false;
+        }
+        this.pushUndo();
+        this._coalKey = key;
+        this._coalAt = now;
+        return true;
+    },
+
+    // 把事先备好的快照压入当前图撤销栈：异步 / 可能失败的操作先 cloneTemplate 取快照，
+    // 确认真的改了状态再压栈，失败路径不会留下一条「Ctrl+Z 画面不动」的空步。
+    commitPreparedUndo(snap) {
+        if (!snap) return false;
+        this.undoStack.push(snap);
+        if (this.undoStack.length > this.MAX_UNDO) this.undoStack.shift();
+        this.redoStack = [];
+        this._coalKey = null;
+        this._coalAt = 0;
+        this.updateHistoryButtons();
+        return true;
     },
 
     // 切图时交换撤销/重做栈。当前图片的栈存进 historyByImage，目标图片取自己的；
     // 第一次见到的图片从空历史开始。栈本身仍是普通数组，其他模块的读写不用改。
     _swapHistory(nextImage) {
         if (nextImage === this.image) return;
+        // 切图后连续调节的合并窗口必须清掉：否则在 A 图刚拖完曝光、800ms 内切到
+        // B 图再拖曝光，同 key 会命中窗口被跳过压栈，B 图这次拖动撤不掉。
+        this._coalKey = null;
+        this._coalAt = 0;
         if (!this.historyByImage) this.historyByImage = new WeakMap();
         if (this.image) {
             this.historyByImage.set(this.image, { undo: this.undoStack, redo: this.redoStack });
@@ -189,6 +248,8 @@ window.App = Object.assign(window.App || {}, {
     _resetHistory() {
         this.undoStack = [];
         this.redoStack = [];
+        this._coalKey = null;
+        this._coalAt = 0;
         this.updateHistoryButtons();
     },
 
@@ -205,6 +266,8 @@ window.App = Object.assign(window.App || {}, {
         // 而 120ms 后 _endPresetHover 又把画面弹回预览前 —— 用户看到「撤销了但没变」，
         // 被 pop 掉的撤销步还救不回来。先把预览落回提交态，再走正常撤销。
         if (this._presetHover && typeof this._endPresetHover === 'function') this._endPresetHover();
+        this._coalKey = null;
+        this._coalAt = 0;
         if (!this.undoStack.length) { this.setStatus('没有可撤销的操作'); return; }
         if (!this._topHistoryBelongs(this.undoStack)) {
             this.setStatus('撤销记录属于另一张照片，已跳过');
@@ -227,6 +290,8 @@ window.App = Object.assign(window.App || {}, {
 
     redo() {
         if (this._presetHover && typeof this._endPresetHover === 'function') this._endPresetHover();
+        this._coalKey = null;
+        this._coalAt = 0;
         if (!this.redoStack.length) { this.setStatus('没有可重做的操作'); return; }
         if (!this._topHistoryBelongs(this.redoStack)) {
             this.setStatus('重做记录属于另一张照片，已跳过');
@@ -310,7 +375,11 @@ window.App = Object.assign(window.App || {}, {
         undo.push(this.cloneTemplate(im, tpl));
         if (undo.length > this.MAX_UNDO) undo.shift();
         redo.length = 0;
-        if (im === this.image) this.updateHistoryButtons();
+        if (im === this.image) {
+            this._coalKey = null;
+            this._coalAt = 0;
+            this.updateHistoryButtons();
+        }
     },
 
     // 栈顶快照与当前状态是否完全一致（模板 + 调色都相同）。

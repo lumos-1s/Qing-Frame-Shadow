@@ -7,7 +7,7 @@
     const cs = (typeof CSInterface === 'function') ? new CSInterface() : null;
     // 面板角落显示的版本号，和 package.json 的版本保持一致；排障时先看这一行，
     // 省掉「你重启 PS 了吗 / 装的是哪版」的来回确认。
-    const QF_VERSION = '0.1.38';
+    const QF_VERSION = '0.1.39';
     const cepFs = (typeof cep !== 'undefined' && cep.fs) ? cep.fs : null;
     const logEl = document.getElementById('log');
     const presetSel = document.getElementById('preset');
@@ -197,6 +197,10 @@
     let previewSource = null;
     let liveTemplate = null;
     let lastTemplate = null;
+    // 「机型」页与「风格」页共用一份 liveTemplate，但预设编辑只记风格页的：
+    // 机型卡不是 QF_PRESETS 里的一项，切走时要把进机型页之前那份模板还回去。
+    let deviceMode = false;
+    let styleTemplateBackup = null;
     let lastDocId = '';
     // 代理图给预览，全尺寸图给套用；两者分开缓存，打开面板时不再解码 5905px 全图。
     let sourceCache = {
@@ -494,6 +498,8 @@
     function switchToPreset(i, reason) {
         const list = window.QF_PRESETS || [];
         if (!presetSel || i < 0 || i >= list.length) return;
+        // EXIF 推荐可能发生在「机型」页：推荐的是风格，先把人带回风格页再切。
+        if (deviceMode) setTab('style');
         clearTimeout(editSaveTimer);
         saveEditsNow(currentPresetIndex, liveTemplate);
         presetSel.value = String(i);
@@ -600,10 +606,16 @@
     function applyExif(t) {
         if (!t) return;
         const decor = t.decorConfig || (t.decorConfig = {});
-        // 分层画框类预设默认不写参数条：进预设时把开关拨到它的默认值
-        syncExifStripToggle(t);
+        // 机型卡自带参数/日期图层，不叠普通预设的「参数条」装饰，也不动风格页的开关偏好
+        const devCard = !!(window.QF_DevicePanel && window.QF_DevicePanel.isDevice(t));
+        if (devCard) {
+            decor.exifAutoText = 0;
+        } else {
+            // 分层画框类预设默认不写参数条：进预设时把开关拨到它的默认值
+            syncExifStripToggle(t);
+        }
         const chk = document.getElementById('chkExifAuto');
-        const on = !!(chk && chk.checked);
+        const on = !devCard && !!(chk && chk.checked);
         // 关掉时要显式写 0，否则同一份模板上一次的 1 会留在 decor 里继续画
         if (!on) decor.exifAutoText = 0;
         // 换了一张照片：上一张的 EXIF（自动填的和手改的都算）全部作废，
@@ -671,8 +683,13 @@
             aperture: m.aperture || src.aperture || '',
             iso: m.iso || src.iso || '',
             shutter: m.shutter || src.shutter || '',
-            focal35: src.focal35 || 0
+            focal35: src.focal35 || 0,
+            lens: src.lens || '',
+            dateTime: src.dateTime || ''
         };
+        // 机型卡的参数/日期行写在自己的图层里（bind: exif.spec / exif.date），
+        // 和预设的参数条是两条管线；这里统一回填，预览与成品用的是同一份模板。
+        if (window.QF_DevicePanel) window.QF_DevicePanel.fillExif(t, im);
     }
 
     function tempDir() {
@@ -1186,7 +1203,8 @@
         return out;
     }
     function saveEditsNow(i, tpl) {
-        if (!tpl) return;
+        // 机型卡不属于预设墙，没有「该预设的参数记忆」可写，别污染风格页的快照。
+        if (!tpl || deviceMode || (window.QF_DevicePanel && window.QF_DevicePanel.isDevice(tpl))) return;
         try {
             const all = readPresetEdits();
             // 保存时 presetSel 可能已经切到下一个索引，必须显式按 i 取原始预设
@@ -1195,6 +1213,7 @@
         } catch (_) { /* 忽略 */ }
     }
     function scheduleEditSave() {
+        if (deviceMode || (window.QF_DevicePanel && window.QF_DevicePanel.isDevice(liveTemplate))) return;
         clearTimeout(editSaveTimer);
         editSaveTimer = setTimeout(() => saveEditsNow(currentPresetIndex, liveTemplate), 300);
     }
@@ -1203,6 +1222,11 @@
     function updateExifAutoVisibility() {
         const el = document.getElementById('chkExifAuto');
         if (!el || !liveTemplate || !el.parentElement) return;
+        // 机型卡的参数行由 EXIF 直接写进卡片图层，没有「额外压一条参数」的概念。
+        if (window.QF_DevicePanel && window.QF_DevicePanel.isDevice(liveTemplate)) {
+            el.parentElement.hidden = true;
+            return;
+        }
         const style = String(liveTemplate.photoFrameStyle || '').toUpperCase();
         if (!style) { el.parentElement.hidden = false; return; }
         const vis = (window.StyleCaps && window.StyleCaps.visibleRows)
@@ -1557,11 +1581,54 @@
         paintWall();
     }
 
+    // 把进入机型页之前的风格模板还原回实时模板（切回风格页 / 取消机型时用）。
+    function restoreStyleTemplate() {
+        const back = styleTemplateBackup;
+        if (!back) return false;
+        if (window.QF_BorderParams) window.QF_BorderParams.setTemplate(back);
+        if (window.QF_TextParams) window.QF_TextParams.setTemplate(back);
+        liveTemplate = back;
+        lastTemplate = back;
+        if (previewSource) syncImageExif(back, previewSource);
+        renderPreviewLive();
+        return true;
+    }
+
+    // 风格 / 机型两个页签共用同一份 liveTemplate，但只有风格页写预设编辑快照。
+    // 切到风格页时把进机型页之前那份模板还回去；机型面板自己保留选中的机型卡，
+    // 下次切回机型页时由 activate() 重新接回 liveTemplate。
+    function setTab(tab) {
+        const wantDevice = tab === 'device';
+        const tabs = document.querySelectorAll('#mainTabs [data-tab]');
+        tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === (wantDevice ? 'device' : 'style')));
+        const styleView = document.getElementById('styleView');
+        const deviceView = document.getElementById('deviceView');
+        if (styleView) styleView.hidden = wantDevice;
+        if (deviceView) deviceView.hidden = !wantDevice;
+        if (wantDevice) {
+            if (!deviceMode) {
+                styleTemplateBackup = (window.QF_BorderParams && window.QF_BorderParams.current()) || liveTemplate;
+                deviceMode = true;
+                if (window.QF_DevicePanel) window.QF_DevicePanel.activate();
+            }
+        } else if (deviceMode) {
+            deviceMode = false;
+            if (window.QF_DevicePanel) window.QF_DevicePanel.deactivate();
+            restoreStyleTemplate();
+            styleTemplateBackup = null;
+        }
+        updateExifAutoVisibility();
+    }
+
     // 保留同名 API，老调用方不用改；现在没有缩略图任务，直接完成
     function ensureAllThumbs() { return Promise.resolve(true); }
 
     function resetCurrent() {
         if (busy) return;
+        if (deviceMode && window.QF_DevicePanel && window.QF_DevicePanel.current()) {
+            window.QF_DevicePanel.reset();
+            return;
+        }
         clearTimeout(editSaveTimer);
         const prev = liveTemplate || {};
         const t = freshPreset(currentPresetIndex);
@@ -1764,6 +1831,37 @@
         migrateSettings();
         applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));
         applyUiState(readUiState());
+        if (window.QF_DevicePanel) {
+            window.QF_DevicePanel.init(document.getElementById('devicePanel'));
+            window.QF_DevicePanel.onMessage((m) => setStatus(m));
+            // 机型面板改的是整张卡片模板；这里把它接回面板已有的预览/套用链路。
+            window.QF_DevicePanel.onChange((tpl, msg) => {
+                if (!deviceMode) return;
+                clearTimeout(editSaveTimer);
+                if (!tpl) {
+                    // 「取消机型」：回到进入机型页之前的风格模板（没有备份就保持现状）
+                    const back = restoreStyleTemplate();
+                    updateExifAutoVisibility();
+                    if (msg) setStatus(msg + (back ? '，已回到原风格' : '，请回到「风格」页选一款边框'), 'ok');
+                    return;
+                }
+                if (window.QF_BorderParams) window.QF_BorderParams.setTemplate(tpl);
+                if (window.QF_TextParams) window.QF_TextParams.setTemplate(tpl);
+                liveTemplate = tpl;
+                lastTemplate = tpl;
+                if (previewSource) {
+                    if (!tpl.__qfDocW) tpl.__qfDocW = previewSource.w;
+                    if (!tpl.__qfDocH) tpl.__qfDocH = previewSource.h;
+                    syncImageExif(tpl, previewSource);
+                }
+                updateExifAutoVisibility();
+                renderPreviewLive();
+                if (msg) setStatus(msg, 'ok');
+            });
+        }
+        document.querySelectorAll('#mainTabs [data-tab]').forEach((b) => {
+            b.addEventListener('click', () => setTab(b.dataset.tab));
+        });
         ['selColorSpace', 'selCanvasMode', 'selSourceMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile', 'chkExifAutoPreset']
             .forEach((id) => {
                 const el = document.getElementById(id);
@@ -1873,6 +1971,8 @@
         const fullBtn = document.getElementById('btnFullTest');
         if (fullBtn) fullBtn.addEventListener('click', () => runIntegrationTest().catch(() => {}));
         if (presetSel) presetSel.addEventListener('change', () => {
+            // 列表按钮/EXIF 推荐在机型页触发时，先回到风格页再应用选中的预设。
+            if (deviceMode) setTab('style');
             // 先把当前预设的编辑存好，再切走（presetAt 会读新索引）
             // 取消尚未落盘的延迟写入，否则它会用新的索引把旧模板写错地方
             clearTimeout(editSaveTimer);
@@ -1965,6 +2065,9 @@
         saveOutputSettings, migrateSettings, isNoParamStrip, getSource, getSelectionInfo,
         togglePreviewSize, saveUiState, renderRecent, updateDocBadge, runIntegrationTest,
         suggestPresetIndex, switchToPreset,
+        devicePanel: () => window.QF_DevicePanel,
+        applyDevice: (id, layout, opts) => window.QF_DevicePanel && window.QF_DevicePanel.applyDevice(id, layout, opts),
+        setTab,
         searchPresets: (q) => filterWall(q),
         isBusy: () => busy
     };

@@ -26,6 +26,9 @@ const BRAND_ALIAS = {
 // 用 photo 槽归一化坐标表示，载入时再按 _deviceBuild 的逆公式换算成图片像素三点。
 const PRESET_SCREEN_SLOT = { x: 0.21, y: 0.40, w: 0.39, h: 0.175 };
 
+// 手填「相机参数」前，模板自带的品牌 / 型号 / 标题文案先记在这里：
+// 清空手填时原样恢复，没手填过就一个字都不动（左右拼自定义的型号行也不会被覆盖）。
+const _exifMetaBase = new WeakMap();
 window.App = Object.assign(window.App || {}, {
     initDevicePanel() {
         this._deviceList = null;
@@ -71,6 +74,33 @@ window.App = Object.assign(window.App || {}, {
         if (delBtn) delBtn.addEventListener('click', () => {
             if (this._deviceApplied) this.removeDevice(this._deviceApplied);
         });
+        // 头卡「更换 ›」：展开左栏（若被收起）并切到「机型」抽屉
+        const swap = this.$('btnDeviceSwap');
+        if (swap) swap.addEventListener('click', () => {
+            const body = document.body;
+            if (body && body.classList && body.classList.contains('sidebar-collapsed')) {
+                try { localStorage.setItem('qfs_sidebar_collapsed', '0'); } catch (_) { /* 隐私模式 */ }
+                body.classList.remove('sidebar-collapsed');
+                this._sidebarAutoByGrid = false;
+                if (this.dom && this.dom.sidebarRail) this.dom.sidebarRail.hidden = true;
+                if (this._followFit && this.image) setTimeout(() => this.fitZoom(), 40);
+            }
+            if (this.setSideMode) this.setSideMode('device');
+        });
+        // 文案「全开」：五行一次打开（重编译当前版式）
+        const rowsAll = this.$('btnDeviceRowsAll');
+        if (rowsAll) rowsAll.addEventListener('click', () => this.setDeviceRowsAll());
+        // 卡片背景二选一：照片虚化 / 底纸
+        const bgSeg = this.$('deviceBgModeSeg');
+        if (bgSeg) {
+            bgSeg.addEventListener('click', (e) => {
+                const btn = e.target && e.target.closest ? e.target.closest('[data-device-bg]') : null;
+                if (!btn) return;
+                this.setDeviceBgMode(btn.dataset.deviceBg);
+            });
+        }
+        const bgReset = this.$('btnCanvasBgReset');
+        if (bgReset) bgReset.addEventListener('click', () => this.resetDevicePaper());
         const menu = this.$('deviceMenu');
         if (menu) {
             menu.addEventListener('click', (e) => {
@@ -269,8 +299,11 @@ window.App = Object.assign(window.App || {}, {
         const dcAuto = this.$('dcDateAuto');
         if (dcAuto) dcAuto.addEventListener('click', () => this.setDeviceCaption('date', ''));
         // 冷启动恢复机型工程时，右栏的「机型」子页要靠机型库才能判断显示；
-        // 先拉一次列表，不必等用户去点左栏。
-        this.refreshDevices();
+        // 先拉一次列表，不必等用户去点左栏。放到首屏之后空闲再做：主进程那边解析 + 读头
+        // 虽已不慢，但冷启动时别和首帧渲染抢主线程；期间任何入口真要列表都会自己 await 它。
+        const kick = () => { this.refreshDevices(); };
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(kick, { timeout: 800 });
+        else setTimeout(kick, 0);
     },
 
     /* ══ 列表 ══ */
@@ -295,6 +328,8 @@ window.App = Object.assign(window.App || {}, {
         this._syncReframeBtn();
         this._syncDevicePanel(d);
         this._syncLayoutBtns(!!(d && d.stackTemplate), !!(d && d.sideTemplate), !!(d && d.stackTemplateAside));
+        // 新分组（文案 / 卡片背景 / 底部维护）的显隐统一在这里收口，_deviceLayout 此时已是最新
+        this.syncDeviceSections();
     },
 
     // 当前画布是不是机型卡：决定右栏「机型」子页和整组控件显不显示。
@@ -307,6 +342,9 @@ window.App = Object.assign(window.App || {}, {
         const on = this._isDeviceTemplate();
         const tab = this.$('canvasSubTabDevice');
         if (tab) tab.hidden = !on;
+        // 机型卡不适用画布「边框」子页：套用 / 切换 / 退出机型时同步按钮显隐，
+        // 停在边框页的话由它自动退回「机型」或「画布」。
+        if (typeof this.syncCanvasSubTabAvailability === 'function') this.syncCanvasSubTabAvailability();
         const name = this.$('devicePanelName');
         if (name) {
             if (!on) {
@@ -314,42 +352,60 @@ window.App = Object.assign(window.App || {}, {
             } else {
                 const label = (d && d.name) || (this.template && this.template.templateName) || '机型卡片';
                 const plain = String(label).replace(/^机型卡片\s*·\s*/, '').replace(/\s*·\s*(上下拼|左右拼)\s*$/, '');
-                const mode = this._deviceLayout === 'stack'
-                    ? ' · 上下拼' + (this._deviceStackStyle === 'aside' ? ' · 左机右文' : '')
-                    : this._deviceLayout === 'side' ? ' · 左右拼'
-                        : (d && (d.stackTemplate || d.sideTemplate) ? ' · 经典' : '');
-                // 机型名 + 版式标签：名占主位，版式收成一枚小胶囊，不再是一整条灰框
+                // 头卡只留机型名（主位）；版式由下方分段控件表达，不再重复挂「左右拼」胶囊
                 name.textContent = '';
                 const nm = document.createElement('span');
                 nm.className = 'dpm-name';
                 nm.textContent = plain;
                 name.appendChild(nm);
-                const modeText = String(mode || '').replace(/^\s*·\s*/, '');
-                if (modeText) {
-                    // flex 布局里这个空格不占宽度（gap 负责间距），但读屏 / 复制文本不会把
-                    // 机型名和版式粘成一串
-                    name.appendChild(document.createTextNode(' '));
-                    const tag = document.createElement('span');
-                    tag.className = 'dpm-mode';
-                    tag.textContent = modeText;
-                    name.appendChild(tag);
+            }
+        }
+        // 头卡：缩略图 + 品牌 · 分类副标题 + 「更换 ›」入口
+        const thumb = this.$('devicePanelThumb');
+        if (thumb) {
+            thumb.textContent = '';
+            thumb.hidden = !on;
+            if (on) {
+                const src = d && d.thumb;
+                if (src) {
+                    const img = document.createElement('img');
+                    img.src = src; img.alt = '';
+                    thumb.appendChild(img);
+                } else {
+                    thumb.textContent = String((d && (d.model || d.brand)) || '').slice(0, 3).toUpperCase();
                 }
             }
         }
-        // 「画布底纸」= 机型卡片那张纸的底色 / 纸纹 / 底图，三个版式通用：
-        // 经典版换米色纸；拼图版底纸接管原本照片虚化的那半区（上面的暗罩保留，浅色字仍读得清）。
-        // 未套机型时普通照片没有这层「纸」，整组收起。
-        const bgGrp = this.$('grpCanvasBg');
-        if (bgGrp) bgGrp.hidden = !on;
-        // 换回普通模板时顺手把残留的底纸清掉：控件已经收起来了，留着它只会把普通画布刷成
-        // 一块改不动的底色（内置预设本身不带 canvasColor / canvasBg，清掉不动任何样式）。
+        const sub = this.$('devicePanelSub');
+        if (sub) {
+            let line = '';
+            if (on && d) {
+                const brand = this._deviceBrandLabel
+                    ? (this._deviceBrandLabel(d.brand) || String(d.brand || '')) : String(d.brand || '');
+                const cat = this._deviceCategoryOf ? this._deviceCategoryOf(d) : '';
+                const parts = [];
+                if (brand) parts.push(brand);
+                if (cat && cat !== '其他') parts.push(cat);
+                const tone = String(d.color || '').toLowerCase();
+                if (tone && tone !== 'black' && COLOR_LABEL[tone]) parts.push(COLOR_LABEL[tone] + '色');
+                line = parts.join(' · ');
+            }
+            sub.textContent = line;
+            sub.hidden = !line;
+        }
+        const swap = this.$('btnDeviceSwap');
+        if (swap) swap.hidden = !on;
+        // 「卡片背景」分组（照片虚化 / 底纸 二选一）与底纸面板显隐都交给 syncDeviceBgSeg
+        // （底纸是否生效决定哪一栏展开）；这里只在离开机型时顺带复位。
         if (!on && this._canvasBgCarried && this._canvasBgCarried()) {
             this.template.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
             this.template.canvasColor = '';
+            this.template.deviceBgMode = 'blur';
             this._canvasColor = '';
             if (this._syncCanvasBgControls) this._syncCanvasBgControls();
             if (this.scheduleRender) this.scheduleRender(true);
         }
+        this.syncDeviceBgSeg();
         // 换到普通预设/普通照片后，右栏不能继续停在机型子页。
         if (!on && this._canvasSubTab === 'device' && this.setCanvasSubTab) {
             this.setCanvasSubTab('basic');
@@ -358,7 +414,7 @@ window.App = Object.assign(window.App || {}, {
         this._syncDeviceCaption();
     },
 
-    // 机型卡片自带固定画幅（经典 2:3 / 上下拼 4:5 / 左右拼 1:1），而旧版画布比例下拉里
+    // 机型卡片自带固定画幅（经典 2:3 / 上下拼 4:5 / 左右拼 4:3），而旧版画布比例下拉里
     // 没有这些选项，改任意设置提交时会把空选中值写回 canvasRatio，画布就被打回按照片槽反推。
     // 打开旧工程时把丢失/无效的画幅补回机型约定值；用户明确选过别的有效比例则不动。
     _repairDeviceCanvasRatio(dev) {
@@ -370,7 +426,7 @@ window.App = Object.assign(window.App || {}, {
         let want = '2:3';
         const variant = String((dev && dev.variant) || t.device.variant || '');
         if (variant === 'stack') want = '4:5';
-        else if (variant === 'side') want = '1:1';
+        else if (variant === 'side') want = '4:3';
         else {
             const d = this._deviceAll().find((x) => x && x.id === String(t.device.id));
             if (d && d.template && d.template.canvasRatio) want = String(d.template.canvasRatio);
@@ -439,7 +495,7 @@ window.App = Object.assign(window.App || {}, {
         this._deviceApplied = '';
     },
 
-    // 旧的左右拼模板 → 新几何（屏幕里的照片回正 + 右半改完整显示）；
+    // 旧的左右拼模板 → 新几何（屏幕里的照片回正 + 右半改完整显示 + 1:1 → 4:3 比例）；
     // 大疆/影石这类后来改成「不放倒」的机型，旧模板里机身还是 -90° 的，也一并重编译回正立。
     // 幂等：新几何下屏幕洞不带 rotate、大疆机身也不再带 rotate，找不到要迁移的旧批就说明已是新版。
     // 只换图层，不动撤销栈、纸色、底纹这些用户状态；手调的取景与手改的文案要带过去。
@@ -450,13 +506,15 @@ window.App = Object.assign(window.App || {}, {
         if (!L || !src || typeof L.compileLayout !== 'function') return false;
         const oldHole = src.find((l) => l && l.type === 'photo'
             && Math.abs(Math.round(Number(l.rotate) || 0)) % 180 === 90);
+        // 旧版左右拼是 1:1 画布；现在改成 4:3（左右各半）。画幅不同，几何要按新比例重编译。
+        const oldRatio = !!(L.SIDE_RATIO && String(t.canvasRatio || '') !== String(L.SIDE_RATIO));
         const d = this._deviceAll().find((x) => x.id === dev.id);
         if (!d || !d.template) return false;
         const oldBody = src.find((l) => l && l.type === 'image');
         const uprightBody = !oldHole && oldBody
             && Math.abs(Math.round(Number(oldBody.rotate) || 0)) % 180 === 90
             && typeof L.sideKeepsUpright === 'function' && L.sideKeepsUpright(d.template, d);
-        if (!oldHole && !uprightBody) return false;
+        if (!oldHole && !uprightBody && !oldRatio) return false;
         const rows = (dev.rows != null && typeof L.rowKeysFor === 'function')
             ? L.rowKeysFor(dev.rows, []) : null;
         const built = L.compileLayout(d, 'side', '', rows);
@@ -1212,6 +1270,8 @@ window.App = Object.assign(window.App || {}, {
                 ? prevT.deviceBgOn
                 : (String((prevT.device && prevT.device.variant) || '') === 'stack'
                     || String((prevT.device && prevT.device.variant) || '') === 'side'),
+            // 卡片背景二选一也是这台卡片的观感：换版式不该把人从「底纸」弹回「照片虚化」
+            deviceBgMode: typeof prevT.deviceBgMode === 'string' ? prevT.deviceBgMode : '',
             framing
         } : null;
         // 套用机型是「换整张卡片」，不是换边框：临时告诉 mergePreset 不要沿用
@@ -1299,6 +1359,7 @@ window.App = Object.assign(window.App || {}, {
             delete t.deviceBgBlurV;
         }
         if (typeof carried.deviceBgOn === 'boolean') t.deviceBgOn = carried.deviceBgOn;
+        if (carried.deviceBgMode === 'paper' || carried.deviceBgMode === 'blur') t.deviceBgMode = carried.deviceBgMode;
         const f = carried.framing;
         if (f) {
             const l = this._devicePhotoLayer();
@@ -1394,6 +1455,7 @@ window.App = Object.assign(window.App || {}, {
         if (!t) return false;
         t.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
         t.canvasColor = '';
+        t.deviceBgMode = 'blur';   // 新套用机型默认走「照片虚化」；resetDevicePaper 随后会改成 paper
         // AI 图层管线的底色兜底：首层纸若被别的逻辑摘掉，也还是米色，不是白底/虚化
         const layers = t.layers || t.aiLayers || [];
         const base = Array.isArray(layers) ? layers.find((l) => l && l.type === 'rect'
@@ -1801,7 +1863,13 @@ window.App = Object.assign(window.App || {}, {
             if (!spec) spec = tail[0];
             if (!date) date = tail[1];
         }
-        return { spec, date, lens };
+        // 新编译模板里的品牌 / 型号抬头和老的经典标题层，给「相机参数」里的手填品牌/型号用。
+        // 经典模板没有 row/bind，标题 = 去掉参数/日期/镜头后的第一层文字。
+        const brand = texts.find((l) => l && l.row === 'brand') || null;
+        const model = texts.find((l) => l && l.row === 'model') || null;
+        const title = texts.find((l) => l && l.type === 'text' && !l.row && !l.bind
+            && l !== spec && l !== date && l !== lens) || null;
+        return { spec, date, lens, brand, model, title };
     },
 
     _exifYearMonth(v) {
@@ -1819,20 +1887,117 @@ window.App = Object.assign(window.App || {}, {
         if (!t || (t.templateTag !== '机型' && !t.device)) return;
         const hit = this._exifCardLayers();
         if (!hit) return;
-        const ex = (this.image && this.image.exif) || {};
+        // 与普通水印（engine-styles buildState）同一口径：手填的「相机参数」优先，
+        // 未填的才回落到照片自动识别的 EXIF。以前这里只看 image.exif，
+        // 手改 ISO/光圈/焦距后机型卡上的参数行纹丝不动。
+        const auto = (this.image && this.image.exif) || {};
+        const man = (t.manualExif && typeof t.manualExif === 'object') ? t.manualExif : {};
+        const pick = (mk, ak) => {
+            const mv = man[mk] == null ? '' : String(man[mk]).trim();
+            if (mv) return mv;
+            return auto[ak] == null ? '' : String(auto[ak]).trim();
+        };
+        const ex = {
+            focal: pick('focal', 'focal'),
+            aperture: pick('aperture', 'aperture'),
+            iso: pick('iso', 'iso'),
+            shutter: pick('shutter', 'shutter'),
+            lens: auto.lens == null ? '' : String(auto.lens).trim(),
+            dateTime: auto.dateTime
+        };
+        // 等效焦距换算（cbFocalEq → t.focalEq）：与普通水印同一口径，只认 0xA405；
+        // 手填焦距按原图比例换算。显示焦距的版式（上下拼 / 左右拼）才会用到 ex.focal。
+        if ((t.focalEq || 0) === 1 && ex.focal && window.FocalEq) {
+            const f35 = Number(auto.focal35) || 0;
+            if (f35 > 0) {
+                const eq = window.FocalEq.equivalentFor(ex.focal, auto.focal, f35);
+                const conv = window.FocalEq.format(ex.focal, eq);
+                if (conv && conv !== ex.focal) ex.focal = conv;
+            }
+        }
         const { spec, date, lens } = hit;
+        // 品牌 / 型号 / 标题：只有手填了「相机参数」里的品牌/型号才改（并记下原值）；
+        // 清空后恢复原值。没手填过时完全不动，避免把左右拼自定义的型号行改回机型默认。
+        const mBrand = man.brand == null ? '' : String(man.brand).trim();
+        const mModel = man.model == null ? '' : String(man.model).trim();
+        if (hit.brand || hit.model || hit.title) {
+            const base = _exifMetaBase.get(t);
+            if (mBrand || mModel) {
+                if (!base) {
+                    _exifMetaBase.set(t, {
+                        brand: hit.brand ? { text: hit.brand.text, visible: hit.brand.visible } : null,
+                        model: hit.model ? { text: hit.model.text, visible: hit.model.visible } : null,
+                        title: hit.title ? { text: hit.title.text, visible: hit.title.visible } : null
+                    });
+                }
+                const b0 = base && base.brand ? base.brand.text : '';
+                const m0 = base && base.model ? base.model.text : '';
+                let defBrand = String(b0 || '').trim();
+                let defModel = String(m0 || '').trim();
+                if (!defBrand || !defModel) {
+                    const dev = this._deviceAll
+                        ? this._deviceAll().find((x) => x && x.id === String((t.device && t.device.id) || '')) : null;
+                    const strip = (v) => String(v || '').replace(/^机型卡片\s*·\s*/, '').replace(/\s*·\s*(上下拼|左右拼)\s*$/, '').trim();
+                    const full = strip((dev && dev.name) || t.templateName || '');
+                    const dm = full.match(/^(\S+)\s+(.+)$/);
+                    if (!defBrand) defBrand = String((dev && dev.brand) || '').trim() || (dm ? dm[1] : '');
+                    if (!defModel) {
+                        defModel = String((dev && dev.model) || '').trim()
+                            || (dm ? dm[2] : (defBrand && full.indexOf(defBrand) === 0 ? full.slice(defBrand.length).trim() : full));
+                    }
+                }
+                if (hit.brand) {
+                    const bt = mBrand || defBrand || String(hit.brand.text || '').trim();
+                    hit.brand.text = bt;
+                    hit.brand.visible = bt ? 1 : 0;
+                }
+                if (hit.model) {
+                    const mt = mModel || defModel || String(hit.model.text || '').trim();
+                    hit.model.text = mt;
+                    hit.model.visible = mt ? 1 : 0;
+                }
+                if (hit.title) {
+                    const tt = [mBrand || defBrand, mModel || defModel].filter(Boolean).join(' ');
+                    hit.title.text = tt;
+                    hit.title.visible = tt ? 1 : 0;
+                }
+            } else if (base || o.restoreMeta) {
+                if (base) {
+                    for (const k of ['brand', 'model', 'title']) {
+                        const lay = hit[k], rec = base[k];
+                        if (lay && rec) { lay.text = rec.text; lay.visible = rec.visible; }
+                    }
+                    _exifMetaBase.delete(t);
+                } else if (o.restoreMeta) {
+                    const dev = this._deviceAll
+                        ? this._deviceAll().find((x) => x && x.id === String((t.device && t.device.id) || '')) : null;
+                    const strip = (v) => String(v || '').replace(/^机型卡片\s*·\s*/, '').replace(/\s*·\s*(上下拼|左右拼)\s*$/, '').trim();
+                    const full = strip((dev && dev.name) || t.templateName || '');
+                    const dm = full.match(/^(\S+)\s+(.+)$/);
+                    const defBrand = String((dev && dev.brand) || '').trim() || (dm ? dm[1] : '');
+                    const defModel = String((dev && dev.model) || '').trim()
+                        || (dm ? dm[2] : (defBrand && full.indexOf(defBrand) === 0 ? full.slice(defBrand.length).trim() : full));
+                    if (hit.brand && defBrand) { hit.brand.text = defBrand; hit.brand.visible = 1; }
+                    if (hit.model && defModel) { hit.model.text = defModel; hit.model.visible = 1; }
+                    if (hit.title) {
+                        const tt = [mBrand || defBrand, mModel || defModel].filter(Boolean).join(' ');
+                        if (tt) { hit.title.text = tt; hit.title.visible = 1; }
+                    }
+                }
+            }
+        }
         if (spec) {
             // 镜头行是单独一层（左右拼）；这边的曝光行在带 focal 的版式里把焦距排到最前，
             // 跟参考版式「19mm f/11 2.5s ISO 100」的读法一致。
             const parts = (spec.focal ? [ex.focal] : []).concat([ex.aperture, ex.shutter, ex.iso])
-                .map((v) => String(v == null ? '' : v).trim()).filter(Boolean);
+                .filter(Boolean);
             const line = parts.join(' · ');
             // AiLayers 不读 visible，空字符串才是真正的「不画」；visible 留给面板/旧引擎表达状态。
             spec.text = line || String(spec.placeholder || '').trim();
             spec.visible = spec.text ? 1 : 0;
         }
         if (lens) {
-            const line = String(ex.lens || '').trim();
+            const line = ex.lens;
             lens.text = line;
             lens.visible = line ? 1 : 0;
         }
@@ -2021,7 +2186,6 @@ window.App = Object.assign(window.App || {}, {
     _normalizeDeviceBgFit() {
         const t = this.template || {};
         const layers = t.layers || t.aiLayers || [];
-        const L = window.QfsDeviceLayouts;
         let changed = false;
         for (const l of layers) {
             if (!l || l.type !== 'photo') continue;
@@ -2090,10 +2254,112 @@ window.App = Object.assign(window.App || {}, {
         return t.deviceBgOn === true;
     },
 
+    /* ══ 右栏「机型」面板：新分组的显隐与卡片背景二选一 ══ */
+
+    // 卡片背景当前模式：'blur' 照片虚化 / 'paper' 底纸。
+    // 显式记在模板根上（换版式/切图回来不会跳），但底纸真的生效时以底纸为准，
+    // 免得旧工程写着 blur、画面却是米色纸，分段控件在骗人。
+    _deviceBgMode() {
+        const t = this.template || {};
+        const explicit = String(t.deviceBgMode || '');
+        if (explicit === 'blur' && this._deviceCanvasPaperActive()) return 'paper';
+        if (explicit === 'paper' || explicit === 'blur') return explicit;
+        return this._deviceCanvasPaperActive() ? 'paper' : 'blur';
+    },
+
+    // 五个新分组的显隐收口：头卡常驻，文案只在拼图版式，取景由 syncDeviceFocus 管，
+    // 卡片背景与底部维护随机型卡出现。不放在各自组件里，避免撤销/切图时各刷一半。
+    syncDeviceSections() {
+        const on = !!(this._isDeviceTemplate && this._isDeviceTemplate());
+        const layout = this._deviceLayout || '';
+        const rowsOn = on && (layout === 'stack' || layout === 'side');
+        const rows = this.$('grpDeviceRows');
+        if (rows) rows.hidden = !rowsOn;
+        const all = this.$('btnDeviceRowsAll');
+        if (all) all.hidden = !rowsOn;
+        const bg = this.$('grpDeviceBg');
+        if (bg) bg.hidden = !on;
+        const foot = this.$('devFoot');
+        if (foot) foot.hidden = !on;
+        this.syncDeviceBgSeg();
+        // 通用「空组收起」(app.js syncEmptyGroups) 是 inline display:none 记账的，
+        // 只改 hidden 属性不会让它自动恢复。这里按新状态重新验收一次：
+        // 套上机型后头卡/文案/卡片背景有了内容，该露就露；离开机型仍是空组就继续收着。
+        if (this.syncEmptyGroups) this.syncEmptyGroups();
+    },
+
+    // 二选一分段 + 两栏内容。选「底纸」才展开底色 / 色板 / 纸面，
+    // 低频控件不再一进面板就占满屏。
+    syncDeviceBgSeg() {
+        const on = !!(this._isDeviceTemplate && this._isDeviceTemplate());
+        const mode = on ? this._deviceBgMode() : 'blur';
+        const seg = this.$('deviceBgModeSeg');
+        if (seg) {
+            seg.hidden = !on;
+            for (const pair of [['dbgBlur', 'blur'], ['dbgPaper', 'paper']]) {
+                const b = this.$(pair[0]);
+                if (!b) continue;
+                const hit = mode === pair[1];
+                b.classList.toggle('on', hit);
+                b.setAttribute('aria-pressed', hit ? 'true' : 'false');
+            }
+        }
+        const blurPane = this.$('deviceBgBlurPane');
+        if (blurPane) blurPane.hidden = !(on && mode === 'blur');
+        const paperPane = this.$('grpCanvasBg');
+        if (paperPane) paperPane.hidden = !(on && mode === 'paper');
+        const reset = this.$('btnCanvasBgReset');
+        if (reset) reset.hidden = !(on && mode === 'paper' && this._deviceCanvasPaperActive());
+    },
+
+    setDeviceBgMode(mode) {
+        const t = this.template;
+        if (!t || !this._isDeviceTemplate()) return;
+        const want = mode === 'paper' ? 'paper' : 'blur';
+        t.deviceBgMode = want;
+        if (want === 'paper') {
+            // 底纸接管时虚化底必须让位，否则两层叠着谁也看不清
+            t.deviceBgOn = false;
+        } else {
+            const S = window.QfsDeviceSchema;
+            if (S && typeof S.migrateDeviceBgBlur === 'function') S.migrateDeviceBgBlur(t);
+            if (this._deviceCanvasPaperActive()) this._resetDeviceCanvasPaper();
+            t.deviceBgOn = true;
+        }
+        this.syncDeviceBgBlur();
+        this.syncDeviceBgSeg();
+        if (this.scheduleRender) this.scheduleRender(true);
+        if (this.saveCurrentTemplate) this.saveCurrentTemplate();
+        if (this.setStatus) this.setStatus(want === 'paper' ? '卡片背景：底纸' : '卡片背景：照片虚化');
+    },
+
+    // 回到机型自带米色纸：清掉纸纹 / 底图 / 自定义底色，留在底纸模式
+    resetDevicePaper() {
+        const t = this.template;
+        if (!t || !this._isDeviceTemplate()) return;
+        this._resetDeviceCanvasBase();
+        t.deviceBgMode = 'paper';
+        t.deviceBgOn = false;
+        this.syncDeviceBgBlur();
+        this.syncDeviceBgSeg();
+        if (this.scheduleRender) this.scheduleRender(true);
+        if (this.saveCurrentTemplate) this.saveCurrentTemplate();
+        if (this.setStatus) this.setStatus('卡片背景已恢复机型默认米色纸');
+    },
+
+    // 文案「全开」：五行一次打开，重编译当前版式（顺序由编译器定）
+    setDeviceRowsAll() {
+        const L = window.QfsDeviceLayouts;
+        if (!this._deviceApplied || !L || !Array.isArray(L.ROW_KEYS)) return;
+        if (this._deviceLayout !== 'stack' && this._deviceLayout !== 'side') return;
+        this._deviceRows = L.ROW_KEYS.slice();
+        this._deviceRowsChosen = true;
+        this.applyDevice(this._deviceApplied, this._deviceLayout, { force: true });
+    },
+
     syncDeviceBgBlur() {
         const row = this.$('rowDeviceBgBlur');
         if (!row) return;
-        const t = this.template || {};
         const onDev = !!(this._isDeviceTemplate && this._isDeviceTemplate());
         const paperOn = onDev && this._deviceCanvasPaperActive();
         const active = onDev && this._deviceBgOn() && !paperOn;
@@ -2102,7 +2368,12 @@ window.App = Object.assign(window.App || {}, {
         const tgl = this.$('btnDeviceBgBlurToggle');
         if (tgl) {
             tgl.hidden = !onDev;
-            tgl.textContent = active ? '已开启' : '已关闭';
+            // 开关只有 32px 宽：文字只能写进给读屏用的隐藏 span，不能直接覆盖按钮 textContent
+            const text = active ? '已开启' : '已关闭';
+            const lbl = tgl.querySelector ? tgl.querySelector('.dev-switch-label') : null;
+            if (lbl) lbl.textContent = text;
+            else tgl.textContent = text;   // 纯函数回归环境的 stub 没有 span，退回纯文本
+            if (tgl.setAttribute) tgl.setAttribute('aria-label', text);
             if (tgl.setAttribute) tgl.setAttribute('aria-pressed', active ? 'true' : 'false');
             if (tgl.classList) tgl.classList.toggle('is-on', active);
             if (tgl.title !== undefined) {
@@ -2137,7 +2408,10 @@ window.App = Object.assign(window.App || {}, {
             if (this._deviceCanvasPaperActive()) this._resetDeviceCanvasPaper();
         }
         t.deviceBgOn = want;
+        // 开关与「卡片背景」分段是同一件事的两个入口，别让一个亮着另一个还停在旧模式
+        t.deviceBgMode = want ? 'blur' : 'paper';
         this.syncDeviceBgBlur();
+        this.syncDeviceBgSeg();
         if (this.scheduleRender) this.scheduleRender(true);
         if (this.saveCurrentTemplate) this.saveCurrentTemplate();
         if (this.setStatus) this.setStatus(want ? '已开启背景模糊' : '已关闭背景模糊');
@@ -2158,6 +2432,8 @@ window.App = Object.assign(window.App || {}, {
         if (S && typeof S.migrateDeviceBgBlur === 'function') S.migrateDeviceBgBlur(t);
         if (this._deviceCanvasPaperActive()) this._resetDeviceCanvasPaper();
         t.deviceBgOn = true;
+        t.deviceBgMode = 'blur';
+        if (this.syncDeviceBgSeg) this.syncDeviceBgSeg();
         // 经 schema 写入：会先给旧刻度模板补上迁移标记，避免新值被当成旧值再换算一次
         if (S && typeof S.setDeviceBgBlur === 'function') S.setDeviceBgBlur(this.template, n);
         else {

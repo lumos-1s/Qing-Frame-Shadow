@@ -2,12 +2,20 @@
  "templateName": "SONY A7S II",
  "templateTag": "机型",
  "canvasRatio": "2:3",
+ "color": "black",
+ "group": "sony-a7s2",
+ "body": "sony-a7s2",
  "aliases": [
   "ILCE-7SM2",
   "A7S II",
   "A7S2",
   "ILCE7SM2",
-  "A7SM2"
+  "A7SM2",
+  "A7SII",
+  "SONY A7S II",
+  "SONY A7SII",
+  "A7S_2",
+  "SONY A7S_2"
  ],
  "layers": [
   {
@@ -21,7 +29,7 @@
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.2125,
+   "y": 0.2,
    "text": "SONY A7S II",
    "size": 0.019,
    "color": "#202523",
@@ -33,46 +41,46 @@
   },
   {
    "type": "line",
-   "x1": 0.24,
-   "y1": 0.2405,
-   "x2": 0.76,
-   "y2": 0.2405,
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
    "color": "#D6D0C2",
    "width": 1
   },
   {
-   "type": "image",
-   "src": "assets/devices/sony-a7s2.png",
-   "x": 0.1354,
-   "y": 0.3725,
-   "w": 0.7292,
-   "h": 0.3404
-  },
-  {
    "type": "photo",
-   "x": 0.228,
-   "y": 0.5204,
-   "w": 0.324,
-   "h": 0.1599,
+   "x": 0.1964,
+   "y": 0.4718,
+   "w": 0.368,
+   "h": 0.1681,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.228,
-   "y": 0.5204,
-   "w": 0.324,
-   "h": 0.1599,
+   "x": 0.1964,
+   "y": 0.4718,
+   "w": 0.368,
+   "h": 0.1681,
    "radius": 0.002,
    "fill": "#000000",
-   "fillOpacity": 0.05
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/sony-a7s2.png",
+   "x": 0.1,
+   "y": 0.3168,
+   "w": 0.8,
+   "h": 0.3544
   },
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.7745,
-   "text": "f/4.5 · 1/160 s · ISO 100",
-   "size": 0.014,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
    "color": "#4A524C",
    "align": "center",
    "weight": 500,
@@ -84,21 +92,20 @@
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.8025,
-   "text": "2026.12",
-   "size": 0.012,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
    "color": "#8C9289",
    "align": "center",
    "weight": 400,
-   "letterSpacing": 0.08,
+   "letterSpacing": 0.02,
    "maxW": 0.6,
    "maxLines": 1,
-   "bind": "exif.date"
+   "bind": "exif.date",
+   "place": "杭州"
   }
  ],
  "brand": "SONY",
  "model": "A7S II",
- "color": "black",
- "group": "sony-a7s2",
  "category": "全画幅"
 }

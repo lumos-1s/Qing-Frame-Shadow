@@ -1,0 +1,110 @@
+{
+ "templateName": "DJI OSMO POCKET 3",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.135,
+   "text": "DJI OSMO POCKET 3",
+   "size": 0.022,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.86,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.163,
+   "x2": 0.78,
+   "y2": 0.163,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.338,
+   "y": 0.4402,
+   "w": 0.3117,
+   "h": 0.1211,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.338,
+   "y": 0.4402,
+   "w": 0.3117,
+   "h": 0.1211,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.12
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/dji-osmo-pocket-3.png",
+   "x": 0.32,
+   "y": 0.18,
+   "w": 0.36,
+   "h": 0.6353
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.862,
+   "text": "f/1.7 · 1/120 s · ISO 100",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.89,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.08,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ],
+ "color": "black",
+ "group": "dji-osmo-pocket-3",
+ "aliases": [
+  "Osmo Pocket 3",
+  "OsmoPocket3",
+  "DJI Osmo Pocket 3",
+  "DJI OsmoPocket3",
+  "OP3",
+  "Pocket 3",
+  "Pocket3",
+  "大疆 Pocket 3",
+  "大疆Pocket3",
+  "灵眸口袋云台3"
+ ],
+ "brand": "DJI",
+ "model": "OSMO POCKET 3",
+ "category": "Vlog"
+}

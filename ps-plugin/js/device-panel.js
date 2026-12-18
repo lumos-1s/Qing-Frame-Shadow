@@ -1,0 +1,639 @@
+'use strict';
+/* PS 插件的「机型卡片」面板。
+ *
+ * 数据来自构建期生成的 window.QF_DEVICES（桌面机型库 + 预编译版式），
+ * 版式重编译与 EXIF 匹配复用 src/shared 的同一套纯函数，保证和桌面/手机端一致。
+ * 这里只负责：选机型 / 切版式 / 挑文案行 / 调纸色与背景模糊，然后把整张卡片
+ * 交给 main.js 已有的「预览 → 渲染 → 写回 PS」链路。
+ */
+(function () {
+    const STATE_KEY = 'qfs_ps_device_v1';
+    const ROW_LABEL = { brand: '品牌', model: '型号', lens: '镜头', spec: '参数', date: '日期' };
+
+    const list = () => (Array.isArray(window.QF_DEVICES) ? window.QF_DEVICES : []);
+    const L = () => window.QfsDeviceLayouts;
+    const S = () => window.QfsDeviceSchema;
+
+    let host = null;
+    let tpl = null;
+    let activeId = '';
+    let layout = 'stack';
+    let stackStyle = 'split';
+    let rowsChosen = null;      // null = 按版式默认；数组 = 用户挑过的行
+    let brand = '全部';
+    let query = '';
+    let onChange = null;
+    let onMessage = null;
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[c]));
+    }
+    function clone(o) { return JSON.parse(JSON.stringify(o)); }
+    function isDevice(t) { return !!(t && (t.device || String(t.templateTag || '') === '机型') && (t.layers || t.aiLayers)); }
+    function deviceById(id) { return list().find((d) => d && d.id === id) || null; }
+    function nameOf(d) {
+        return String((d && (d.name || d.templateName)) || '').replace(/^机型卡片\s*·\s*/, '').trim();
+    }
+    function layoutOf(t) {
+        const v = String((t && t.device && t.device.variant) || '');
+        return v === 'stack' || v === 'side' ? v : 'classic';
+    }
+    function stackStyleOf(t) {
+        return String((t && t.device && t.device.stackStyle) || '') === 'aside' ? 'aside' : 'split';
+    }
+    function defaultRows(which, style) {
+        const Lb = L();
+        const key = which === 'side' ? 'side' : ('stack:' + (style === 'aside' ? 'aside' : 'split'));
+        const dflt = Lb && Lb.DEFAULT_ROWS && Lb.DEFAULT_ROWS[key];
+        return Array.isArray(dflt) ? dflt.slice() : [];
+    }
+    function rowsOf(t, which, style) {
+        const Lb = L();
+        const dflt = defaultRows(which, style);
+        const saved = t && t.device && Array.isArray(t.device.rows) ? t.device.rows : null;
+        if (Lb && typeof Lb.rowKeysFor === 'function') return Lb.rowKeysFor(saved == null ? dflt : saved, dflt);
+        return saved == null ? dflt : saved.slice();
+    }
+    function layersOf(t) {
+        const l = t && (t.layers || t.aiLayers);
+        return Array.isArray(l) ? l : [];
+    }
+    function photoLayersOf(t) {
+        const A = window.AiLayers;
+        let idxs = null;
+        if (A && typeof A.findPhotoIndexes === 'function') idxs = A.findPhotoIndexes(layersOf(t));
+        if (!idxs || !idxs.length) {
+            const pi = A && typeof A.findPhotoIndex === 'function' ? A.findPhotoIndex(layersOf(t)) : -1;
+            idxs = pi >= 0 ? [pi] : [];
+        }
+        const out = [];
+        for (const i of idxs) {
+            const layer = layersOf(t)[i];
+            if (layer && String(layer.role || '').toLowerCase() !== 'bg') out.push(layer);
+        }
+        return out;
+    }
+    function bgPhotoOf(t) {
+        return layersOf(t).find((l) => l && l.type === 'photo'
+            && String(l.role || '').toLowerCase() === 'bg') || null;
+    }
+    function fullBleed(l) {
+        return !!l && Number(l.x) <= 0.0001 && Number(l.y) <= 0.0001
+            && Number(l.w) >= 0.9999 && Number(l.h) >= 0.9999;
+    }
+    function layerBox(l) {
+        if (!l) return null;
+        if (l.type === 'line') {
+            const a = Number(l.y1), b = Number(l.y2);
+            if (!isFinite(a) || !isFinite(b)) return null;
+            return { top: Math.min(a, b), bottom: Math.max(a, b) };
+        }
+        if (l.type === 'text') {
+            const y = Number(l.y), s = Number(l.size) || 0.014;
+            if (!isFinite(y)) return null;
+            return { top: y - s * 0.95, bottom: y + s * 0.25 };
+        }
+        const y = Number(l.y), h = Number(l.h);
+        if (!isFinite(y) || !isFinite(h)) return null;
+        return { top: y, bottom: y + h };
+    }
+    // 经典版：除铺满的纸底外，整块内容垂直居中。只位移、不缩放，重复调用不漂移。
+    function centerCard(t) {
+        const ls = layersOf(t);
+        let top = Infinity, bottom = -Infinity;
+        for (const l of ls) {
+            if (fullBleed(l) || String(l && l.role || '').toLowerCase() === 'bg') continue;
+            const b = layerBox(l);
+            if (!b) continue;
+            top = Math.min(top, b.top);
+            bottom = Math.max(bottom, b.bottom);
+        }
+        if (!isFinite(top) || !isFinite(bottom)) return false;
+        const d = (1 - bottom - top) / 2;
+        if (!isFinite(d) || Math.abs(d) < 0.0005) return false;
+        const r4 = (v) => Math.round((Number(v) + d) * 10000) / 10000;
+        for (const l of ls) {
+            if (fullBleed(l) || String(l && l.role || '').toLowerCase() === 'bg') continue;
+            if (l.type === 'line') {
+                if (typeof l.y1 === 'number') l.y1 = r4(l.y1);
+                if (typeof l.y2 === 'number') l.y2 = r4(l.y2);
+            } else if (typeof l.y === 'number') l.y = r4(l.y);
+        }
+        return true;
+    }
+
+    const ymOf = (v) => {
+        const m = String(v || '').trim().match(/^(\d{4})[:\-./](\d{1,2})/);
+        return m ? m[1] + '.' + String(m[2]).padStart(2, '0') : '';
+    };
+    const metaDefault = (layer, fallback) => {
+        if (layer) {
+            const s = String(layer.text || '').trim();
+            if (s) return s;
+        }
+        return String(fallback || '').trim();
+    };
+
+    // 参数/日期/镜头行接照片的真实 EXIF；经典模板没写 placeholder 时，第一次填入前
+    // 先把自带文案存成 placeholder，之后空 EXIF 才不会把上一次的型号当占位文案。
+    // 逻辑对齐桌面端 app-device-panel._applyExifToCard。
+    function fillExif(t, im) {
+        if (!isDevice(t)) return false;
+        const ls = layersOf(t);
+        const texts = ls.filter((l) => l && l.type === 'text');
+        let spec = texts.find((l) => l.bind === 'exif.spec') || null;
+        let date = texts.find((l) => l.bind === 'exif.date') || null;
+        const lens = texts.find((l) => l.bind === 'exif.lens') || null;
+        // 带 row 标记的是编译器出的模板：行是用户挑的，少一行是「不要这一行」，不能按位置回填。
+        const tagged = texts.some((l) => l.row);
+        if (!tagged && (!spec || !date) && texts.length >= 3) {
+            const tail = texts.slice(1).slice(-2);
+            if (!spec) spec = tail[0];
+            if (!date) date = tail[1];
+        }
+        const brandLayer = texts.find((l) => l && l.row === 'brand') || null;
+        const modelLayer = texts.find((l) => l && l.row === 'model') || null;
+        const titleLayer = texts.find((l) => l && !l.row && !l.bind
+            && l !== spec && l !== date && l !== lens) || null;
+
+        const ex = (im && im.exif && typeof im.exif === 'object') ? im.exif : {};
+        const keepPlaceholder = (l) => {
+            if (l && !('placeholder' in l)) l.placeholder = String(l.text || '').trim();
+            return String((l && l.placeholder) || '').trim();
+        };
+
+        // 品牌 / 型号抬头：只有手填了 EXIF 品牌/型号才盖掉机型库默认值，清空后恢复。
+        // 自动识别出来的相机型号不改卡片抬头（卡片印的是用户选的那台机型）。
+        const dev = deviceById(t.device && t.device.id);
+        const man = (t.manualExif && typeof t.manualExif === 'object') ? t.manualExif : {};
+        const manualKeys = Array.isArray(t.__qfManualExifKeys) ? t.__qfManualExifKeys : [];
+        const mBrand = manualKeys.indexOf('brand') >= 0 ? String(man.brand || '').trim() : '';
+        const mModel = manualKeys.indexOf('model') >= 0 ? String(man.model || '').trim() : '';
+        if (brandLayer || modelLayer || titleLayer) {
+            const targets = [['brand', brandLayer], ['model', modelLayer], ['title', titleLayer]]
+                .filter(([, l]) => l);
+            let base = t.__qfDeviceMetaBase;
+            if (!base) {
+                base = {};
+                targets.forEach(([k, l]) => { base[k] = { text: l.text, visible: l.visible }; });
+            }
+            if (mBrand || mModel) {
+                if (!t.__qfDeviceMetaBase) t.__qfDeviceMetaBase = base;
+                const defBrand = String((dev && dev.brand) || '').trim()
+                    || metaDefault(brandLayer, base.brand && base.brand.text);
+                const defModel = String((dev && dev.model) || '').trim()
+                    || metaDefault(modelLayer, base.model && base.model.text)
+                    || String((dev && dev.name) || '').replace(/^机型卡片\s*·\s*/, '').trim();
+                if (brandLayer) {
+                    brandLayer.text = mBrand || defBrand || String(brandLayer.text || '').trim();
+                    brandLayer.visible = brandLayer.text ? 1 : 0;
+                }
+                if (modelLayer) {
+                    modelLayer.text = mModel || defModel || String(modelLayer.text || '').trim();
+                    modelLayer.visible = modelLayer.text ? 1 : 0;
+                }
+                if (titleLayer) {
+                    const full = [mBrand || defBrand, mModel || defModel].filter(Boolean).join(' ');
+                    titleLayer.text = full || metaDefault(titleLayer, base.title && base.title.text);
+                    titleLayer.visible = titleLayer.text ? 1 : 0;
+                }
+            } else if (t.__qfDeviceMetaBase) {
+                targets.forEach(([k, l]) => {
+                    const rec = base[k];
+                    if (rec) { l.text = rec.text; l.visible = rec.visible; }
+                });
+                delete t.__qfDeviceMetaBase;
+            } else if (modelLayer) {
+                // 编译版上下拼·左机右文 / 左右拼把型号单独拆成一层，跟着机型库走。
+                const mt = String((dev && (dev.model || dev.name)) || '').trim();
+                if (mt) { modelLayer.text = mt; modelLayer.visible = 1; }
+            }
+        }
+
+        if (spec) {
+            const dflt = keepPlaceholder(spec);
+            let focal = String(ex.focal || '').trim();
+            // 等效焦距换算（与普通水印同一口径：只认 0xA405）
+            if ((t.focalEq || 0) === 1 && focal && window.FocalEq) {
+                const f35 = Number(ex.focal35) || 0;
+                if (f35 > 0) {
+                    const eq = window.FocalEq.equivalentFor(focal, ex.focal, f35);
+                    const conv = window.FocalEq.format(focal, eq);
+                    if (conv && conv !== focal) focal = conv;
+                }
+            }
+            // 带 focal 的版式（上下拼/左右拼）把焦距排最前；经典版没有 focal 标记，不印焦距。
+            const parts = (spec.focal ? [focal] : [])
+                .concat([ex.aperture, ex.shutter, ex.iso])
+                .map((v) => String(v == null ? '' : v).trim()).filter(Boolean);
+            const line = parts.join(' · ');
+            spec.text = line || dflt;
+            spec.visible = spec.text ? 1 : 0;
+        }
+        if (lens) {
+            const line = String(ex.lens || '').trim();
+            lens.text = line;
+            lens.visible = line ? 1 : 0;
+        }
+        if (date) {
+            const dflt = keepPlaceholder(date);
+            let place = String(date.place || '').trim();
+            // 老模板没有 place 字段：从「2026.12 · 杭州」里把城市留下；字段存在（哪怕空）= 用户清过地点。
+            if (!place && !('place' in date)) {
+                const old = String(date.text || '').match(/·\s*(.+)$/);
+                if (old) {
+                    place = old[1].trim();
+                    if (place) date.place = place;
+                }
+            }
+            const ym = String(date.ym || '').trim() || ymOf(ex.dateTime);
+            const line = ym ? (place ? ym + ' · ' + place : ym)
+                : (date.placeCustom && place ? place : '');
+            date.text = line || dflt;
+            date.visible = date.text ? 1 : 0;
+        }
+        return true;
+    }
+
+    function fire(t, msg) {
+        if (onChange) onChange(t, msg || '');
+    }
+    function notice(msg) { if (onMessage) onMessage(msg); }
+
+    function saveState() {
+        try {
+            localStorage.setItem(STATE_KEY, JSON.stringify({
+                id: activeId, layout, style: stackStyle, rows: rowsChosen, brand
+            }));
+        } catch (_) { /* 隐私模式忽略 */ }
+    }
+    function loadState() {
+        try {
+            const s = JSON.parse(localStorage.getItem(STATE_KEY) || 'null') || {};
+            if (s.id) activeId = String(s.id);
+            if (s.layout === 'classic' || s.layout === 'stack' || s.layout === 'side') layout = s.layout;
+            if (s.style === 'aside' || s.style === 'split') stackStyle = s.style;
+            if (Array.isArray(s.rows)) rowsChosen = s.rows.slice();
+            if (s.brand) brand = String(s.brand);
+        } catch (_) { /* 坏数据按默认来 */ }
+    }
+
+    // 选机型 = 换整张卡片：经典 / 上下拼 / 左右拼三种版式现场编译。
+    // 同一台机器换版式时把纸色、背景模糊和取景带走；换机型才回到默认。
+    function applyDevice(id, wantLayout, opts) {
+        const o = opts || {};
+        const dev = deviceById(id);
+        if (!dev) return false;
+        const prev = tpl;
+        const same = !!(prev && prev.device && prev.device.id === id);
+        const w = wantLayout || (same ? layoutOf(prev) : (o.layout || layout || 'stack'));
+        const has = { classic: true, stack: !!dev.stackTemplate, side: !!dev.sideTemplate };
+        const nextLayout = (w !== 'classic' && has[w]) ? w : 'classic';
+        const useStack = nextLayout === 'stack';
+        const wantStyle = (o.style === 'aside' || o.style === 'split') ? o.style
+            : (same ? stackStyleOf(prev) : stackStyle);
+        const nextStyle = (useStack && wantStyle === 'aside' && dev.stackTemplateAside) ? 'aside' : 'split';
+        const chosen = (o.rows === true)
+            ? (rowsChosen || rowsOf(prev, nextLayout, nextStyle))
+            : (Array.isArray(o.rows) ? o.rows
+                : (same ? rowsOf(prev, nextLayout, nextStyle) : rowsChosen));
+        const nextRows = L() && typeof L().rowKeysFor === 'function'
+            ? L().rowKeysFor(chosen || defaultRows(nextLayout, nextStyle), defaultRows(nextLayout, nextStyle))
+            : (chosen || defaultRows(nextLayout, nextStyle));
+        let built = L() && typeof L().compileLayout === 'function'
+            ? L().compileLayout(dev, nextLayout, nextStyle, nextRows) : null;
+        if (!built) {
+            if (nextLayout === 'stack') built = nextStyle === 'aside' ? dev.stackTemplateAside : dev.stackTemplate;
+            else if (nextLayout === 'side') built = dev.sideTemplate;
+            else built = dev.template;
+        }
+        if (!built) return false;
+        const next = clone(built);
+        next.device = {
+            id, variant: nextLayout, stackStyle: useStack ? nextStyle : ''
+        };
+        if (nextLayout !== 'classic' && Array.isArray(nextRows) && nextRows.length) {
+            next.device.rows = nextRows.slice();
+        }
+        if (same) {
+            if (typeof prev.canvasColor === 'string') next.canvasColor = prev.canvasColor;
+            if (prev.canvasBg) next.canvasBg = clone(prev.canvasBg);
+            const Sb = S();
+            if (Sb && typeof Sb.migrateDeviceBgBlur === 'function') Sb.migrateDeviceBgBlur(prev);
+            if (typeof prev.deviceBgBlur === 'number') {
+                next.deviceBgBlur = prev.deviceBgBlur;
+                next.deviceBgBlurV = (Sb && Sb.DEVICE_BG_BLUR_VERSION) || 2;
+            }
+            next.deviceBgOn = typeof prev.deviceBgOn === 'boolean'
+                ? prev.deviceBgOn : (layoutOf(prev) !== 'classic');
+            const from = photoLayersOf(prev)[0], to = photoLayersOf(next)[0];
+            if (from && to) {
+                ['zoom', 'offsetX', 'offsetY', 'photoRot'].forEach((k) => {
+                    if (from[k] != null) to[k] = from[k]; else delete to[k];
+                });
+            }
+        } else {
+            next.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+            next.canvasColor = '';
+            next.deviceBgOn = nextLayout !== 'classic';
+        }
+        // 同卡片换版式/换机型时，EXIF 面板里手填的覆盖值跟着带走
+        if (prev && isDevice(prev)) {
+            if (prev.manualExif) next.manualExif = clone(prev.manualExif);
+            if (Array.isArray(prev.__qfManualExifKeys)) next.__qfManualExifKeys = prev.__qfManualExifKeys.slice();
+            if (Array.isArray(prev.__qfAutoExif)) next.__qfAutoExif = prev.__qfAutoExif.slice();
+            if (prev.__qfExifDocKey) next.__qfExifDocKey = prev.__qfExifDocKey;
+            if (prev.focalEq === 1) next.focalEq = 1;
+        }
+        // 同一张卡片换版式/调文案行时，用户挑的纸色跟着带走（纸色写在铺满底纸的 rect 里）
+        if (same) {
+            const prevBase = layersOf(prev).find((l) => l && l.type === 'rect' && fullBleed(l));
+            const nextBase = layersOf(next).find((l) => l && l.type === 'rect' && fullBleed(l));
+            if (prevBase && nextBase && typeof prevBase.fill === 'string' && prevBase.fill
+                && nextBase.fill !== prevBase.fill) {
+                nextBase.fill = prevBase.fill;
+            }
+        }
+        if (nextLayout === 'classic') centerCard(next);
+        const base = layersOf(next).find((l) => l && l.type === 'rect' && fullBleed(l));
+        next.aiBackground = (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
+        tpl = next;
+        activeId = id;
+        layout = nextLayout;
+        stackStyle = useStack ? nextStyle : stackStyle;
+        rowsChosen = nextLayout === 'classic' ? null : nextRows.slice();
+        const label = nameOf(dev);
+        const suffix = useStack ? (' · 上下拼' + (nextStyle === 'aside' ? ' · 左机右文' : ''))
+            : (nextLayout === 'side' ? ' · 左右拼' : '');
+        saveState();
+        render();
+        fire(next, '已套用机型：' + label + suffix);
+        return true;
+    }
+
+    function reset() {
+        if (!activeId) return false;
+        const dev = deviceById(activeId);
+        if (!dev) return false;
+        rowsChosen = null;
+        return applyDevice(activeId, layout, { style: stackStyle, rows: defaultRows(layout, stackStyle), force: true });
+    }
+
+    // 「取消机型」只清机型选择；当前预览回到哪份风格模板由 main 的页签备份决定
+    // （这里不再自己存一份风格模板，避免切页签后还拿出过期的旧模板）。
+    function clear() {
+        if (!tpl && !activeId) return false;
+        tpl = null;
+        activeId = '';
+        rowsChosen = null;
+        saveState();
+        render();
+        fire(null, '已取消机型卡片');
+        return true;
+    }
+
+    function matchExif() {
+        const ex = (window.App && window.App.image && window.App.image.exif) || {};
+        const Sb = S();
+        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') return null;
+        const hit = Sb.matchDeviceByExif(list(), ex);
+        if (!hit) { notice('照片 EXIF 没匹配到机型库，可在列表里手动选'); return null; }
+        if (hit.ambiguous) { notice('EXIF 匹配到多款机型，点一张卡片确认'); return hit; }
+        applyDevice(hit.id, undefined, { auto: true });
+        notice('已按照片 EXIF 匹配机型：' + hit.name);
+        return hit;
+    }
+
+    function setBgOn(on) {
+        if (!isDevice(tpl)) return;
+        tpl.deviceBgOn = !!on;
+        render();
+        fire(tpl);
+    }
+    function setBlur(v) {
+        if (!isDevice(tpl)) return;
+        const Sb = S();
+        if (Sb && typeof Sb.setDeviceBgBlur === 'function') Sb.setDeviceBgBlur(tpl, v);
+        else tpl.deviceBgBlur = Math.max(0, Math.min(100, Number(v) || 0));
+        fire(tpl);
+    }
+    function setPaper(v) {
+        if (!isDevice(tpl)) return;
+        const base = layersOf(tpl).find((l) => l && l.type === 'rect' && fullBleed(l));
+        if (base) base.fill = v;
+        tpl.aiBackground = v;
+        fire(tpl);
+    }
+    function setFocus(key, v) {
+        if (!isDevice(tpl)) return;
+        const pl = photoLayersOf(tpl)[0];
+        if (!pl) return;
+        pl[key] = v;
+        fire(tpl);
+    }
+    function rotatePhoto(i) {
+        if (!isDevice(tpl)) return;
+        const pl = photoLayersOf(tpl)[i | 0];
+        if (!pl) return;
+        const cur = Math.round((Number(pl.photoRot) || 0) / 90) * 90;
+        const next = ((cur + 90) % 360 + 360) % 360;
+        if (next) pl.photoRot = next; else delete pl.photoRot;
+        render();
+        fire(tpl);
+    }
+    function toggleRow(key) {
+        if (!isDevice(tpl)) return;
+        const now = rowsOf(tpl, layout, stackStyle);
+        const next = now.indexOf(key) >= 0 ? now.filter((k) => k !== key) : now.concat([key]);
+        const Lb = L();
+        rowsChosen = Lb && Lb.ROW_KEYS
+            ? Lb.ROW_KEYS.filter((k) => next.indexOf(k) >= 0) : next;
+        applyDevice(activeId, layout, { style: stackStyle, rows: rowsChosen, force: true });
+    }
+
+    function filterCards() {
+        if (!host) return;
+        const term = String(query || '').trim().toLowerCase();
+        let n = 0;
+        host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
+            const ok = (brand === '全部' || b.dataset.brand === brand)
+                && (!term || String(b.dataset.search || '').indexOf(term) >= 0);
+            b.hidden = !ok;
+            if (ok) n++;
+        });
+        const cnt = host.querySelector('#deviceCount');
+        if (cnt) cnt.textContent = n + ' 台';
+        host.querySelectorAll('[data-device-brand]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.deviceBrand === brand);
+        });
+    }
+
+    function render() {
+        if (!host) return;
+        // 只有面板手里真有一张机型模板时才显示「当前机型」控制区；
+        // 存档里记着上次选的 id 但还没套进 liveTemplate 时，先只列卡片。
+        const dev = (tpl && activeId && isDevice(tpl)) ? deviceById(activeId) : null;
+        const all = list();
+        const Sb = S(), Lb = L();
+        const blur = tpl && Sb && typeof Sb.deviceBgBlurOf === 'function'
+            ? Sb.deviceBgBlurOf(tpl) : 100;
+        const which = layoutOf(tpl);
+        const classic = which === 'classic';
+        const style = stackStyleOf(tpl);
+        const curRows = dev ? rowsOf(tpl, which, style) : [];
+        const photoList = isDevice(tpl) ? photoLayersOf(tpl) : [];
+        const base = layersOf(tpl).find((l) => l && l.type === 'rect' && fullBleed(l));
+        const paper = (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
+        let cur = '';
+        if (dev) {
+            const has = { classic: true, stack: !!dev.stackTemplate, side: !!dev.sideTemplate };
+            const chip = (on, dis, attr) => `class="chip${on ? ' active' : ''}"${dis ? ' disabled' : ''} ${attr}`;
+            const on = classic ? tpl.deviceBgOn === true : tpl.deviceBgOn !== false;
+            cur = `<div class="device-current">
+                <div class="device-current-head"><b>${esc(nameOf(dev))}</b>
+                    <button id="btnDeviceClear" type="button">取消机型</button></div>
+                <p class="device-label">版式</p>
+                <div class="device-chip-row">
+                    <button type="button" ${chip(which === 'classic', false, 'data-device-layout="classic"')}>经典</button>
+                    <button type="button" ${chip(which === 'stack', !has.stack, 'data-device-layout="stack"')}>上下拼</button>
+                    <button type="button" ${chip(which === 'side', !has.side, 'data-device-layout="side"')}>左右拼</button>
+                </div>
+                ${which === 'stack' ? `<p class="device-label">排版</p>
+                <div class="device-chip-row">
+                    <button type="button" ${chip(style === 'split', false, 'data-device-stack="split"')}>上下居中</button>
+                    <button type="button" ${chip(style === 'aside', !dev.stackTemplateAside, 'data-device-stack="aside"')}>左机右文</button>
+                </div>` : ''}
+                <p class="device-label">相机背景模糊</p>
+                <div class="device-chip-row"><button id="btnDeviceBgOn" type="button" class="chip${on ? ' active' : ''}" aria-pressed="${on ? 'true' : 'false'}">${on ? '已开启' : '已关闭'}</button></div>
+                <div class="ctl-row"><label>强度</label>
+                    <input id="deviceBgBlur" type="range" min="0" max="100" step="5" value="${blur}">
+                    <output id="outDeviceBgBlur">${blur}%</output></div>
+                <div class="ctl-row"><label>纸色</label><input id="devicePaper" type="color" value="${esc(paper)}"></div>
+                ${photoList.length ? `<p class="device-label">取景</p>
+                <div class="ctl-row"><label>缩放</label>
+                    <input id="deviceZoom" type="range" min="100" max="300" step="5" value="${Math.round((Number(photoList[0].zoom) || 1) * 100)}">
+                    <output id="outDeviceZoom">${Math.round((Number(photoList[0].zoom) || 1) * 100)}%</output></div>
+                <div class="ctl-row"><label>水平</label>
+                    <input id="deviceOffsetX" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetX) || 0) * 100)}">
+                    <output id="outDeviceOffsetX">${Math.round((Number(photoList[0].offsetX) || 0) * 100)}</output></div>
+                <div class="ctl-row"><label>垂直</label>
+                    <input id="deviceOffsetY" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetY) || 0) * 100)}">
+                    <output id="outDeviceOffsetY">${Math.round((Number(photoList[0].offsetY) || 0) * 100)}</output></div>` : ''}
+                ${photoList.length >= 2 ? `<p class="device-label">两侧照片旋转</p>
+                <div class="btn-row"><button type="button" data-device-spin="0">${which === 'side' ? '左' : '上'}栏 +90°</button>
+                    <button type="button" data-device-spin="1">${which === 'side' ? '右' : '下'}栏 +90°</button></div>` : ''}
+                ${which !== 'classic' ? `<p class="device-label">文案行</p>
+                <div class="device-chip-row">${(Lb && Lb.ROW_KEYS ? Lb.ROW_KEYS : []).map((k) =>
+                    `<button type="button" class="chip${curRows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${ROW_LABEL[k] || k}</button>`).join('')}</div>` : ''}
+                <p class="note">背景模糊与画布底纸二选一；纸色只改这张卡的底纸。</p>
+            </div>`;
+        }
+        const brands = ['全部'].concat(Array.from(new Set(all.map((d) => d.brand).filter(Boolean))));
+        const cards = all.map((d) => {
+            const name = nameOf(d);
+            const search = `${name} ${d.brand || ''} ${d.model || ''} ${d.category || ''}`.toLowerCase();
+            return `<button type="button" class="device-card${activeId === d.id ? ' active' : ''}"
+                data-device="${esc(d.id)}" data-brand="${esc(d.brand || '')}" data-search="${esc(search)}"
+                title="${esc(name)}">
+                <span class="device-thumb"><img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async"></span>
+                <span class="device-name">${esc(name)}</span>
+                <span class="device-meta">${esc([d.brand, d.category].filter(Boolean).join(' · '))}</span>
+            </button>`;
+        }).join('');
+        host.innerHTML = `${cur}
+            <div class="device-tools">
+                <input id="deviceQuery" type="search" placeholder="搜品牌或型号" autocomplete="off" value="${esc(query)}">
+                <button id="btnDeviceAuto" type="button">按 EXIF 识别</button>
+            </div>
+            <div class="device-brands">${brands.map((b) =>
+                `<button type="button" class="chip${brand === b ? ' active' : ''}" data-device-brand="${esc(b)}">${esc(b)}</button>`).join('')}</div>
+            <div class="style-head"><label>机型库</label><span id="deviceCount" class="count">${all.length} 台</span></div>
+            <div class="device-grid" id="deviceList">${cards}</div>`;
+        filterCards();
+        bind();
+    }
+
+    function bind() {
+        const q = host.querySelector('#deviceQuery');
+        if (q) q.addEventListener('input', () => { query = q.value; filterCards(); });
+        const auto = host.querySelector('#btnDeviceAuto');
+        if (auto) auto.addEventListener('click', () => matchExif());
+        const clearBtn = host.querySelector('#btnDeviceClear');
+        if (clearBtn) clearBtn.addEventListener('click', clear);
+        host.querySelectorAll('[data-device-brand]').forEach((b) => b.addEventListener('click', () => {
+            brand = b.dataset.deviceBrand;
+            saveState();
+            render();
+        }));
+        host.querySelectorAll('[data-device]').forEach((b) => b.addEventListener('click', () => {
+            applyDevice(b.dataset.device, undefined, {});
+        }));
+        host.querySelectorAll('[data-device-layout]').forEach((b) => b.addEventListener('click', () => {
+            applyDevice(activeId, b.dataset.deviceLayout, { style: stackStyle });
+        }));
+        host.querySelectorAll('[data-device-stack]').forEach((b) => b.addEventListener('click', () => {
+            applyDevice(activeId, 'stack', { style: b.dataset.deviceStack });
+        }));
+        host.querySelectorAll('[data-device-row]').forEach((b) => b.addEventListener('click', () => toggleRow(b.dataset.deviceRow)));
+        host.querySelectorAll('[data-device-spin]').forEach((b) => b.addEventListener('click', () => rotatePhoto(Number(b.dataset.deviceSpin))));
+        const bgOn = host.querySelector('#btnDeviceBgOn');
+        if (bgOn) bgOn.addEventListener('click', () => setBgOn(bgOn.getAttribute('aria-pressed') !== 'true'));
+        const blur = host.querySelector('#deviceBgBlur');
+        if (blur) blur.addEventListener('input', () => {
+            const out = host.querySelector('#outDeviceBgBlur');
+            if (out) out.textContent = blur.value + '%';
+            setBlur(Number(blur.value));
+        });
+        const paper = host.querySelector('#devicePaper');
+        if (paper) paper.addEventListener('change', () => setPaper(paper.value));
+        [['deviceZoom', 'outDeviceZoom', 'zoom', 100],
+            ['deviceOffsetX', 'outDeviceOffsetX', 'offsetX', 100],
+            ['deviceOffsetY', 'outDeviceOffsetY', 'offsetY', 100]].forEach(([id, outId, key, mul]) => {
+            const el = host.querySelector('#' + id);
+            if (!el) return;
+            el.addEventListener('input', () => {
+                const out = host.querySelector('#' + outId);
+                if (out) out.textContent = el.value + (key === 'zoom' ? '%' : '');
+                setFocus(key, Number(el.value) / mul);
+            });
+        });
+    }
+
+    function activate() {
+        if (!host) return;
+        host.hidden = false;
+        if (!tpl) {
+            // 首次进入机型页（或重新打开面板）：按上次存档恢复所选机型和版式。
+            if (activeId && deviceById(activeId)) {
+                if (applyDevice(activeId, layout, { style: stackStyle, rows: rowsChosen || true })) return;
+            }
+        } else if (isDevice(tpl)) {
+            // 从风格页切回来：把面板里保留的机型卡重新接回实时模板，并通知 main 刷新预览。
+            render();
+            fire(tpl, '已切回机型：' + nameOf(deviceById(activeId) || {}));
+            return;
+        }
+        render();
+    }
+    function deactivate() { if (host) host.hidden = true; }
+
+    window.QF_DevicePanel = {
+        init(el) { host = el; loadState(); render(); },
+        list,
+        isDevice,
+        fillExif,
+        current: () => tpl,
+        setTemplate(t) { tpl = t || null; if (t && isDevice(t)) activeId = String(t.device.id || activeId); render(); },
+        applyDevice,
+        matchExif,
+        reset,
+        clear,
+        activate,
+        deactivate,
+        render,
+        onChange(fn) { onChange = fn; },
+        onMessage(fn) { onMessage = fn; }
+    };
+})();

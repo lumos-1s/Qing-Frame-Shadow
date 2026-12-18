@@ -286,6 +286,55 @@ window.App = Object.assign(window.App || {}, {
         return out;
     },
 
+    // 照片框拖角缩放吸附：缩放绕中心等比进行，所以左右/上下边是对称外扩的。
+    // 分别试「边贴到参考线」需要的缩放系数，取最近的一条（画布三分/中线/边 + 其它框的边/中线），
+    // 命中后写回 _aiGuides 亮线并微调尺寸，保证宽高比不变（宽高同乘一个系数）。
+    frameResizeSnap(cx, cy, w, h, self, cw, ch) {
+        const out = { w, h, guides: [] };
+        if (!self || this._aiSnapOff) return out;
+        const rect = this.dom.canvas.getBoundingClientRect();
+        const k = (rect.width > 0) ? cw / rect.width : 1;
+        const tol = 8 * k;
+        const linesV = [], linesH = [];
+        [cw / 3, cw / 2, cw * 2 / 3].forEach(p => linesV.push({ pos: p, type: 'grid' }));
+        [ch / 3, ch / 2, ch * 2 / 3].forEach(p => linesH.push({ pos: p, type: 'grid' }));
+        linesV.push({ pos: 0, type: 'edge' }, { pos: cw, type: 'edge' });
+        linesH.push({ pos: 0, type: 'edge' }, { pos: ch, type: 'edge' });
+        if (typeof this.boardFrames === 'function') {
+            for (const f of this.boardFrames()) {
+                if (!f || f === self || f.hidden) continue;
+                const fx = (Number(f.x) || 0) * cw, fw = (Number(f.w) || 0) * cw;
+                const fy = (Number(f.y) || 0) * ch, fh = (Number(f.h) || 0) * ch;
+                [fx, fx + fw / 2, fx + fw].forEach(p => linesV.push({ pos: p, type: 'frame' }));
+                [fy, fy + fh / 2, fy + fh].forEach(p => linesH.push({ pos: p, type: 'frame' }));
+            }
+        }
+        const hw = (w * cw) / 2, hh = (h * ch) / 2;
+        let best = null;
+        const tryAxis = (axis, lines, half, center) => {
+            for (const line of lines) {
+                for (const side of [1, -1]) {
+                    const edge = center + side * half;
+                    const d = line.pos - edge;
+                    if (Math.abs(d) > tol) continue;
+                    const nhalf = half + d * side;
+                    if (!(nhalf > 1)) continue;
+                    if (!best || Math.abs(d) < Math.abs(best.d)) {
+                        best = { d, axis, scale: nhalf / half, line };
+                    }
+                }
+            }
+        };
+        tryAxis('v', linesV, hw, cx);
+        tryAxis('h', linesH, hh, cy);
+        if (best && best.scale > 0) {
+            out.w = Math.max(0.02, Math.min(4, w * best.scale));
+            out.h = Math.max(0.02, Math.min(4, h * best.scale));
+            out.guides.push({ axis: best.axis, pos: best.line.pos, type: best.line.type });
+        }
+        return out;
+    },
+
     // 照片框拖动的辅助线：画布三分/中线（淡）+ 其它照片框轮廓（虚）+ 命中吸附线（亮绿）+ 中心点
     drawFrameGuides(ctx, cw, ch, frame) {
         try {
@@ -871,6 +920,11 @@ window.App = Object.assign(window.App || {}, {
             let deg = r.base + (a - r.a0) * 180 / Math.PI;
             deg = ((deg % 360) + 360) % 360;
             if (shift) deg = (Math.round(deg / 15) * 15) % 360;
+            else {
+                // 磁性对齐 0° / 90° / 180° / 270°：靠近 4° 内自动贴正，摆正海报不用拼手稳
+                const card = Math.round(deg / 90) * 90;
+                if (Math.abs(deg - card) <= 4) deg = ((card % 360) + 360) % 360;
+            }
             const next = Math.round(deg * 10) / 10;
             if (!r.moved) {
                 if (next === r.base) return;
@@ -1026,7 +1080,12 @@ window.App = Object.assign(window.App || {}, {
             const cv = this.dom.canvas;
             const cw = cv.width || 1, ch = cv.height || 1;
             const ratio = clampNum(d / r.d0, 0.05, 8);
-            const w = clampNum(r.w0 * ratio, 0.02, 4), h = clampNum(r.h0 * ratio, 0.02, 4);
+            let w = clampNum(r.w0 * ratio, 0.02, 4), h = clampNum(r.h0 * ratio, 0.02, 4);
+            // 缩放吸附：边贴近画布三等分/中线/边或其它照片框的边时自动吸住并亮线
+            const sn = this.frameResizeSnap(r.cx, r.cy, w, h, r.ref, cw, ch);
+            w = sn.w; h = sn.h;
+            this._aiGuides = sn.guides;
+            this._aiSnap = null;
             r.ref.w = w; r.ref.h = h;
             r.ref.x = r.cx / cw - w / 2;
             r.ref.y = r.cy / ch - h / 2;
@@ -1318,6 +1377,9 @@ window.App = Object.assign(window.App || {}, {
     // 方向键微移:1px/次,Shift=10px;logo 走 setLogoPixelPos(同步 rx/ry,换照片尺寸不错位)
     nudgeSelectedPosition(dx, dy) {
         if (!this.selectedEls || !this.selectedEls.length) return;
+        // 方向键微移是编辑操作：以前只 saveCurrentTemplate 不压撤销，按 Ctrl+Z 撤不掉。
+        // 连按方向键（keydown repeat）用 600ms 窗口合并成一条撤销步。
+        if (this.pushUndoCoalesced) this.pushUndoCoalesced('nudge', 600);
         const cw = this.dom.canvas.width || 0, ch = this.dom.canvas.height || 0;
         let ai = false;
         this.selectedEls.forEach(sel => {
@@ -1793,6 +1855,8 @@ window.App = Object.assign(window.App || {}, {
             status.textContent = isText
                 ? '正在调整：文字「' + String(sel.obj.text || '空文字').replace(/\s+/g, ' ').substring(0, 10) + '」'
                 : '未选中文字：先在画布上点一段文字';
+            // 状态行默认安静（灰点），选中文字后点亮成青绿（样式见 .side-text-panel .el-status.on）
+            status.classList.toggle('on', !!isText);
         }
         // Logo → 元素管理里只留位置/旋转/层级；给选中文字的人一条明确指路，
         // 不然把字体/描边搬走后，用户会以为功能没了。

@@ -78,8 +78,8 @@ const RUN = `(async () => {
     add(railBtns.length === 7 && railBtns.map(b => b.dataset.sideMode).join(',') === 'border,grade,photo,device,template,text,logo'
         && !!$('sideTabTemplate') && !!$('sideTemplateBody') && !!$('panel-template')
         && !!$('sideTabText') && !!$('sideTextBody') && $('panel-text').closest('#sidebar')
-        && !$('sideTabPhoto').hidden,
-        '左栏 = icon 轨 + 七个抽屉（素材 / 调色 / 照片 / 机型 / 模板 / 文字 / Logo）',
+        && $('sideTabPhoto').hidden,
+        '左栏 = icon 轨 + 七个抽屉（照片抽屉仅在拼图 / 设计室露出，平时收起）',
         railBtns.map(b => b.dataset.sideMode).join(','));
     A.switchTab('template');
     add(!$('sideTemplateBody').hidden && $('panel-template').classList.contains('active')

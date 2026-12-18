@@ -1064,17 +1064,25 @@ window.App = Object.assign(window.App || {}, {
             this.setStatus('没有改动，照片未做处理');
             return false;
         }
-        // 换掉位图之前先留一份原图 + 压一次撤销快照（几何编辑可撤销，见 __geo）
+        // 换掉位图之前先留一份原图（几何编辑可撤销，见 __geo）
         this.savePhotoOrigin(im);
-        if (this.pushUndo) this.pushUndo();
         // RAW 不烘像素：把框记成归一化显影参数，再让主进程按原图重解。
         // 这样后面拖任何显影滑块都不会把裁切冲掉，导出也还是全尺寸。
         if (im.raw && this.rawRecordCrop) {
+            // 先校验再压撤销：RAW 不支持角度拉直，直接 return 不能留下空撤销步
             if (Number(st.angle)) {
                 this.setStatus('RAW 的裁切只支持 90° 旋转，角度拉直请先导出为 JPEG');
                 return false;
             }
+            if (this.pushUndo) this.pushUndo();
             const ok = await this.rawRecordCrop(im, st, { x, y, w, h });
+            // 显影直接失败且参数丝毫未改（例如 st.W/H 缺失）：把刚压的空快照退掉。
+            // 只在还停留在同一张图时动撤销栈，切图期间栈已换成别的照片的。
+            if (!ok && this.image === im && this.undoStack && this.undoStack.length
+                && this.sameUndoState && this.sameUndoState(this.undoStack[this.undoStack.length - 1])) {
+                this.undoStack.pop();
+                if (this.updateHistoryButtons) this.updateHistoryButtons();
+            }
             this.closeCrop(true);
             this.setStatus(ok ? '已更新 RAW 裁切，正在按新构图显影' : '裁切已记录，但显影失败，请稍后重试');
             this.syncCropOriginalBtn();
@@ -1098,6 +1106,9 @@ window.App = Object.assign(window.App || {}, {
         const out = window.qfsCanvasSource ? window.qfsCanvasSource(c) : await window.qfsCanvasImage(c);
         if (!out) { this.setStatus('裁切失败：无法生成图片'); return false; }
 
+        // 能走到这里裁切一定会生效，这时才压撤销快照（快照取在 geoOp 入日志之前）：
+        // 上面的画布生成失败分支不再留下「Ctrl+Z 画面不动」的空撤销步。
+        if (this.pushUndo) this.pushUndo();
         im.el = out;                 // 渲染/导出/拼图都直接取 im.el，换掉即全面生效
         im.w = w;
         im.h = h;

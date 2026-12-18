@@ -115,6 +115,7 @@
             const T_MAKE = 0x010F, T_MODEL = 0x0110, T_ORIENT = 0x0112;
             const T_EXPOSURE = 0x829A, T_FNUMBER = 0x829D, T_ISO = 0x8827, T_ISO2 = 0x8833, T_FOCAL = 0x920A;
             const T_FOCAL35 = 0xA405; // FocalLengthIn35mmFilm:相机/手机写好的 35mm 等效焦距
+            const T_LENS = 0xA434;    // LensModel:机型卡的镜头行要用
             const str = v => Array.isArray(v) ? (v[0] || '') : v;
             if (raw[T_MAKE]) out.make = String(str(raw[T_MAKE])).trim();
             if (raw[T_MODEL]) out.model = String(str(raw[T_MODEL])).trim();
@@ -130,9 +131,19 @@
             // 0xA405 是 SHORT;parseIFD 在 count=1 时给数字,count>1 时给数组,两种都收
             const f35 = Array.isArray(raw[T_FOCAL35]) ? raw[T_FOCAL35][0] : raw[T_FOCAL35];
             if (Number(f35) > 0) out.focal35 = Number(f35);
+            // 镜头型号只有新相机 / RAW 才写；没有就留空，卡片那行自然不画。
+            const lens = raw[T_LENS] != null ? String(str(raw[T_LENS])).trim() : '';
+            if (lens) out.lens = lens;
             const isoRaw = raw[T_ISO] != null ? raw[T_ISO] : raw[T_ISO2];
             const isoV = Array.isArray(isoRaw) ? isoRaw[0] : isoRaw;
             if (isoV) out.iso = 'ISO' + isoV;
+            // 拍摄时间:DateTimeOriginal(0x9003),形如 "2024:03:15 12:34:56"（机型卡日期行要用）
+            const T_DATE = 0x9003, T_DATE_DIG = 0x9004;
+            const dateRaw = raw[T_DATE] != null ? raw[T_DATE] : raw[T_DATE_DIG];
+            if (dateRaw) {
+                const m = /^(\d{4}):(\d{2}):(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(String(dateRaw));
+                if (m) out.dateTime = m[1] + '-' + m[2] + '-' + m[3] + (m[4] ? ' ' + m[4] + ':' + m[5] : '');
+            }
             return out;
         }
     };

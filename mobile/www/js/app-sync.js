@@ -163,7 +163,9 @@ window.App = Object.assign(window.App || {}, {
             }
             const nTpl = this._syncTplToTargets(list, { confirm: false });
             if (nTpl < 0) return false;   // 覆盖确认被取消（当前不弹，留好口子）
-            if (this.applyGradeToTargets) this.applyGradeToTargets(list, { silent: true });
+            // 边框同步已经给每张目标图压过一条快照（快照同时克隆了目标图的调色/RAW/几何），
+            // 调色同步这里传 undo:false，避免同一次右键操作一步变两步。
+            if (this.applyGradeToTargets) this.applyGradeToTargets(list, { silent: true, undo: false });
             if (this.buildThumbnails) this.buildThumbnails();
             this.setStatus('已将当前边框 + 调色参数同步到 ' + list.length + ' 张照片');
             return true;
@@ -200,9 +202,17 @@ window.App = Object.assign(window.App || {}, {
         }
         for (const i of idxs) {
             const it = this.images[i];
+            // 每张目标图各自压一条撤销步：以前这里直接改 it.grade / setTpl 不压栈，
+            // 贴完切到目标图按 Ctrl+Z 只会提示「没有可撤销的操作」。
+            if (this.pushUndoForImage) {
+                const baseTpl = (this.getTpl && this.getTpl(it))
+                    || (this.defaultTemplate && this.defaultTemplate()) || null;
+                if (baseTpl) this.pushUndoForImage(it, baseTpl);
+            }
             it.grade = JSON.parse(JSON.stringify(src.grade || {}));
             // 缓存作废：切到这张时 selectImage 会按新参数重烘，避免显示上一版画面
             it._grade = { neutral: false, canvas: null, low: null, lowKey: '', fullKey: '' };
+            it._gradeCache = null;
             if (src.template && this.setTpl) {
                 this.setTpl(it, JSON.parse(JSON.stringify(src.template)));
             }

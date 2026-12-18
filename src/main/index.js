@@ -1247,18 +1247,43 @@ function writeHiddenDevices(list) {
 // （手机拍的 4000×3000 一张解码就是 48MB），导入十几台之后侧栏切换会明显卡。
 // 这里给每张素材配一份 200px 缩略图，列表只加载它；素材本身不动——
 // 8192 纸面导出时机身要 6500px 宽，把素材缩了成品就糊了。
+// 缩略图固定用「原件」（-src.png：抠好底、屏幕没挖洞）来缩：列表/侧栏只是认机型，
+// 屏幕处应当显示导入原图里的完整屏幕，而不是透出底下的透明洞。没有原件的旧素材才退回挖洞素材。
+// 原件的 mtime 也参与过期判断：重框会同时重写素材与原件，任何一张变新都得重缩。
 const DEVICE_THUMB_EDGE = 200;
+// 缩略图缓存版本：2 起从原件生成。自建机型的旧缓存（挖洞素材缩的）一次性清掉重建。
+// 内置机型的缩略图随仓库/安装包一起更新，不在这里清（打包后目录只读）。
+const THUMB_CACHE_VER = 2;
+function purgeOldThumbs(dir) {
+    const marker = path.join(dir, '_thumb.version');
+    try {
+        if (Number(fs.readFileSync(marker, 'utf8').trim()) >= THUMB_CACHE_VER) return;
+    } catch (_) { /* 首次运行或旧版本没有标记 */ }
+    try {
+        for (const f of fs.readdirSync(dir)) {
+            if (/-thumb\.png$/i.test(f)) fs.unlinkSync(path.join(dir, f));
+        }
+        fs.writeFileSync(marker, String(THUMB_CACHE_VER));
+    } catch (_) { /* 目录还不存在/不可写：下次再补 */ }
+}
 function deviceThumbOf(file, custom) {
     if (!file) return '';
     const stem = file.replace(/\.[^.]+$/, '');
     const out = stem + '-thumb.png';
+    const origin = stem + '-src.png';
+    let from = file;
+    let originMtime = 0;
+    try {
+        const st = fs.statSync(origin);
+        if (st.size > 0) { from = origin; originMtime = st.mtimeMs; }
+    } catch (_) { /* 没有原件，退回挖洞素材 */ }
     try {
         const src = fs.statSync(file), dst = fs.statSync(out);
-        // 素材被重框覆盖过（mtime 更新）就重新生成：缩略图比素材旧一律算过期。
-        if (dst.size > 0 && dst.mtimeMs >= src.mtimeMs) return custom ? allowImagePath(out) : out;
+        // 素材/原件被重框覆盖过（mtime 更新）就重新生成：缩略图比来源旧一律算过期。
+        if (dst.size > 0 && dst.mtimeMs >= Math.max(src.mtimeMs, originMtime)) return custom ? allowImagePath(out) : out;
     } catch (_) { /* 还没生成过 */ }
     try {
-        const im = nativeImage.createFromPath(file);
+        const im = nativeImage.createFromPath(from);
         if (im.isEmpty()) return '';
         const s = im.getSize();
         const edge = Math.max(s.width, s.height);
@@ -1326,6 +1351,8 @@ function readDeviceLib(dir, custom, hidden, stacks, issues) {
     const report = (o) => { if (issues) issues.push(Object.assign({ dir: where }, o)); };
     // 不能在这里清空 stacks：list-devices 会先读内置、再读自建，
     // 清空会把内置里刚收集到的上下拼变体丢掉，A6400 这类内置机型就永远没有「版式」按钮。
+    // 自建机型目录的缩略图缓存一次性换代：旧缓存是从挖了洞的素材缩的，列表上屏幕是空的。
+    if (custom) purgeOldThumbs(dir);
     let files = [];
     try { files = fs.readdirSync(dir); } catch (_) { return out; }
     for (const f of files) {
@@ -1366,28 +1393,16 @@ function readDeviceLib(dir, custom, hidden, stacks, issues) {
         // 列表上写「缺素材」——不这样的话它只是一张点不动的空卡，也从体检入口里消失。
         if (!file) report({ id, kind: 'asset', name: String(tpl.templateName || id), base: id });
         // 素材原始尺寸：渲染层要把「上下拼」版式算出来，得知道机身宽高比
+        // 只读 PNG/JPEG 文件头取宽高：nativeImage.createFromPath 会把整张图同步解码，
+        // 机型库长到 200MB 后光这一步就能卡住主进程一两秒（启动、每次刷新都重来一遍）。
         let size = null;
         if (file) {
             try {
-                const im = nativeImage.createFromPath(file);
-                if (!im.isEmpty()) size = { w: im.getSize().width, h: im.getSize().height };
+                const dim = imageSize(file);
+                if (dim && dim.width && dim.height) size = { w: dim.width, h: dim.height };
             } catch (_) { size = null; }
         }
         // 列表缩略图单独一份；asset 才是原素材，重框时要靠它（缩略图只有 200px，放大就是糊的）。
-        const thumbAbs = file ? deviceThumbOf(file, custom) : '';
-        // 重框会原地重写素材和缩略图，URL 字符串却一个字不变，Chromium 按 URL 缓存位图，
-        // 于是列表还显示重框前的旧洞（画布的机身图有 forgetImage 加 ?v= 破缓存，列表没有，
-        // 这正是「重框完画布变了、缩略图不变」的根因）。带一枚缩略图 mtime 做版本号：
-        // 重新生成一次，mtime 更新一次，URL 跟着换一次，强制重新解码。
-        let thumbVer = '';
-        if (thumbAbs) {
-            try { thumbVer = String(Math.round(fs.statSync(thumbAbs).mtimeMs)); } catch (_) { /* 还没落盘就不带 */ }
-        }
-        const thumbQ = thumbVer ? (custom ? '&v=' : '?v=') + thumbVer : '';
-        const thumb = thumbAbs
-            ? (custom ? qfSrcOf(thumbAbs) + thumbQ : 'assets/devices/' + path.basename(thumbAbs) + thumbQ)
-            : (real ? (custom ? qfSrcOf(real) : rel) : '');
-        const asset = real ? (custom ? qfSrcOf(real) : rel) : '';
         // 原件：与素材同尺寸同裁切、抠好底但屏幕没挖洞的那张。
         // 重框屏幕要「让用户看见原图」，还要让卡片上屏幕旁边的像素来自原图，
         // 光靠素材做不到——洞里的像素在生成素材时就没了。
@@ -1409,6 +1424,20 @@ function readDeviceLib(dir, custom, hidden, stacks, issues) {
             // 报告放到变体判断之后——版式变体跟正牌共用同一份素材，不该各报一条。
             missingSrc = true;
         }
+        const asset = real ? (custom ? qfSrcOf(real) : rel) : '';
+        const thumbAbs = file ? deviceThumbOf(file, custom) : '';
+        // 重框会原地重写素材和缩略图，URL 字符串却一个字不变，Chromium 按 URL 缓存位图，
+        // 于是列表还显示重框前的旧洞（画布的机身图有 forgetImage 加 ?v= 破缓存，列表没有，
+        // 这正是「重框完画布变了、缩略图不变」的根因）。带一枚缩略图 mtime 做版本号：
+        // 重新生成一次，mtime 更新一次，URL 跟着换一次，强制重新解码。
+        let thumbVer = '';
+        if (thumbAbs) {
+            try { thumbVer = String(Math.round(fs.statSync(thumbAbs).mtimeMs)); } catch (_) { /* 还没落盘就不带 */ }
+        }
+        const thumbQ = thumbVer ? (custom ? '&v=' : '?v=') + thumbVer : '';
+        const thumb = thumbAbs
+            ? (custom ? qfSrcOf(thumbAbs) + thumbQ : 'assets/devices/' + path.basename(thumbAbs) + thumbQ)
+            : (source || asset || '');
         const resolved = layers.map((l) => {
             if (!l || l.type !== 'image') return l;
             const next = Object.assign({}, l);

@@ -2,6 +2,8 @@
  "templateName": "CANON EOS 6D",
  "templateTag": "机型",
  "canvasRatio": "2:3",
+ "brand": "CANON",
+ "model": "EOS 6D",
  "color": "black",
  "group": "canon-eos-6d",
  "body": "canon-eos-6d",
@@ -51,19 +53,19 @@
   },
   {
    "type": "photo",
-   "x": 0.2113,
-   "y": 0.4766,
-   "w": 0.3523,
-   "h": 0.1518,
+   "x": 0.2048,
+   "y": 0.4756,
+   "w": 0.3641,
+   "h": 0.1532,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.2113,
-   "y": 0.4766,
-   "w": 0.3523,
-   "h": 0.1518,
+   "x": 0.2048,
+   "y": 0.4756,
+   "w": 0.3641,
+   "h": 0.1532,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
@@ -72,9 +74,9 @@
    "type": "image",
    "src": "assets/devices/canon-eos-6d.png",
    "x": 0.1,
-   "y": 0.3006,
+   "y": 0.2951,
    "w": 0.8,
-   "h": 0.3867
+   "h": 0.3978
   },
   {
    "type": "text",
@@ -105,7 +107,5 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ],
- "brand": "CANON",
- "model": "EOS 6D"
+ ]
 }

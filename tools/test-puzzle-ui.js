@@ -55,10 +55,13 @@ const RUN = `(async () => {
     add(!A.dom.btnSave.disabled && !A.dom.btnCopy.disabled,
         '导入照片后导出/复制按钮恢复可用', [A.dom.btnSave.disabled, A.dom.btnCopy.disabled].join('/'));
 
-    // ① 非拼图页签：照片入口 / 退出按钮都不该出现
+    // ① 非拼图页签：照片抽屉入口收起，不占左轨，也不会自动切到照片抽屉
     A.switchTab('canvas');
     await sleep(120);
-    add(A.$('sideTabPhoto').hidden, '非拼图页签：照片入口隐藏', A.$('sideTabPhoto').hidden);
+    add(A.$('sideTabPhoto').hidden && getComputedStyle(A.$('sideTabPhoto')).display === 'none'
+        && A.$('sidePhotoBody').hidden && A._sideMode !== 'photo',
+        '非拼图页签：照片抽屉入口收起，不占左轨',
+        A._sideMode + '/' + A.$('sideTabPhoto').hidden + '/' + getComputedStyle(A.$('sideTabPhoto')).display);
     add(A.$('btnPuzzleExit').hidden, '非拼图页签：退出拼图入口隐藏', A.$('btnPuzzleExit').hidden);
 
     // ② 进拼图页签：照片库接管左栏，退出按钮出现
@@ -169,7 +172,9 @@ const RUN = `(async () => {
     A.$('btnPuzzleExit').click();
     await sleep(180);
     add(A.template.puzzle.enabled === 0, '退出后拼图关闭', A.template.puzzle.enabled);
-    add(A.$('btnPuzzleExit').hidden && A.$('sideTabPhoto').hidden, '退出后两个入口都收起', A.$('sideTabPhoto').hidden);
+    add(A.$('btnPuzzleExit').hidden && A.$('sidePhotoBody').hidden && A.$('sideTabPhoto').hidden
+        && A.$('sideTabPhoto').classList.contains('active') === false,
+        '退出后入口收起：照片抽屉让回原来的抽屉', A._sideMode + '/' + A.$('sidePhotoBody').hidden + '/' + A.$('sideTabPhoto').hidden);
     add(A._sideMode === 'border', '退出后素材栏还原为边框模式', A._sideMode);
 
     // ⑨ 点拼图外的页签 / 换左栏模式：都直接取消拼图，版式和格子仍是旧数据
@@ -193,6 +198,68 @@ const RUN = `(async () => {
         && document.querySelector('#inspTabs .tab.active').dataset.tab === 'canvas',
         '手动换左栏素材库模式也取消拼图并回到画布',
         A.template.puzzle.enabled + '/' + document.querySelector('#inspTabs .tab.active').dataset.tab);
+
+    // ⑩ 左轨「拼图」入口直接开拼图并露出照片抽屉；抽屉支持拖拽换序 / 右键同步删除 / 源标记
+    A.$('btnTaskPuzzle').click();
+    await sleep(300);
+    add(A.template.puzzle.enabled === 1 && A._activeTab === 'puzzle'
+        && A._sideMode === 'photo' && !A.$('sideTabPhoto').hidden && !A.$('sidePhotoBody').hidden,
+        '左轨「拼图」入口启用拼图并露出照片抽屉',
+        [A.template.puzzle.enabled, A._activeTab, A._sideMode, A.$('sideTabPhoto').hidden, A.$('sidePhotoBody').hidden].join('/'));
+
+    const cardsBefore = A.$('photoLibGrid').children;
+    if (cardsBefore.length === 5) {
+        const r0 = cardsBefore[0].getBoundingClientRect();
+        const r4 = cardsBefore[4].getBoundingClientRect();
+        const pe = (type, el, x, y) => el.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, button: 0, pointerId: 77, pointerType: 'mouse', clientX: x, clientY: y
+        }));
+        const orderBefore = A.images.map(im => im.name).join(',');
+        pe('pointerdown', cardsBefore[4], r4.left + 10, r4.top + 10);
+        pe('pointermove', cardsBefore[4], r4.left + 24, r4.top + 10);
+        pe('pointermove', cardsBefore[4], r0.left + r0.width / 2, r0.top + r0.height / 2);
+        pe('pointerup', cardsBefore[4], r0.left + r0.width / 2, r0.top + r0.height / 2);
+        await sleep(220);
+        add(A.images[0].name === 'p4.png' && A.images[1].name === 'p0.png',
+            '照片抽屉拖拽换序：第 5 张拖到第 1 张',
+            orderBefore + ' → ' + A.images.map(im => im.name).join(','));
+        add(A.template.puzzle.slots[0].imageIndex === 0
+            && A.images[A.template.puzzle.slots[1].imageIndex].name === 'p1.png',
+            '抽屉排序后拼图槽位下标跟着重映射',
+            A.template.puzzle.slots[0].imageIndex + '/' + (A.images[A.template.puzzle.slots[1].imageIndex] || {}).name);
+    } else {
+        add(false, '照片抽屉列出 5 张卡片', cardsBefore.length);
+    }
+
+    // 多选：当前图（拖后在索引 1）标「源」；右键落在已多选条目上 → 整批菜单
+    A.batchSel = [1, 2]; A.selectedIdx = [1, 2];
+    A.buildThumbnails();
+    await sleep(80);
+    const gridNow = A.$('photoLibGrid');
+    const srcBadge = gridNow.children[1] && gridNow.children[1].querySelector('.photo-lib-src');
+    add(gridNow.querySelectorAll('.photo-lib-src').length === 1 && !!srcBadge && srcBadge.textContent === '源',
+        '照片抽屉给同步源标「源」', gridNow.querySelectorAll('.photo-lib-src').length);
+    const c2 = gridNow.children[2];
+    if (c2) c2.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    await sleep(60);
+    const multiCtx = Array.from(document.querySelectorAll('.ctx-menu button')).map(b => b.textContent);
+    add(multiCtx.some(t => t.indexOf('同步调色参数') === 0)
+        && multiCtx.some(t => t.indexOf('同步边框 + 调色') === 0)
+        && multiCtx.some(t => t === '删除选中 2 张'),
+        '照片抽屉右键菜单：多选时对整批（同步 / 删除）', multiCtx.join(' | '));
+    A.closeCtx();
+    // 单选：右键普通条目只出现单张菜单
+    A.batchSel = []; A.selectedIdx = [A.currentIdx];
+    A.buildThumbnails();
+    await sleep(80);
+    const c0 = A.$('photoLibGrid').children[0];
+    if (c0) c0.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    await sleep(60);
+    const singleCtx = Array.from(document.querySelectorAll('.ctx-menu button')).map(b => b.textContent);
+    add(singleCtx.includes('同步边框') && singleCtx.includes('删除')
+        && !singleCtx.some(t => t.indexOf('删除选中') === 0),
+        '照片抽屉右键菜单：单选只作用于这一张', singleCtx.join(' | '));
+    A.closeCtx();
   } catch (e) {
     add(false, '执行异常', e && e.message);
   }

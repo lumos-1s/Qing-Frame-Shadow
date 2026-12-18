@@ -51,18 +51,18 @@
   },
   {
    "type": "photo",
-   "x": 0.1735,
-   "y": 0.4588,
-   "w": 0.4126,
+   "x": 0.1846,
+   "y": 0.4633,
+   "w": 0.4086,
    "h": 0.1519,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.1735,
-   "y": 0.4588,
-   "w": 0.4126,
+   "x": 0.1846,
+   "y": 0.4633,
+   "w": 0.4086,
    "h": 0.1519,
    "radius": 0.002,
    "fill": "#000000",
@@ -72,9 +72,9 @@
    "type": "image",
    "src": "assets/devices/sony-a6000-silver.png",
    "x": 0.1,
-   "y": 0.3522,
+   "y": 0.3466,
    "w": 0.8,
-   "h": 0.2835
+   "h": 0.2949
   },
   {
    "type": "text",
@@ -99,7 +99,7 @@
    "color": "#8C9289",
    "align": "center",
    "weight": 400,
-   "letterSpacing": 0.08,
+   "letterSpacing": 0.02,
    "maxW": 0.6,
    "maxLines": 1,
    "bind": "exif.date",

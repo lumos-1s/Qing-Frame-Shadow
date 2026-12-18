@@ -1,108 +1,111 @@
 {
-  "templateName": "DJI OSMO ACTION 5 PRO",
-  "templateTag": "机型",
-  "canvasRatio": "2:3",
-  "brand": "DJI",
-  "model": "OSMO ACTION 5 PRO",
-  "color": "black",
-  "group": "dji-osmo-action-5-pro",
-  "category": "Vlog",
-  "aliases": [
-    "Osmo Action 5 Pro",
-    "OSMO ACTION 5 PRO",
-    "OsmoAction5Pro",
-    "Action 5 Pro",
-    "Action5Pro",
-    "DJI Action 5 Pro",
-    "大疆 Action 5 Pro",
-    "OA5"
-  ],
-  "layers": [
-    {
-      "type": "rect",
-      "x": 0,
-      "y": 0,
-      "w": 1,
-      "h": 1,
-      "fill": "#F7F4EC"
-    },
-    {
-      "type": "text",
-      "x": 0.5,
-      "y": 0.2,
-      "text": "DJI OSMO ACTION 5 PRO",
-      "size": 0.019,
-      "color": "#202523",
-      "align": "center",
-      "weight": 600,
-      "letterSpacing": 0.17,
-      "maxW": 0.88,
-      "maxLines": 1
-    },
-    {
-      "type": "line",
-      "x1": 0.24,
-      "y1": 0.228,
-      "x2": 0.76,
-      "y2": 0.228,
-      "color": "#D6D0C2",
-      "width": 1
-    },
-    {
-      "type": "photo",
-      "x": 0.180331,
-      "y": 0.398772,
-      "w": 0.640994,
-      "h": 0.241266,
-      "radius": 0.02975,
-      "fit": "cover"
-    },
-    {
-      "type": "rect",
-      "x": 0.180331,
-      "y": 0.398772,
-      "w": 0.640994,
-      "h": 0.241266,
-      "radius": 0.02975,
-      "fill": "#000000",
-      "fillOpacity": 0.06
-    },
-    {
-      "type": "image",
-      "src": "assets/devices/dji-osmo-action-5-pro.png",
-      "x": 0.1,
-      "y": 0.34798,
-      "w": 0.8,
-      "h": 0.33954
-    },
-    {
-      "type": "text",
-      "x": 0.5,
-      "y": 0.79,
-      "text": "f/2.8 · 1/120 s · ISO 100",
-      "size": 0.014,
-      "color": "#4A524C",
-      "align": "center",
-      "weight": 500,
-      "letterSpacing": 0.02,
-      "maxW": 0.8,
-      "maxLines": 1,
-      "bind": "exif.spec"
-    },
-    {
-      "type": "text",
-      "x": 0.5,
-      "y": 0.818,
-      "text": "2026.12 · 杭州",
-      "size": 0.012,
-      "color": "#8C9289",
-      "align": "center",
-      "weight": 400,
-      "letterSpacing": 0.08,
-      "maxW": 0.6,
-      "maxLines": 1,
-      "bind": "exif.date",
-      "place": "杭州"
-    }
-  ]
+ "templateName": "DJI OSMO ACTION 5 PRO",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "DJI",
+ "model": "OSMO ACTION 5 PRO",
+ "color": "black",
+ "group": "dji-osmo-action-5-pro",
+ "body": "dji-osmo-action-5-pro",
+ "category": "Vlog",
+ "aliases": [
+  "Osmo Action 5 Pro",
+  "OSMO ACTION 5 PRO",
+  "OsmoAction5Pro",
+  "Action 5 Pro",
+  "Action5Pro",
+  "DJI Action 5 Pro",
+  "大疆 Action 5 Pro",
+  "OA5",
+  "DJI Osmo Action 5 Pro",
+  "DJI OsmoAction5Pro"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "DJI OSMO ACTION 5 PRO",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.183,
+   "y": 0.399,
+   "w": 0.3065,
+   "h": 0.1949,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.183,
+   "y": 0.399,
+   "w": 0.3065,
+   "h": 0.1949,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/dji-osmo-action-5-pro.png",
+   "x": 0.1,
+   "y": 0.3216,
+   "w": 0.8,
+   "h": 0.3448
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.02,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ]
 }

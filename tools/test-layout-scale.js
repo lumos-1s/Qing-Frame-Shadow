@@ -126,9 +126,9 @@ async function main() {
 
     check(base.scale === '1.4' && base.innerW <= 1004,
         '启动即 140% 界面缩放 / 1000px 窗口', JSON.stringify({ scale: base.scale, w: base.innerW }));
-    // 行高不写死像素：140% + 系统字体不同，单个页签本身就有 30~35px。
-    // 真正的回归是「页签变成两排/竖排」——那会达到单行高度的两倍左右。
-    check(base.tabs.length >= 6 && base.tabs.every((t) => t.nowrap && t.single)
+    // P0 起右栏收成「属性 / 调色」两个页签（拼图/切图移到画布停靠条），
+    // 真正的回归仍是「页签变成两排/竖排」——高度会达到单行高度的两倍左右。
+    check(base.tabs.length >= 2 && base.tabs.every((t) => t.nowrap && t.single)
         && base.tabsWrapH <= base.tabMaxH + 24,
         '140% 下页签保持单行、没有竖排换行',
         JSON.stringify({ rowH: base.tabsWrapH, tabMaxH: Math.round(base.tabMaxH), tabs: base.tabs }));
@@ -171,9 +171,14 @@ async function main() {
         '1000px 窄窗口自动收起左侧素材栏，并留出展开轨', JSON.stringify({ c: base.sidebarCollapsed, rail: base.railVisible }));
 
     // 参数标签：切到「边框参数」页，检查可见标签是否单行。
+    // 本用例不导入照片，启动后 #inspector 带 no-image 类会把整个参数区隐藏（空态规则），
+    // 量标签排布前先临时撤掉空态类，量完还原，避免误报「找不到标签」。
     const labels = await exec(`(() => {
         const A = window.App;
         A.switchTab('border');
+        const insp = document.getElementById('inspector');
+        const hadEmpty = insp.classList.contains('no-image');
+        insp.classList.remove('no-image');
         const list = [...document.querySelectorAll('#inspector .param-row > label')]
             .filter((el) => el.getClientRects().length > 0);
         const lineOf = (el) => {
@@ -182,12 +187,14 @@ async function main() {
             const fs = parseFloat(cs.fontSize) || 16;
             return lh > 0 ? lh : fs * 1.6;
         };
-        return {
+        const res = {
             count: list.length,
             nowrap: list.every((el) => getComputedStyle(el).whiteSpace === 'nowrap'),
             heights: list.map((el) => Math.round(el.getBoundingClientRect().height)),
             lines: list.map((el) => Math.round(el.getBoundingClientRect().height / lineOf(el)))
         };
+        if (hadEmpty) insp.classList.add('no-image');
+        return res;
     })()`);
     check(labels.count > 3 && labels.nowrap && labels.lines.every((n) => n <= 1),
         '140% 下参数标签保持单行（不再逐字竖排）', JSON.stringify(labels).slice(0, 220));

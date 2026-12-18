@@ -207,14 +207,25 @@ check(/const canvasPaperOn = !skipPaper && canvasBgActive\(template\)/.test(engi
     && /if \(pl !== skip && !skipBg\) window\.AiLayers\.drawPhoto/.test(engine),
     'E 拼图版设画布底纸时跳过虚化底照片层（绘制与图层过滤两处都跳过）');
 const panelAll = read('src/renderer/js/app-device-panel.js');
-check(/if \(bgGrp\) bgGrp\.hidden = !on;/.test(panelAll) && !/paperless/.test(panelAll),
-    'E 画布底纸分组对三个版式都露出（不再对拼图收起）');
+// 面板重排后改成「照片虚化 / 底纸」二选一：两栏互斥，分组本身随机型卡露出。
+// 旧断言要求底纸分组一直摊开，会把低频控件重新塞回面板，已按新方案更新。
+check(/if \(bg\) bg\.hidden = !on;/.test(panelAll)
+    && /if \(blurPane\) blurPane\.hidden = !\(on && mode === 'blur'\)/.test(panelAll)
+    && /if \(paperPane\) paperPane\.hidden = !\(on && mode === 'paper'\)/.test(panelAll)
+    && /setDeviceBgMode\(mode\)/.test(panelAll) && !/paperless/.test(panelAll),
+    'E 卡片背景随机型卡露出，照片虚化 / 底纸 两栏互斥');
 const appAll = read('src/renderer/js/app.js');
 check(/devMark\.id && cbgOn && this\.template\.deviceBgOn !== false/.test(appAll)
     && /this\.template\.deviceBgOn = false/.test(appAll),
     'E 三个版式一旦设定画布底纸，自动关闭背景模糊开关');
 check(/if \(this\._deviceCanvasPaperActive\(\)\) this\._resetDeviceCanvasPaper\(\);/.test(panelAll),
     'E 开启背景模糊时清除画布底纸（有背景模糊时纸面失效）');
+check(/const s = Math\.min\(cw \/ bmp\.naturalWidth, ch \/ bmp\.naturalHeight\) \* scale/.test(engine)
+    && !/const s = Math\.max\(cw \/ bmp\.naturalWidth/.test(engine),
+    'E 上传底图默认 contain 完整显示整张图（不再 cover 裁切）');
+check(/lblCanvasBgScaleLabel/.test(read('src/renderer/js/app.js'))
+    && /id="lblCanvasBgScaleLabel"/.test(read('src/renderer/index.html')),
+    'E 底图模式下滑块改叫「底图浓淡 / 底图缩放」');
 
 console.log(fails.length ? `\n共 ${fails.length} 项失败` : '\n全部通过');
 process.exitCode = fails.length ? 1 : 0;

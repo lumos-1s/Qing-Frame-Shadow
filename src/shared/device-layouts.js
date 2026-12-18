@@ -4,7 +4,7 @@
 // 少一行就要机身往下让、整块重新居中——那是几何，不是删两层就行。主进程读库时按默认行编译一份，
 // 渲染层在面板上勾选时用同一个纯函数重编译，两边的坐标规则只有这一份，不会各算各的。
 //
-// 坐标系都是相对画布的 0..1 分数；4:5 画布的像素高宽比是 1.25，1:1 是 1，2:3 是 1.5。
+// 坐标系都是相对画布的 0..1 分数；canvasAspect(ratio) 返回画布的高/宽：4:5 是 1.25、4:3 是 0.75、2:3 是 1.5。
 'use strict';
 (function (root, factory) {
     const api = factory();
@@ -20,8 +20,10 @@
     // 且四边贴满不留白（auto 在 8:5 横条里对 3:2 横图会判 contain，两侧露米色纸边）。
     // 基准值保留导出，兼容旧工程读取。
     const STACK_BASIS = [8, 5];
-    const SIDE_RATIO = '1:1';
-    const SIDE_ASPECT = 1;
+    // 左右拼：4:3 画布（宽 4 高 3，左右各占一半 → 左右两栏都是 2:3 竖幅）。
+    // SIDE_ASPECT 与 canvasAspect 同口径 = 画布高/宽 = 0.75，用来把素材像素比例换算成画布分数。
+    const SIDE_RATIO = '4:3';
+    const SIDE_ASPECT = 0.75;
 
     // 上下拼的文案分两簇：品牌 / 型号是「抬头」，摆在机身上方；镜头 / 曝光 / 日期是落款，
     // 留在机身下方。两块各自按自己的行距收紧，中间夹着机身。
@@ -196,7 +198,7 @@
         return r4(over + last - first + tail);
     }
 
-    /* ══ 左右拼（side）：1:1 画布，左半卡片、右半整张照片 ══
+    /* ══ 左右拼（side）：4:3 画布，左右各取一半（左半卡片、右半整张照片） ══
      *
      * 和上下拼同源：机身缩进一栏、屏幕洞按经典模板的几何等比搬过去。
      * 真正的区别是左半没有「纸」——那是同一张照片糊开 + 一层暗罩当底，
@@ -579,7 +581,7 @@
         };
     }
 
-    // 经典模板 → 1:1 左右拼模板：机身逆时针放倒 90°，屏幕与照片一起跟着倒。
+    // 经典模板 → 4:3 左右拼模板（左右各半）：机身逆时针放倒 90°，屏幕与照片一起跟着倒。
     // base: { templateName, canvasRatio, layers }；size: { w, h }；info: normalizeDevice 结果
     function buildSideTemplate(base, size, info, opts) {
         const layers = base && Array.isArray(base.layers) ? base.layers : [];
@@ -596,42 +598,64 @@
 
         const bw = num(size && size.w, 0);
         const bh = num(size && size.h, 0);
-        // 素材「高/宽」，口径是画布分数：1:1 画布下分数比 = 像素比。
+        // 素材「高/宽」（像素比例）；没有素材尺寸时从经典模板的 image 框反推像素比。
         const assetAspect = (bw > 0 && bh > 0)
             ? bh / bw
-            : (imgH * canvasAspect(base.canvasRatio)) / imgW / SIDE_ASPECT;
+            : (imgH * canvasAspect(base.canvasRatio)) / imgW;
+
+        // 版式尺度口径：1:1 时代所有竖向常量（机身最大高、间距、文案行距与字号）都是
+        // 「相对画布高 = 相对画布宽」。4:3 画布更扁（高只有宽的 0.75），同样观感要把这些
+        // 竖向分数乘 VS = 1/SIDE_ASPECT，让元素相对画布宽度保持原来的体量，而不是整体缩水。
+        const VS = 1 / SIDE_ASPECT;
 
         // 默认把机身逆时针放倒 90°：倒下来之后宽高互换，成为「高/宽 = 1/assetAspect」的竖块。
         // 大疆 / 影石这类相机保持正立（不放倒）：直接按素材原比例（高/宽 = assetAspect）摆。
         // 两种都先按半栏放，超高就压到 SIDE_MAX_H 再回推宽度（和上下拼同一套回退）。
         const upright = sideKeepsUpright(base, info);
         const boxAspect = upright ? assetAspect : (assetAspect > 0 ? 1 / assetAspect : 1);
+        const maxH = SIDE_MAX_H * VS;
         let iw = SIDE_MAX_W;
         let ih = (iw * boxAspect) / SIDE_ASPECT;
-        if (ih > SIDE_MAX_H) {
-            ih = SIDE_MAX_H;
+        if (ih > maxH) {
+            ih = maxH;
             iw = (ih * SIDE_ASPECT) / boxAspect;
         }
 
-        const defs = rowDefs(layers, base, info);
+        const rawDefs = rowDefs(layers, base, info);
+        const defs = {};
+        Object.keys(rawDefs).forEach((k) => {
+            const d = rawDefs[k];
+            defs[k] = Object.assign({}, d, {
+                size: r4(num(d.size, 0) * VS),
+                tailSize: r4(num(d.tailSize, 0) * VS)
+            });
+        });
         const keys = rowKeysFor(opts && opts.rows, DEFAULT_ROWS.side);
-        const offsets = rowOffsets(keys);
-        const textH = keys.length ? r4(offsets[lastRow(keys)] + ROW_TAIL) : 0;
-        // 首行（品牌）字顶高过基线 over；整块按「字顶到末行底」的视觉高度居中，机身到字顶保持 SIDE_GAP
+        const rawOffsets = rowOffsets(keys);
+        const offsets = {};
+        keys.forEach((k) => { offsets[k] = r4(num(rawOffsets[k], 0) * VS); });
+        const gap = SIDE_GAP * VS;
+        const tail = ROW_TAIL * VS;
+        const textH = keys.length ? r4(offsets[lastRow(keys)] + tail) : 0;
+        // 首行（品牌）字顶高过基线 over；整块按「字顶到末行底」的视觉高度居中，机身到字顶保持 gap
         const over = keys.length ? rowOver(defs, keys[0], offsets[keys[0]]) : 0;
         // 整个内容块（机身 + 文案）垂直居中：和参考图一样，上下留白相等。
-        const blockH = ih + (keys.length ? SIDE_GAP + over + textH : 0);
+        const blockH = ih + (keys.length ? gap + over + textH : 0);
         const iy = Math.max(0.03, (1 - blockH) / 2);
         const ix = SIDE_CX - iw / 2;
-        const tY = iy + ih + SIDE_GAP + over;
+        const tY = iy + ih + gap + over;
 
         // 机身层：放倒的要「先画正的、再整体转」——绘制框的宽高是显示框反过来的一对，
         // 绕中心转 90° 之后正好落回 (ix, iy, iw, ih)；正立的直接按 (ix, iy, iw, ih) 摆。
+        // 非正方的画布（4:3 左右拼 = 高/宽 0.75）下，旋转前的分数宽高要按画布高宽比换算：
+        // 像素宽 = 显示像素高、像素高 = 显示像素宽，否则倒下来的机身会被横向拉扁（旧 1:1 时系数为 1）。
+        const rotW = r4(ih * SIDE_ASPECT);
+        const rotH = r4(iw / SIDE_ASPECT);
         const body = upright
             ? Object.assign({}, img, { x: r4(ix), y: r4(iy), w: r4(iw), h: r4(ih) })
             : Object.assign({}, img, {
-                x: r4(ix + iw / 2 - ih / 2), y: r4(iy + ih / 2 - iw / 2),
-                w: r4(ih), h: r4(iw), rotate: SIDE_ROT
+                x: r4(ix + iw / 2 - rotW / 2), y: r4(iy + ih / 2 - rotH / 2),
+                w: rotW, h: rotH, rotate: SIDE_ROT
             });
 
         // 屏幕洞：先换成机身内的归一化坐标，再按「上→左、左→下」的逆时针映射搬过去：
@@ -661,7 +685,7 @@
             body,
             hole,
             // 右半：底纸按比例自适应，前景照片保持完整显示。
-            // 右栏是 1:2 的竖条，常见片比铺不进去，底纸会裁切铺满；前景仍一丝不裁。
+            // 右栏是 2:3 的竖条（4:3 画布的一半宽），常见片比铺不进去，底纸会裁切铺满；前景仍一丝不裁。
             { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'auto', zoom: 1, blur: 0.07, role: 'bg' },
             { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'contain' }
         ];
@@ -670,9 +694,9 @@
             // 品牌与型号之间的细线：一条 1px 的分隔，压住糊底的噪声
             out.push({
                 type: 'line', x1: r4(SIDE_CX - 0.12), x2: r4(SIDE_CX + 0.12),
-                // 细线在首行名字上方，跟着首行字号让一点（品牌字号越大，字顶越高）
-                y1: r4(tY + offsets[keys[0]] - num((defs[keys[0]] || defs.brand).size, 0.029) * 0.95 - 0.010),
-                y2: r4(tY + offsets[keys[0]] - num((defs[keys[0]] || defs.brand).size, 0.029) * 0.95 - 0.010),
+                // 细线在首行名字上方，跟着首行字号让一点（品牌字号越大，字顶越高）；下压量同样按 VS 放大
+                y1: r4(tY + offsets[keys[0]] - num((defs[keys[0]] || defs.brand).size, 0.029) * 0.95 - 0.010 * VS),
+                y2: r4(tY + offsets[keys[0]] - num((defs[keys[0]] || defs.brand).size, 0.029) * 0.95 - 0.010 * VS),
                 color: '#8E8878', width: 1
             });
             out.push.apply(out, placeRows(defs, keys, offsets, {

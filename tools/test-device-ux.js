@@ -66,7 +66,9 @@ const filesSrc = read('src/main/device-files.js');
     check(panelSrc.indexOf('d.thumb') >= 0, 'B 卡片优先用缩略图');
     check(mainSrc.indexOf('DEVICE_THUMB_EDGE = 200') >= 0, 'B 主进程定义缩略图边长为 200px');
     check(mainSrc.indexOf('function deviceThumbOf') >= 0, 'B 缩略图生成函数存在');
-    check(mainSrc.indexOf('dst.mtimeMs >= src.mtimeMs') >= 0, 'B 素材更新后缩略图自动过期重生成');
+    check(mainSrc.indexOf('dst.mtimeMs >= Math.max(src.mtimeMs, originMtime)') >= 0, 'B 素材/原件更新后缩略图自动过期重生成');
+    check(mainSrc.indexOf("stem + '-src.png'") >= 0 && mainSrc.indexOf('from = origin') >= 0,
+        'B 缩略图优先用原件生成（屏幕不挖洞）');
     check(mainSrc.indexOf('const thumb = thumbAbs') >= 0, 'B list-devices 回传缩略图路径');
     // 重框会原地重写缩略图，URL 不变时 Chromium 按旧缓存还图 → 列表看着没变。
     // 缩略图 URL 必须带 mtime 版本号（画布侧的 forgetImage 早有 ?v=，列表曾漏掉）。
@@ -216,12 +218,19 @@ const filesSrc = read('src/main/device-files.js');
         }
     }
     if (docs.length === 2) {
-        // 两配色同一机型：几何应基本对齐（同一张宣传图，仅 x 平移）
-        const g = (d) => (d.layers || []).find((l) => l && l.type === 'photo');
-        const a = g(docs[0]), b = g(docs[1]);
-        check(a && b && Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01
-            && Math.abs(a.w - b.w) < 0.01 && Math.abs(a.h - b.h) < 0.01,
-            'E Luna 双配色屏幕槽几何一致');
+        // 黑白两版来自不同拍摄图，屏幕槽按各自洞口实测，不强求逐坐标一致；
+        // 各自都得落在机身层范围内、比例接近屏幕实际比例。
+        const valid = (d) => {
+            const ls = d.layers || [];
+            const img = ls.find((l) => l && l.type === 'image');
+            const p = ls.find((l) => l && l.type === 'photo');
+            if (!img || !p) return false;
+            const inside = p.x >= img.x - 1e-3 && p.x + p.w <= img.x + img.w + 1e-3
+                && p.y >= img.y - 1e-3 && p.y + p.h <= img.y + img.h + 1e-3;
+            const ratio = (p.w / p.h) * 0.6667;   // 2:3 画布换算成像素宽高比
+            return inside && p.w > 0.05 && p.h > 0.04 && ratio > 1.4 && ratio < 2.0;
+        };
+        check(docs.every(valid), 'E Luna 双配色各有落在机身上的有效屏幕槽');
     }
     // 中文品牌搜索能找到它
     const s3 = { window: {}, console };

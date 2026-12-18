@@ -1,0 +1,115 @@
+{
+ "templateName": "Hasselblad X2D II",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "Hasselblad",
+ "color": "black",
+ "group": "hasselblad-x2d-ii",
+ "body": "hasselblad-x2d-ii",
+ "aliases": [
+  "X2D II",
+  "X2DII",
+  "Hasselblad X2D II",
+  "Hasselblad X2DII",
+  "X2D_2",
+  "Hasselblad X2D_2",
+  "X2D2",
+  "哈苏X2D II",
+  "哈苏 X2D II",
+  "哈苏X2DII",
+  "哈苏 X2DII",
+  "哈苏X2D2",
+  "哈苏 X2D2",
+  "哈苏X2D 2"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "Hasselblad X2D II",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.1706,
+   "y": 0.4399,
+   "w": 0.3996,
+   "h": 0.1955,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.1706,
+   "y": 0.4399,
+   "w": 0.3996,
+   "h": 0.1955,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/hasselblad-x2d-ii.png",
+   "x": 0.1,
+   "y": 0.3039,
+   "w": 0.8,
+   "h": 0.3802
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.02,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ],
+ "model": "X2D II",
+ "category": "中画幅"
+}

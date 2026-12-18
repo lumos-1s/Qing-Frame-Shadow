@@ -209,8 +209,7 @@ window.App = Object.assign(window.App || {}, {
         const onPuzzleTab = !!(active && active.dataset.tab === 'puzzle');
         const inPuzzle = !!(onPuzzleTab && this.tplPuzzle && this.tplPuzzle());
         btn.hidden = !inPuzzle;
-        const photoTab = this.$('sideTabPhoto');
-        if (photoTab) photoTab.hidden = !inPuzzle;
+        // 照片抽屉常驻左轨（P1）：这里不再收掉入口，只更新退出按钮与选中格子操作条
         if (this.updatePuzzleSlotBar) this.updatePuzzleSlotBar();
     },
 
@@ -259,15 +258,51 @@ window.App = Object.assign(window.App || {}, {
         return map;
     },
 
-    // 左侧「照片」模式：拼图页签下自动接管素材栏，点照片直接放入选中格。
+    // 照片抽屉只在「任务态」（拼图 / 设计室）有独立价值：大图点选入格 / 加照片框。
+    // 普通编辑时它和底部胶片条做的是同一件事，不再占左轨入口。
+    photoDrawerAvailable() {
+        const puzzleOn = !!(this.template && this.template.puzzle && this.template.puzzle.enabled);
+        const boardOn = typeof this.boardEnabled === 'function' && this.boardEnabled();
+        return puzzleOn || boardOn;
+    },
+
+    // 同步左轨「照片」入口显隐；任务态被外部关掉（撤销 / 删光照片）时照片抽屉一并退场，
+    // 退回进任务前的那个抽屉，避免停在一个已经没有入口的抽屉上。
+    syncPhotoDrawerEntry() {
+        const avail = this.photoDrawerAvailable();
+        const tab = this.$('sideTabPhoto');
+        if (tab) tab.hidden = !avail;
+        if (!avail && this._sideMode === 'photo') {
+            const back = this._sideModeBeforePuzzle || this._sideModeBeforeBoard || 'border';
+            this._sideModeBeforePuzzle = null;
+            this._sideModeBeforeBoard = null;
+            if (typeof this.setSideMode === 'function') this.setSideMode(back, { activateTab: false });
+        }
+    },
+
+    // 左侧「照片」抽屉：拼图 / 设计室下点照片直接放入（入格 / 加照片框）。
+    // 与胶片条共用同一套交互口径：拖拽换序、右键同步 / 删除、Ctrl/Shift 多选、源标记与入格角标。
     renderPhotoLibrary() {
         const grid = this.$('photoLibGrid');
         if (!grid) return;
+        const boardOn = typeof this.boardEnabled === 'function' && this.boardEnabled();
+        const puzzleOn = !boardOn && !!(typeof this.tplPuzzle === 'function' && this.tplPuzzle());
+        const hint = this.$('photoSideHint');
+        if (hint) hint.textContent = boardOn
+            ? '设计室：点照片加一个照片框；先选中照片框再点就是给它换图。拖照片到画布松手可在落点建框；拖拽换序，右键同步 / 删除。'
+            : (puzzleOn
+                ? '点照片放进选中格；Ctrl/Shift + 点可勾选多张，再用「一键铺满」按勾选顺序填入。拖拽换序，右键同步 / 删除。'
+                : '点照片切换到画布上编辑；Ctrl/Shift + 点可勾选多张。拖拽换序，右键同步 / 删除。');
+        const addBtn = this.$('btnPhotoLibAdd');
+        if (addBtn) addBtn.title = boardOn ? '导入更多照片，供设计室排版取用' : '导入更多照片到胶片条';
         grid.innerHTML = '';
-        const used = this.puzzleUsedImageMap();
+        // 设计室没有「格子」概念，拼图角标与「已放入第 N 格」的提示都要收掉
+        const used = boardOn ? new Map() : this.puzzleUsedImageMap();
         (this.images || []).forEach((im, i) => {
             const card = document.createElement('div');
             card.className = 'photo-lib-item' + (this.image === im ? ' main' : '');
+            card.dataset.idx = String(i);
+            card.draggable = false;
             const img = document.createElement('img');
             const fresh = !!(im.thumb && im._thumbEl === im.el);
             img.src = fresh ? im.thumb : ((im.el && im.el.src) || '');
@@ -275,6 +310,15 @@ window.App = Object.assign(window.App || {}, {
             img.loading = 'lazy';
             img.draggable = false;
             card.appendChild(img);
+            // 同步源 = 当前编辑中的照片（与胶片条同一口径）：批量为多张时标「源」
+            const isSrc = this.batchSel.length > 1 && this.image === im;
+            if (isSrc) {
+                const tag = document.createElement('span');
+                tag.className = 'photo-lib-src';
+                tag.textContent = '源';
+                tag.title = '同步源：当前编辑中的照片（同步时以它的边框为准）';
+                card.appendChild(tag);
+            }
             const slots = used.get(i) || [];
             if (slots.length) {
                 const badge = document.createElement('span');
@@ -283,10 +327,100 @@ window.App = Object.assign(window.App || {}, {
                 card.appendChild(badge);
             }
             card.title = (im.name || ('照片' + (i + 1)))
-                + (slots.length ? `（已放入第 ${slots.join('、')} 格）` : '（点此放入选中格）');
+                + (boardOn ? '（点此加入设计室；已选中照片框时改为替换框内照片）' : (puzzleOn
+                    ? (slots.length ? `（已放入第 ${slots.join('、')} 格）` : '（点此放入选中格）')
+                    : '（点此切到这张照片）'));
             card.addEventListener('click', e => {
+                // 刚拖完一张：pointerup 后紧跟着的 click 不算选图（和胶片条同一口径）
+                if (this._thumbDragMoved) { e.stopPropagation(); return; }
                 if (e.shiftKey || e.ctrlKey || e.metaKey) { e.stopPropagation(); this.toggleSelect(i); return; }
-                this.assignPuzzlePhotoFromStrip(i);
+                // 设计室模式：选中了照片框 = 给选中框换图（保留位置/样式）；没选中 = 在中心加新框。
+                // 这里要拦住冒泡，否则 document 的「点画布外清空选择」会把刚选中/新建的框立刻取消。
+                if (boardOn) {
+                    e.stopPropagation();
+                    const picked = (typeof this.boardSelectedFrames === 'function') ? this.boardSelectedFrames() : [];
+                    if (picked.length) this.boardReplaceFrameImage(i);
+                    else this.boardAddFrame(i);
+                    return;
+                }
+                if (puzzleOn) { this.assignPuzzlePhotoFromStrip(i); return; }
+                if (typeof this.selectImage === 'function') this.selectImage(i);
+            });
+            // 右键菜单：与胶片条同一套同步 / 删除，多选时作用于整批
+            card.addEventListener('contextmenu', e => {
+                if (typeof this.openPhotoCtxMenu === 'function') this.openPhotoCtxMenu(e, i);
+            });
+            // 拖拽换序：只改 this.images 的数组位置（reorderImages 会重映射拼图槽位与设计室照片框）
+            // 设计室模式另有一条路：拖到画布上松手 = 在落点放一个照片框（带实时预览）。
+            card.addEventListener('pointerdown', (e) => {
+                if (e.button !== 0) return;
+                const startX = e.clientX, startY = e.clientY;
+                let target = i, dragging = false, dropNorm = null;
+                const clearDropPreview = () => {
+                    dropNorm = null;
+                    if (typeof this.boardHideDropPreview === 'function') this.boardHideDropPreview();
+                };
+                const onMove = (ev) => {
+                    if (!dragging && Math.abs(ev.clientX - startX) < 6 && Math.abs(ev.clientY - startY) < 6) return;
+                    if (!dragging) {
+                        dragging = true;
+                        grid.classList.add('dragging');
+                        card.classList.add('dragging');
+                        try { card.setPointerCapture(ev.pointerId); } catch (_) { /* 合成事件 */ }
+                    }
+                    ev.preventDefault();
+                    // 设计室：指针进入画布 → 展示落点预览，不再参与抽屉内换序
+                    if (boardOn && typeof this.boardDropNorm === 'function') {
+                        const norm = this.boardDropNorm(i, ev.clientX, ev.clientY);
+                        if (norm) {
+                            dropNorm = norm;
+                            grid.querySelectorAll('.photo-lib-item.drag-over').forEach(x => x.classList.remove('drag-over'));
+                            if (typeof this.boardShowDropPreview === 'function') this.boardShowDropPreview(norm);
+                            return;
+                        }
+                        clearDropPreview();
+                    }
+                    grid.querySelectorAll('.photo-lib-item.drag-over').forEach(x => x.classList.remove('drag-over'));
+                    let over = null;
+                    for (const it of grid.querySelectorAll('.photo-lib-item')) {
+                        const r = it.getBoundingClientRect();
+                        if (ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom) {
+                            over = it; break;
+                        }
+                    }
+                    if (over) {
+                        over.classList.add('drag-over');
+                        const idx = Number(over.dataset.idx);
+                        target = Number.isInteger(idx) && idx >= 0 ? idx : i;
+                    } else target = i;
+                };
+                const onUp = (ev) => {
+                    card.removeEventListener('pointermove', onMove);
+                    card.removeEventListener('pointerup', onUp);
+                    card.removeEventListener('pointercancel', onUp);
+                    grid.classList.remove('dragging');
+                    card.classList.remove('dragging');
+                    grid.querySelectorAll('.photo-lib-item.drag-over').forEach(x => x.classList.remove('drag-over'));
+                    // 松手仍在画布内就按最新指针位置再算一次落点；否则沿用拖动中最后的预览位置
+                    let finalNorm = dropNorm;
+                    if (finalNorm && ev && typeof this.boardDropNorm === 'function') {
+                        const upNorm = this.boardDropNorm(i, ev.clientX, ev.clientY);
+                        if (upNorm) finalNorm = upNorm;
+                    }
+                    clearDropPreview();
+                    if (!dragging) return;
+                    this._thumbDragMoved = true;
+                    // click 在 pointerup 之后同步派发，setTimeout(0) 保证它已经过去才复位
+                    setTimeout(() => { this._thumbDragMoved = false; }, 0);
+                    if (finalNorm && typeof this.boardAddFrameNorm === 'function') {
+                        this.boardAddFrameNorm(finalNorm);
+                        return;
+                    }
+                    if (target !== i) this.reorderImages(i, target);
+                };
+                card.addEventListener('pointermove', onMove);
+                card.addEventListener('pointerup', onUp);
+                card.addEventListener('pointercancel', onUp);
             });
             grid.appendChild(card);
         });
@@ -305,6 +439,7 @@ window.App = Object.assign(window.App || {}, {
             this._sideModeBeforePuzzle = null;
             if (this.setSideMode) this.setSideMode(back, { activateTab: false });
         }
+        if (this.syncPhotoDrawerEntry) this.syncPhotoDrawerEntry();
     },
 
     buildPuzzleLayoutBtns() {
@@ -782,6 +917,8 @@ window.App = Object.assign(window.App || {}, {
     },
 
     refreshPuzzleUI() {
+        // 拼图被撤销 / 外部关掉时，照片入口与照片抽屉要跟着退场
+        if (typeof this.syncPhotoDrawerEntry === 'function') this.syncPhotoDrawerEntry();
         if (!this.template) return;
         const $ = this.$;
         const pk = this.template.puzzle || (this.template.puzzle = this.defaultTemplate().puzzle);

@@ -134,6 +134,13 @@
     function render() {
         const host = document.getElementById('textParams');
         if (!host || !t) return;
+        // 机型卡的文字排版写在模板图层里（bind: exif.spec / exif.date），
+        // 这里的签名/文字行/参数条对它无效，直接收起来。
+        if (t.device && t.device.id) {
+            ctls = [];
+            host.innerHTML = '<p class="note">机型卡文字在「机型」页调；相机参数由 EXIF 自动填入。</p>';
+            return;
+        }
         ctls = [];
         const decor = t.decorConfig || (t.decorConfig = {});
         const lines = decor.textLines || (decor.textLines = []);

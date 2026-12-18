@@ -23,6 +23,12 @@
       </div>
     </div>
 
+    <div class="tabbar" id="mainTabs">
+      <button type="button" data-tab="style" class="on">风格</button>
+      <button type="button" data-tab="device">机型</button>
+    </div>
+
+    <div id="styleView">
     <div class="style-head">
       <label for="presetSearch">风格</label>
       <span id="presetCount" class="count">0</span>
@@ -42,6 +48,11 @@
       <summary>文字与签名</summary>
       <div id="textParams" class="params"></div>
     </details>
+    </div>
+
+    <div id="deviceView" hidden>
+      <div id="devicePanel" class="device-panel"></div>
+    </div>
 
     <details id="exifPanel" class="sec">
       <summary>相机参数<span id="exifHint" class="hint"></span></summary>
@@ -144,6 +155,10 @@
   <script src="js/exif.js"></script>
   <script src="js/focal-eq.js"></script>
   <script src="js/app-ai-layers.js"></script>
+  <script src="js/device-schema.js"></script>
+  <script src="js/device-layouts.js"></script>
+  <script src="js/device-bundle.js"></script>
+  <script src="js/device-panel.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/engine-styles.js"></script>
   <script src="js/main.js"></script>

@@ -351,6 +351,56 @@ function killRinging(d, n) {
     }
     return hit;
 }
+// Lanczos 振铃被 killRinging 抹成 alpha=0 后，机身内部会留下若干极小透明孤块。
+// 这些孤块不是屏幕洞，但会让「找内部透明区域」的测试/取景逻辑把整台机身当成洞。
+// 只补面积小于阈值的内部孤块：大洞（屏幕）保留，机身外轮廓（连到画布边）不动。
+function fillSmallInteriorHoles(d, W, H, maxArea) {
+    const n = W * H;
+    const tr = new Uint8Array(n);
+    for (let i = 0; i < n; i++) tr[i] = d[i * 4 + 3] < 16 ? 1 : 0;
+    const ext = new Uint8Array(n), stack = new Int32Array(n);
+    let sp = 0;
+    const seed = (p) => { if (tr[p] && !ext[p]) { ext[p] = 1; stack[sp++] = p; } };
+    for (let x = 0; x < W; x++) { seed(x); seed((H - 1) * W + x); }
+    for (let y = 0; y < H; y++) { seed(y * W); seed(y * W + W - 1); }
+    while (sp) {
+        const p = stack[--sp], x = p % W, y = (p - x) / W;
+        if (x > 0) seed(p - 1);
+        if (x < W - 1) seed(p + 1);
+        if (y > 0) seed(p - W);
+        if (y < H - 1) seed(p + W);
+    }
+    const seen = new Uint8Array(n);
+    let filled = 0;
+    for (let p0 = 0; p0 < n; p0++) {
+        if (!tr[p0] || ext[p0] || seen[p0]) continue;
+        sp = 0; stack[sp++] = p0; seen[p0] = 1;
+        const list = [];
+        while (sp) {
+            const p = stack[--sp]; list.push(p);
+            const x = p % W, y = (p - x) / W;
+            for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+                if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                const q = ny * W + nx;
+                if (tr[q] && !seen[q]) { seen[q] = 1; stack[sp++] = q; }
+            }
+        }
+        if (list.length > maxArea) continue; // 大洞是屏幕，留着
+        for (const p of list) {
+            const x = p % W, y = (p - x) / W;
+            let r = 0, g = 0, b = 0, c = 0;
+            for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+                if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                const q = ny * W + nx;
+                if (d[q * 4 + 3] >= 16) { r += d[q * 4]; g += d[q * 4 + 1]; b += d[q * 4 + 2]; c++; }
+            }
+            if (!c) continue;
+            d[p * 4] = r / c; d[p * 4 + 1] = g / c; d[p * 4 + 2] = b / c; d[p * 4 + 3] = 255;
+            filled++;
+        }
+    }
+    return filled;
+}
 function hires(cfg, hole) {
     const png = PNG.sync.read(fs.readFileSync(path.join(DEV, cfg.id + '-src.png')));
     const W = png.width, H = png.height, S = 2, nW = W * S, nH = H * S;
@@ -359,6 +409,8 @@ function hires(cfg, hole) {
     let ring = killRinging(hi, nW * nH);
     unsharp(hi, nW, nH, 0.55);
     ring += killRinging(hi, nW * nH);
+    const filled = fillSmallInteriorHoles(hi, nW, nH, 4000);
+    console.log('hires interior specks filled', filled);
     const srcOut = new PNG({ width: nW, height: nH });
     hi.forEach((v, i) => { srcOut.data[i] = v; });
     fs.writeFileSync(path.join(DEV, cfg.id + '-src.png'), PNG.sync.write(srcOut, { colorType: 6 }));

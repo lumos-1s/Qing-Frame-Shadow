@@ -99,6 +99,7 @@ window.App = Object.assign(window.App || {}, {
     // 模板是否已含有效边框设置(区别于默认原图模板)
     hasBorderSettings(t) {
         if (!t) return false;
+        if (t.board && t.board.enabled) return true;
         if (Array.isArray(t.aiLayers) && t.aiLayers.length) return true;
         if (Array.isArray(t.layers) && t.layers.length) return true;
         if (t.templateName || t.templateTag || t.photoFrameStyle) return true;
@@ -132,9 +133,13 @@ window.App = Object.assign(window.App || {}, {
         if (this._dragEl && this._dragEl.ref) {
             return { ref: this._dragEl.ref, kind: this._dragEl.kind || 'text' };
         }
-        if (this._rotEl && this._rotEl.ref) return { ref: this._rotEl.ref, kind: 'text' };
+        // kind 必须用状态里记的真实类型：之前写死 'text'，照片框（frame）拖角缩放/
+        // 旋转时会被当成文字走快通道（blit 旧底图 + 只重画文字），画面等到松手才跳变。
+        if (this._rotEl && this._rotEl.ref) {
+            return { ref: this._rotEl.ref, kind: this._rotEl.kind || 'text' };
+        }
         if (this._resizeEl && this._resizeEl.ref) {
-            return { ref: this._resizeEl.ref, kind: 'text', isAi: !!this._resizeEl.isAi };
+            return { ref: this._resizeEl.ref, kind: this._resizeEl.kind || 'text', isAi: !!this._resizeEl.isAi };
         }
         return null;
     },
@@ -277,7 +282,9 @@ window.App = Object.assign(window.App || {}, {
             // 之后每帧 blit 背景 + 只重绘这一层。背景层/照片槽位不能这么干——
             // 它们盖在照片下面，补画到最上层会遮住照片，只能整帧合成。
             const aiFast = aiKind && this.aiLayerFastOk(xf.ref);
-            const xfRef = xf && xf.ref && (!aiKind || aiFast) ? xf.ref : null;
+            // 照片框不套快通道：它在 renderBoard 里是整帧重画（数量少，成本可忽略），
+            // _drawDraggedEl 也没有 frame 分支，走快通道会出现「拖动时框不动、松手才跳」。
+            const xfRef = xf && xf.ref && xf.kind !== 'frame' && (!aiKind || aiFast) ? xf.ref : null;
             if (xfRef && this._dragBaseValid()) {
                 this._blitDragBase();
                 this._drawDraggedEl(this.dom.canvas.getContext('2d'), xfRef, xf.kind);
@@ -379,6 +386,23 @@ window.App = Object.assign(window.App || {}, {
         }
         if (!Array.isArray(t.logoElements)) t.logoElements = [];
         t.logoElements = t.logoElements.filter(isObj).slice(0, 500);
+        // 自由画板：缺省补空壳；frames 只留对象并补齐缺省样式，旧模板/坏工程都能安全消费
+        if (!isObj(t.board)) t.board = { enabled: 0, ratio: '4:5', bgColor: '#ffffff', frames: [] };
+        if (!Array.isArray(t.board.frames)) t.board.frames = [];
+        t.board.frames = t.board.frames.filter(isObj).slice(0, 60);
+        for (const f of t.board.frames) {
+            for (const k of ['x', 'y', 'w', 'h', 'rot', 'z', 'radius', 'zoom', 'offsetX', 'offsetY', 'opacity']) {
+                const n = Number(f[k]);
+                if (k === 'w') f[k] = Number.isFinite(n) && n > 0 ? n : 0.4;
+                else if (k === 'h') f[k] = Number.isFinite(n) && n > 0 ? n : 0.4;
+                else if (k === 'opacity') f[k] = Number.isFinite(n) ? n : 100;
+                else if (k === 'zoom') f[k] = Number.isFinite(n) && n > 0 ? n : 1;
+                else f[k] = Number.isFinite(n) ? n : 0;
+            }
+            if (!isObj(f.border)) f.border = { color: '#ffffff', width: 0 };
+            if (!isObj(f.shadow)) f.shadow = { enabled: 1, blur: 0.018, offsetY: 0.01, opacity: 0.32 };
+            if (f.fit !== 'contain') f.fit = 'cover';
+        }
         if (!isObj(t.puzzle)) t.puzzle = this.defaultTemplate().puzzle;
         for (const k of ['slots', 'axisVals', 'captions', 'gapCaptions']) {
             if (!isObj(t.puzzle[k])) t.puzzle[k] = {};

@@ -77,16 +77,17 @@ window.App = Object.assign(window.App || {}, {
             });
         }
 
-        // 左侧「边框 / 我的调色 / 机型」多模式
-        // 照片库（sideTabPhoto）不在这里绑：它是拼图页签临时切过去的，由拼图逻辑控制。
-        const tabs = [$('sideTabBorder'), $('sideTabGrade'), $('sideTabDevice')];
+        // 左侧轨道抽屉：素材 / 调色 / 照片 / 机型 / 模板 / 文字 / Logo。
+        // 照片入口默认 hidden，只在拼图 / 设计室任务态由 syncPhotoDrawerEntry 放出来。
+        // 轨道按钮沿用旧 id（sideTabXxx），旧脚本/测试按 .active 与 body hidden 读状态。
+        const tabs = [$('sideTabBorder'), $('sideTabGrade'), $('sideTabDevice'), $('sideTabPhoto'), $('sideTabTemplate'), $('sideTabText'), $('sideTabLogo')];
         for (const tab of tabs) {
             if (!tab) continue;
             tab.addEventListener('click', () => this.setSideMode(tab.dataset.sideMode));
         }
         let savedMode = '';
         try { savedMode = localStorage.getItem('qfs_side_mode') || ''; } catch (_) { /* 隐私模式 */ }
-        this.setSideMode((savedMode === 'grade' || savedMode === 'device') ? savedMode : 'border', { activateTab: false });
+        this.setSideMode((savedMode === 'grade' || savedMode === 'device' || savedMode === 'template' || savedMode === 'text' || savedMode === 'logo') ? savedMode : 'border', { activateTab: false });
         // 边框模式不预读调色库：真正切到「我的调色」时 setSideMode 才发起读取，
         // 不给启动首帧和不用预设的用户增加一次磁盘扫描。
 
@@ -109,16 +110,27 @@ window.App = Object.assign(window.App || {}, {
     /* ══ 左侧双模式 ══ */
 
     setSideMode(mode, opts) {
-        const m = (mode === 'grade' || mode === 'photo' || mode === 'device') ? mode : 'border';
+        let m = (mode === 'grade' || mode === 'photo' || mode === 'device' || mode === 'template' || mode === 'text' || mode === 'logo') ? mode : 'border';
+        // 照片抽屉是拼图 / 设计室的任务面板：平时不占左轨，程序化调进来也落回素材库
+        if (m === 'photo' && typeof this.photoDrawerAvailable === 'function' && !this.photoDrawerAvailable()) m = 'border';
         const prevMode = this._sideMode;
         if (this._sideMode !== m) this._endGradePresetHover(true);
+        // 记一下进「文字」抽屉前停在哪，点「去调」跳去画布时好还原
+        if (m === 'text' && prevMode && prevMode !== 'text' && prevMode !== 'photo' && prevMode !== 'grade') {
+            this._sideModeBeforeText = prevMode;
+        }
         this._sideMode = m;
+        // 照片入口的显隐跟着任务态走（拼图 / 设计室开着才露出）
+        if (typeof this.syncPhotoDrawerEntry === 'function') this.syncPhotoDrawerEntry();
         const aside = this.$('sidebar');
         if (aside) {
             aside.classList.toggle('mode-grade', m === 'grade');
             aside.classList.toggle('mode-border', m === 'border');
             aside.classList.toggle('mode-photo', m === 'photo');
             aside.classList.toggle('mode-device', m === 'device');
+            aside.classList.toggle('mode-template', m === 'template');
+            aside.classList.toggle('mode-text', m === 'text');
+            aside.classList.toggle('mode-logo', m === 'logo');
         }
         const borderBody = this.$('sideBorderBody');
         const gradeBody = this.$('sideGradeBody');
@@ -128,14 +140,38 @@ window.App = Object.assign(window.App || {}, {
         if (photoBody) photoBody.hidden = m !== 'photo';
         const deviceBody = this.$('sideDeviceBody');
         if (deviceBody) deviceBody.hidden = m !== 'device';
-        for (const [id, key] of [['sideTabBorder', 'border'], ['sideTabGrade', 'grade'], ['sideTabPhoto', 'photo'], ['sideTabDevice', 'device']]) {
+        const templateBody = this.$('sideTemplateBody');
+        if (templateBody) templateBody.hidden = m !== 'template';
+        const textBody = this.$('sideTextBody');
+        if (textBody) textBody.hidden = m !== 'text';
+        const logoBody = this.$('sideLogoBody');
+        if (logoBody) logoBody.hidden = m !== 'logo';
+        // 模板面板的 .active 是缩略图渲染的「在不在前台」开关（见 app-templates 的 _renderTplThumbs）
+        const tplPanel = this.$('panel-template');
+        if (tplPanel) tplPanel.classList.toggle('active', m === 'template');
+        // 文字面板的 .active 兼容旧脚本/测试的 class 读法；实际显隐由外层 #sideTextBody[hidden] 控制
+        const textPanel = this.$('panel-text');
+        if (textPanel) textPanel.classList.toggle('active', m === 'text');
+        for (const [id, key] of [['sideTabBorder', 'border'], ['sideTabGrade', 'grade'], ['sideTabPhoto', 'photo'], ['sideTabDevice', 'device'], ['sideTabTemplate', 'template'], ['sideTabText', 'text'], ['sideTabLogo', 'logo']]) {
             const tab = this.$(id);
             if (!tab) continue;
             const on = key === m;
             tab.classList.toggle('active', on);
             tab.setAttribute('aria-selected', on ? 'true' : 'false');
         }
-        // 照片库是拼图页签的临时模式，不写进偏好，重启后仍是用户上次选的边框/调色。
+        const title = this.$('sideDrawerTitle');
+        if (title) {
+            title.textContent = ({ border: '素材库', grade: '调色预设', photo: '照片库', device: '机型库', template: '我的样式', text: '独立文字', logo: 'Logo 图标库' })[m] || '素材库';
+        }
+        // 预设视图切换（列表 / 缩略图网格）只属于素材抽屉
+        const presetView = this.$('btnPresetView');
+        if (presetView) presetView.hidden = m !== 'border';
+        // 左轨停在「机型」库时右栏不显示「边框」子页（机型卡本身也不适用）；
+        // 离开机型后恢复。放在各分支 return 之前，保证每次切换都同步。
+        if (typeof this.syncCanvasSubTabAvailability === 'function') this.syncCanvasSubTabAvailability();
+        // 机型库模式下「文字信息」里的 EXIF 参数条也要收起；切走时恢复（模板守卫在函数内）。
+        if (this.template && typeof this.updatePersonalVisibility === 'function') this.updatePersonalVisibility();
+        // 照片库是拼图页签的临时模式，不写进偏好，重启后仍是用户上次选的边框/调色/机型/模板。
         if (m !== 'photo') {
             try { localStorage.setItem('qfs_side_mode', m); } catch (_) { /* 隐私模式 */ }
         }
@@ -145,6 +181,14 @@ window.App = Object.assign(window.App || {}, {
         }
         if (m === 'photo') {
             if (this.renderPhotoLibrary) this.renderPhotoLibrary();
+            return;
+        }
+        if (m === 'template') {
+            if (this.refreshTemplates) this.refreshTemplates();
+            return;
+        }
+        if (m === 'logo') {
+            if (this.renderLogoPools) this.renderLogoPools();
             return;
         }
         if (m === 'grade') {

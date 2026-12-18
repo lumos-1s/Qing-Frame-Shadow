@@ -58,11 +58,11 @@ const PROBE = `(async () => {
     if (!A || !D) return { missing: true };
     await wait(250);
 
-    // ── 1. 页签收成一行 ──
-    const allTabs = Array.prototype.slice.call(document.querySelectorAll('#inspTabs .tab[data-tab]'));
-    const primary = allTabs.filter((t) => !t.closest('#tabMoreMenu')).map((t) => t.dataset.tab);
-    const inMenu = allTabs.filter((t) => !!t.closest('#tabMoreMenu')).map((t) => t.dataset.tab);
-    const sep = !!document.querySelector('#inspTabs .tab-sep, #inspTabs .tabs-tool-label');
+    // ── 1. 右栏只剩「属性 / 调色」两个页签（P0）──
+    const inspTabEls = Array.prototype.slice.call(document.querySelectorAll('#inspTabs .tab[data-insp]'));
+    const primary = inspTabEls.map((t) => t.dataset.insp);
+    const inMenu = [];
+    const sep = false;
     const tabsH = $('inspTabs').getBoundingClientRect().height;
     // 高度取整会卡在 45.5→46 的边界；直接按子项中心点判断是不是同一行。
     const tabRows = new Set(Array.prototype.slice.call($('inspTabs').children)
@@ -72,31 +72,18 @@ const PROBE = `(async () => {
             return Math.round((r.top + r.bottom) / 2 / 10);
         })).size;
 
-    // ── 2. 更多菜单：打开 / 选中 / 回显 / 关闭 ──
-    const moreBtn = $('btnTabMore');
-    const menu = $('tabMoreMenu');
-    moreBtn.click();
-    const opened = !menu.hidden && moreBtn.getAttribute('aria-expanded') === 'true';
-    // 「弹层没 hidden」不等于「用户看得见」：页签栏为了单行曾加 overflow-x:auto，
-    // 祖先带 overflow 会把这层绝对定位的菜单整块裁掉（菜单高 169px、栏高 46px），
-    // 点开就是一片空白。用命中测试断言它真的画在最上层。
-    // 用菜单项中心做命中测试：菜单变矮后，整块菜单的几何中心可能正好落在分隔线上
-    // （分隔线 pointer-events:none），那样会误报「菜单没画出来」。
-    const mr = menu.querySelector('[data-tab="template"]').getBoundingClientRect();
-    const hitEl = document.elementFromPoint(
-        Math.round(mr.left + mr.width / 2), Math.round(mr.top + mr.height / 2));
-    const menuPaint = {
-        inMenu: !!hitEl && !!hitEl.closest('#tabMoreMenu'),
-        hit: hitEl ? (hitEl.id || hitEl.className || hitEl.tagName) : null,
-        h: Math.round(menu.getBoundingClientRect().height)
-    };
-    menu.querySelector('[data-tab="template"]').click();
+    // ── 2. 上下文切换：我的样式走左栏「模板」抽屉，右栏回到画布属性；调色单独页签 ──
+    A.switchTab('template');
     await wait(60);
-    const onTemplate = $('panel-template').classList.contains('active');
-    const label = moreBtn.textContent.trim();
-    const closed = menu.hidden;
+    const onTemplate = !$('sideTemplateBody').hidden && $('panel-template').classList.contains('active')
+        && $('sideTabTemplate').classList.contains('active');
+    const templateTab = $('sideTabTemplate').dataset.sideMode;
+    const templateUsesProps = $('inspTabProps').classList.contains('active')
+        && $('inspTabProps').dataset.tab === 'canvas';
     A.switchTab('grade');
     await wait(60);
+    const gradeActive = $('inspTabGrade').classList.contains('active')
+        && $('inspTabProps').getAttribute('aria-selected') === 'false';
 
     // ── 2b. 调色操作收进标题 + 降级 chip ──
     const gradeGrp = $('grpGrade');
@@ -123,7 +110,7 @@ const PROBE = `(async () => {
     const noticeText = ($('foldNoticeText') || {}).textContent || '';
     $('btnExpandAll').click();
     const afterExpand = { folded: D.state().folded.length, noticeHidden: $('foldNotice').hidden };
-    $('btnMenuFoldReset').click();
+    $('btnFoldReset').click();
     const afterReset = D.state().folded.slice();
 
     // 折叠组不能被 syncEmptyGroups 当成「空组」把标题一起藏掉
@@ -177,7 +164,7 @@ const PROBE = `(async () => {
     bwTitle.click();
     $('btnDensityCompact').click();
     $('btnDensityAuto').click();
-    $('btnMenuFoldReset').click();
+    $('btnFoldReset').click();
 
     // ── 7. 最窄栏宽下页签不横向溢出 ──
     insp.style.width = '260px';
@@ -186,7 +173,7 @@ const PROBE = `(async () => {
     insp.style.width = '';
 
     return {
-        primary, inMenu, sep, tabsH, tabRows, opened, menuPaint, onTemplate, label, closed,
+        primary, inMenu, sep, tabsH, tabRows, onTemplate, templateTab, templateUsesProps, gradeActive,
         gradeTitleText, oldActRow, gradeActionIds, gradeMenuOpen, gradeMenuClosed,
         sideDup, envChip, envOff,
         defFolded, noticeShown, noticeText, afterExpand, afterReset, titleAlive, foldAlive,
@@ -219,17 +206,16 @@ async function main() {
     catch (e) { check(false, '探针执行', String(e && e.message)); }
     if (res) {
         if (res.missing) check(false, '模块已加载', 'QfsPanelDensity 未定义');
-        check(res.primary.join(',') === 'canvas,text,grade,logo,puzzle,grid'
-            && res.inMenu.join(',') === 'template' && !res.sep
+        check(res.primary.join(',') === 'props,grade' && res.inMenu.length === 0 && !res.sep
             && res.tabRows === 1 && res.tabsH < 60,
-            '页签收成一行：拼图/切图提为主位图标，「更多」只保留样式，高度不再占两排',
-            JSON.stringify({ primary: res.primary, inMenu: res.inMenu, sep: res.sep, h: res.tabsH, rows: res.tabRows }));
-        check(res.menuPaint && res.menuPaint.inMenu,
-            '「更多」弹层真的画出来了（不被页签栏 overflow 裁掉）',
-            JSON.stringify(res.menuPaint));
-        check(res.opened && res.onTemplate && res.closed && /样式/.test(res.label),
-            '更多菜单可开合，切到隐藏页签后按钮回显当前页签名',
-            JSON.stringify({ opened: res.opened, onTemplate: res.onTemplate, closed: res.closed, label: res.label }));
+            '右栏收成一行两个页签：属性 / 调色（不再有更多菜单）',
+            JSON.stringify({ primary: res.primary, h: res.tabsH, rows: res.tabRows }));
+        check(res.onTemplate && res.templateUsesProps && res.templateTab === 'template',
+            '我的样式搬到左栏「模板」抽屉；右栏「属性」留在画布上下文',
+            JSON.stringify({ onTemplate: res.onTemplate, tab: res.templateTab, propsActive: res.templateUsesProps }));
+        check(res.gradeActive,
+            '切到调色：调色页签点亮，属性退出',
+            JSON.stringify({ gradeActive: res.gradeActive }));
         check(res.gradeTitleText === '基础' && !res.oldActRow && res.gradeActionIds.length === 5,
             '调色操作收进组标题，原来的五按钮行不再占位',
             JSON.stringify({ title: res.gradeTitleText, oldActRow: res.oldActRow, ids: res.gradeActionIds }));

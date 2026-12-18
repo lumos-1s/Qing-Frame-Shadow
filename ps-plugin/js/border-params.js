@@ -129,6 +129,12 @@
     function render() {
         const host = document.getElementById('borderParams');
         if (!host || !t) return;
+        // 机型卡走「机型」页的参数：边框的填充/描边/边距对 AI 图层模板无效，
+        // 摆出来就是用户点了不反应的死控件。
+        if (t.device && t.device.id) {
+            host.innerHTML = '<p class="note">机型卡在「机型」页调版式、纸色与背景模糊。</p>';
+            return;
+        }
         const list = defs();
         const style = String(t.photoFrameStyle || '').toUpperCase();
         const framed = !!style;

@@ -107,6 +107,29 @@ app.whenReady().then(async () => {
     check(info.worst <= 4,
         '虚化底片四边不泛白（边缘样点与内部背景色差 ≤ 4）', `最大差 ${info.worst} @ ${info.worstAt}`);
 
+    // 机型卡另选画布比例：基准框居中、多出来的区域用同一张照片虚化补满（不再露纸色）
+    await exec(`(() => { App.template.canvasRatio = '16:9'; if (App.normalizeTemplate) App.normalizeTemplate();
+        if (App.scheduleRender) App.scheduleRender(true); return true; })()`);
+    await sleep(900);
+    const ext = await exec(`(() => {
+        const cv = App.dom.canvas, g = cv.getContext('2d');
+        const W = cv.width, H = cv.height;
+        const d = g.getImageData(0, 0, W, H).data;
+        const at = (x, y) => { const i = (y * W + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+        const corners = [at(3, 3), at(W - 4, 3), at(3, H - 4), at(W - 4, H - 4)];
+        const isPhoto = corners.every((p) => Math.abs(p[0] - 60) <= 5 && Math.abs(p[1] - 80) <= 5 && Math.abs(p[2] - 100) <= 5);
+        const isPaper = corners.some((p) => Math.abs(p[0] - 247) <= 12 && Math.abs(p[1] - 244) <= 12 && Math.abs(p[2] - 236) <= 12);
+        return {
+            ratio: W / H, baseRatio: (App._canvasBaseW || W) / (App._canvasBaseH || H),
+            corners, isPhoto, isPaper
+        };
+    })()`);
+    console.log('延展测量', JSON.stringify(ext));
+    check(Math.abs(ext.ratio - 16 / 9) < 0.02 && Math.abs(ext.baseRatio - 16 / 9) < 0.02,
+        '改 16:9 后画布按比例延展', `ratio=${ext.ratio.toFixed(3)} base=${ext.baseRatio.toFixed(3)}`);
+    check(ext.isPhoto && !ext.isPaper,
+        '延展区用同一张照片虚化补满，四角不露米色纸', JSON.stringify(ext.corners));
+
     // 结构回归：带模糊的 cover 照片必须走离屏边缘延展，不能直接 drawImage + filter
     const src = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'js', 'app-ai-layers.js'), 'utf8');
     check(src.includes('drawBlurCoverClamped(') && /blurPx > 0 && !rot && !prot && fit !== 'contain'/.test(src),

@@ -2,11 +2,9 @@
  "templateName": "DJI OSMO ACTION 4",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "DJI",
- "model": "OSMO ACTION 4",
  "color": "black",
  "group": "dji-osmo-action-4",
- "category": "Vlog",
+ "body": "dji-osmo-action-4",
  "aliases": [
   "Osmo Action 4",
   "OSMO ACTION 4",
@@ -17,7 +15,9 @@
   "DJI Action 4",
   "大疆 Action 4",
   "大疆Action4",
-  "OA4"
+  "OA4",
+  "DJI Osmo Action 4",
+  "DJI OsmoAction4"
  ],
  "layers": [
   {
@@ -43,28 +43,28 @@
   },
   {
    "type": "line",
-   "x1": 0.24,
+   "x1": 0.22,
    "y1": 0.228,
-   "x2": 0.76,
+   "x2": 0.78,
    "y2": 0.228,
    "color": "#D6D0C2",
    "width": 1
   },
   {
    "type": "photo",
-   "x": 0.2377,
-   "y": 0.4085,
-   "w": 0.5768,
-   "h": 0.2168,
+   "x": 0.1762,
+   "y": 0.3964,
+   "w": 0.2921,
+   "h": 0.185,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.2377,
-   "y": 0.4085,
-   "w": 0.5768,
-   "h": 0.2168,
+   "x": 0.1762,
+   "y": 0.3964,
+   "w": 0.2921,
+   "h": 0.185,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
@@ -73,16 +73,16 @@
    "type": "image",
    "src": "assets/devices/dji-osmo-action-4.png",
    "x": 0.1,
-   "y": 0.35,
+   "y": 0.3248,
    "w": 0.8,
-   "h": 0.3355
+   "h": 0.3384
   },
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.79,
-   "text": "f/2.8 · 1/120 s · ISO 100",
-   "size": 0.014,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
    "color": "#4A524C",
    "align": "center",
    "weight": 500,
@@ -94,17 +94,20 @@
   {
    "type": "text",
    "x": 0.5,
-   "y": 0.818,
+   "y": 0.811,
    "text": "2026.12 · 杭州",
-   "size": 0.012,
+   "size": 0.011,
    "color": "#8C9289",
    "align": "center",
    "weight": 400,
-   "letterSpacing": 0.08,
+   "letterSpacing": 0.02,
    "maxW": 0.6,
    "maxLines": 1,
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "DJI",
+ "model": "OSMO ACTION 4",
+ "category": "Vlog"
 }

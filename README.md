@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=green" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.38-orange?style=flat-square" alt="Version 0.1.38"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.39-orange?style=flat-square" alt="Version 0.1.39"></a>
   <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-45-47848F?style=flat-square" alt="Electron 45"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows 10/11">
 </p>
@@ -48,6 +48,7 @@
 清框影把「加框 → 调色 → 写参数 → 出图」收进一个离线工作台。92 款边框、96 种风格，每一款都还能继续改：
 
 - **边框与排版** — 杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停先预览，点选即套用。
+- **自由画板** — 「版式」选「画板」后，画布不再放单张照片，而是摆上多个照片框自由排版：从照片库点图加框，拖动、拖角缩放、顶部把手旋转，框内取景可调缩放 / 偏移 / 圆角 / 白边 / 投影 / 透明度；文字、贴纸、Logo 照常叠加。右侧「元素」页签是图层列表（缩略图、显隐、置顶置底、复制粘贴），选中照片框时可直接改框内取景与外观。
 - **一句话选框（AI 导演 · 兜底入口 · 未随本版发布）** — 和「AI 破框」一起待在同一个 AI 窗口里，本版整窗关闭（`src/renderer/js/app-features.js` 的 `aiPanel`），代码与测试都保留。打开后的行为：说一句「做成旅行手账」或「给妈妈的生日卡」，模型先看一眼缩略图，再从 92 款边框里挑 4 款、写好标题与副标题，并附一句为什么选它。模型只负责「挑哪款 + 写什么字」，坐标、版式、渲染仍由引擎计算，所以最坏情况是挑错框，不会画出跑版的东西。它不在主路径上——进面板默认还是「生成 4 款」，只有不知道要什么时才点这一行小字，也不记住上次的选择。需要先在「AI 设置」里填一个兼容 OpenAI 的接口，本机跑的或云端的都行。
 - **AI 破框（图像模型直出 · 未随本版发布）** — 代码已就绪，随整个 AI 窗口一起关闭（外层 `aiPanel`，内层 `aiBreak`），等真实 Key 下验过保脸、耗时与网关兼容再打开。打开后的行为：把当前照片连同一段装裱描述交给图像模型，直接生成一张「3D 破框」成片：相框立在米白纸面上，主体元素越框而出、在纸面投下同向阴影。尺寸跟着原图方向走（横图 1536×1024 / 竖图 1024×1536 / 方图 1024×1024），输入框里写的字会作为「补充要求」一起发过去，不用改代码就能调纸色、框宽、留白。回来的是位图，作为一张新照片入库（状态栏写明成片尺寸），能继续调色、加字、导出——但没有图层，改不了那几笔「溢出」。入口在「AI 造型」面板里的一枚小胶囊，一次约 30–90 秒。<br>要单独填**图像模型**（如 `gpt-image-1`、`doubao-seedream-4-0-20260415`、`qwen-image-3.0`）：对话模型出不了图，拿它去请求画图接口只会换回 404，所以留空时不会拿上面的模型名顶上，而是直接告诉你还差这一项。地址本身没有画图接口的（DeepSeek、Kimi、Anthropic）会在发请求之前就拦下来，并说清该换成什么；只有对话接口的网关，界面上也会在「AI 设置」里提前标出来。带参考图的请求先走 `/images/edits`，网关没这个接口（火山方舟、阿里百炼、硅基流动这类）就自动退到 `/images/generations` 的 `image` 字段重试，成片时会注明是改道来的。模型不保证原样保留人物细节，重要片子先用小图试。
 - **调色** — 直方图、曲线、混色器、校准、蒙版、黑白与锐化，按「亮 / 颜色 / 效果」分段；色温/色调带吸管，点一下画面里的灰墙或白纸就定白平衡；按 J 开「溢出警示」，过曝的地方涂红、死黑的地方涂蓝，一眼看出该拉哪一块；一键自动调色，全程本地计算、可撤销。
@@ -74,9 +75,9 @@
 <a id="download"></a>
 ## 下载 · Download
 
-**当前版本 v0.1.38** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
+**当前版本 v0.1.39** — 从 [GitHub Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases) 下载 Windows 安装版（NSIS）或便携版。
 
-> **从 0.1.36 及更早版本升级**：0.1.37 起已改用签名更新清单，从 0.1.37 升级可直接在应用内检查更新；更早版本首次升级仍需能连上 GitHub 检查更新，或手动下载 0.1.38 覆盖安装（数据全部保留）。0.1.37 起检查更新改用带 Ed25519 签名的更新清单，可从 Gitee、镜像与 GitHub 并发获取并先验签，不再要求本机直连 GitHub。
+> **从 0.1.36 及更早版本升级**：0.1.37 起已改用签名更新清单，从 0.1.37 升级可直接在应用内检查更新；更早版本首次升级仍需能连上 GitHub 检查更新，或手动下载 0.1.39 覆盖安装（数据全部保留）。0.1.37 起检查更新改用带 Ed25519 签名的更新清单，可从 Gitee、镜像与 GitHub 并发获取并先验签，不再要求本机直连 GitHub。
 
 > **从 0.1.33 升级**：0.1.33 的内置更新有三处已知缺陷（点「重试」弹红色「异步错误」并显示英文 `Please check update first`；镜像下完停在 100% 不出「立即重启」；GitHub 直连很慢），已在 0.1.35 修复；但旧版无法自己修自己，请**手动下载安装一次**并覆盖安装（数据全部保留）：
 > [Qingframe-Setup-0.1.35-x64.exe](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/download/v0.1.35/Qingframe-Setup-0.1.35-x64.exe)（约 126 MB）·
@@ -117,6 +118,15 @@ npm run dist           # 打包 Windows 安装版 + 便携版
 
 <a id="whats-new"></a>
 ## 最近更新 · What's New
+
+### v0.1.39 · 2026-12-18
+
+- 新增「自由画板」版式：画布上可摆放多个照片框自由排版，框可拖动、拖角缩放、顶部把手旋转，并可调框内取景缩放 / 偏移、圆角、白边、投影与透明度；文字、贴纸、Logo 照常叠加，支持吸附辅助线。
+- 文字设置重排：左侧「文字」抽屉只放独立文字，画布落款、风格水印、签名 / 头像与拍摄信息迁到右侧「文字信息」子页。
+- 机型库扩充至 73 台：新增 Canon EOS 600D / 5D Mark IV / R50（黑 / 白）/ R50 V、Fujifilm X-T5、Hasselblad X2D II、Nikon D3000 / D3100 / D3200 / D3300 / D3400 / D5300 / D800、Sony A7R III / ZV-E1（黑 / 白）/ ZV-E10 II / ZV-E10（白）、DJI Osmo Action 3 / 6 / Nano / Pocket 3 / 4 Pro / RC Pro 2、Insta360 Ace Pro / Ace Pro 2 / GO 3S（白）等；多台机身素材更新为高清版。
+- 机型卡片改画布比例时整卡等比完整显示，多出来区域用同图虚化补满；手动修改右侧相机参数与等效焦距换算即时生效；机型场景自动隐藏无效的 EXIF 参数条 / 参数文字 / 签名头像。
+- 右侧「元素」图层列表可管理画板照片框；上传底图默认完整显示不裁切，可用「底图缩放」放大。
+- 修复右键菜单「1:1 实际大小 / 对比原图」无响应、调色重置 / 蒙版 / 曲线等操作无法撤销、面板窄时 EXIF 推荐卡被裁切等问题。
 
 ### v0.1.38 · 2026-12-16
 

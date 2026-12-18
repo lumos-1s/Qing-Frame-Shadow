@@ -51,19 +51,19 @@
   },
   {
    "type": "photo",
-   "x": 0.1697,
-   "y": 0.445,
-   "w": 0.4079,
-   "h": 0.1631,
+   "x": 0.1776,
+   "y": 0.4585,
+   "w": 0.4108,
+   "h": 0.1524,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.1697,
-   "y": 0.445,
-   "w": 0.4079,
-   "h": 0.1631,
+   "x": 0.1776,
+   "y": 0.4585,
+   "w": 0.4108,
+   "h": 0.1524,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
@@ -72,9 +72,9 @@
    "type": "image",
    "src": "assets/devices/sony-a6000.png",
    "x": 0.1,
-   "y": 0.3571,
+   "y": 0.3537,
    "w": 0.8,
-   "h": 0.2737
+   "h": 0.2806
   },
   {
    "type": "text",
@@ -99,7 +99,7 @@
    "color": "#8C9289",
    "align": "center",
    "weight": 400,
-   "letterSpacing": 0.08,
+   "letterSpacing": 0.02,
    "maxW": 0.6,
    "maxLines": 1,
    "bind": "exif.date",
