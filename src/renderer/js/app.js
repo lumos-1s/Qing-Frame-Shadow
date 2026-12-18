@@ -1586,7 +1586,7 @@ window.App = {
             canvas.style.cursor = 'grabbing';
         });
         // 双击文字 = 改内容（PS 的文字工具就是这条路；不用先去面板里找输入框）
-        // 双击空白 = 什么都不建；必须先点右侧「文字」→「添加文字」进入添加模式，
+        // 双击空白 = 什么都不建；必须先点左栏「文字」→「添加文字」进入添加模式，
         // 再双击画布才落字（位置就是双击点），避免浏览时误触新建文字。
         canvas.addEventListener('dblclick', e => {
             if (!this.image || this._textEditor) return;
@@ -1615,7 +1615,7 @@ window.App = {
                 return;
             }
             e.preventDefault();
-            this.setStatus('先点右侧「文字」→「添加文字」，再在画布上双击放置');
+            this.setStatus('先点左侧「文字」→「添加文字」，再在画布上双击放置');
         });
         // 悬停分隔线:换成 row/col-resize 光标 + 画布高亮线,让"可拖动"看得见
         canvas.addEventListener('mousemove', e => {
@@ -2479,6 +2479,10 @@ window.App = {
     // 否则用户到了画布页签还是看不到目标，等于没跳。
     gotoBlurTextGroup() {
         this.switchTab('canvas');
+        // 从文字抽屉点「去调」：顺便收起文字抽屉回素材，避免左栏还停在文字设置
+        if (this._sideMode === 'text' && typeof this.setSideMode === 'function') {
+            this.setSideMode(this._sideModeBeforeText || 'border', { activateTab: false });
+        }
         // 边框子页里没有这组滑块，先回到「画布与照片」再滚。
         this.setCanvasSubTab('basic');
         const grp = document.getElementById('grpBlurText');
@@ -2500,7 +2504,7 @@ window.App = {
     // 所以用 data 标记记账 —— 不碰它们,也就不存在误恢复。
     // 判可见用 computedStyle 而不是 offsetParent:面板本身隐藏时,行/组的 display 仍是各自的值。
     syncEmptyGroups() {
-        const groups = document.querySelectorAll('.insp-body .param-group');
+        const groups = document.querySelectorAll('.insp-body .param-group, .side-text-panel .param-group');
         for (let i = 0; i < groups.length; i++) {
             const g = groups[i];
             const shown = (el) => window.getComputedStyle(el).display !== 'none';
@@ -4963,7 +4967,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
        所以撤销栈、标签刷新、画布重绘不会出现第二套实现。 */
     enhanceRangeRows() {
         if (!this._rangeUi) this._rangeUi = {};
-        document.querySelectorAll('.tab-panel .param-row').forEach(row => {
+        document.querySelectorAll('.tab-panel .param-row, .side-text-panel .param-row').forEach(row => {
             const rng = row.querySelector('input[type=range]');
             const val = row.querySelector('.pval');
             if (!rng || !val || !rng.id) return;
@@ -6202,6 +6206,17 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         el.textContent = (w && h ? `${w} × ${h} px` : '尺寸未知') + (ratio ? ` · ${ratio}` : '') + raw;
     },
 
+    // 需要看左栏抽屉时（如添加/选中文字）：若素材栏被收起则展开，并记住这次显式展开
+    ensureSidebarOpen() {
+        const body = document.body;
+        if (!body || !body.classList.contains('sidebar-collapsed')) return;
+        try { localStorage.setItem('qfs_sidebar_collapsed', '0'); } catch (_) { /* 隐私模式 */ }
+        body.classList.remove('sidebar-collapsed');
+        this._sidebarAutoByGrid = false;
+        if (this.dom && this.dom.sidebarRail) this.dom.sidebarRail.hidden = true;
+        if (this._followFit && this.image) setTimeout(() => this.fitZoom(), 40);
+    },
+
     // 空状态: 没有照片时右侧面板置灰并显示中央提示; 导入照片后恢复
     // 注意: "继续上次会话"按钮的显隐由 checkDraftRestore 负责,这里不碰它
     updateEmptyState() {
@@ -6209,6 +6224,8 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         this.refreshPhotoMeta();
         const ins = this.dom.inspector;
         if (ins) ins.classList.toggle('no-image', empty);
+        // 文字抽屉已搬到左栏，空态也要跟着置灰收起（样式见 #sidebar.no-image）
+        if (this.dom.sidebar) this.dom.sidebar.classList.toggle('no-image', empty);
         if (this.dom.placeholder) this.dom.placeholder.style.display = empty ? 'flex' : 'none';
         if (this.dom.canvas) this.dom.canvas.style.display = empty ? 'none' : 'block';
         // 样式条同时收起:无照片时它还写着上一张图的样式,空态下是假信息(有图后由 applyModeControls 重写)

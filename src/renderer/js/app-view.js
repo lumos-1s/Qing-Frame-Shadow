@@ -29,8 +29,14 @@ window.App = Object.assign(window.App || {}, {
         // 任何显式缩放(滚轮/滑杆/输入/元素聚焦)都退出「跟随适应」:窗口变化不再自动重算
         this._followFit = false;
         this.zoom = nz;
-        this.dom.zoomInput.value = Math.round(nz * 100) + '%';
+        const zText = Math.round(nz * 100) + '%';
+        this.dom.zoomInput.value = zText;
         this.dom.zoomRange.value = Math.round(nz * 100);
+        // 顶栏缩放按钮与弹层读数跟同一个值，三处永不打架
+        const zLabel = document.getElementById('zoomLabel');
+        if (zLabel) zLabel.textContent = zText;
+        const zPopVal = document.getElementById('zoomPopValue');
+        if (zPopVal) zPopVal.textContent = zText;
         this.applyZoomStyle();
     },
     // 适配模式：
@@ -168,6 +174,18 @@ window.App = Object.assign(window.App || {}, {
         if (basic) basic.hidden = s !== 'basic';
         if (border) border.hidden = s !== 'border';
         if (device) device.hidden = s !== 'device';
+        // 右栏「属性」的上下文标题跟着子页 / 设计室模式走
+        this._syncCanvasContextTitle();
+    },
+
+    // 属性上下文小标题：画布与照片 / 边框参数 / 机型；进设计室（自由画板）时统一叫「设计室」
+    _syncCanvasContextTitle() {
+        if (this._activeTab !== 'canvas') return;
+        const ctx = document.getElementById('inspContext');
+        if (!ctx || ctx.hidden) return;
+        const boardOn = typeof this.boardEnabled === 'function' && this.boardEnabled();
+        const s = this._canvasSubTab || 'basic';
+        ctx.textContent = '属性 · ' + (boardOn ? '设计室' : ({ basic: '画布与照片', border: '边框参数', device: '机型' }[s] || '画布与照片'));
     },
 
     // 左栏跟随右栏页签：调色页自动切到调色预设，切图页自动收起素材栏。
@@ -211,29 +229,107 @@ window.App = Object.assign(window.App || {}, {
         }
     },
 
+    _inspContextTitle(name) {
+        return ({
+            canvas: '画布与照片', text: '文字', logo: '元素与图层',
+            template: '我的样式', puzzle: '拼图', grid: '切图'
+        })[name] || '画布与照片';
+    },
+
+    // 右栏两个页签（属性 / 调色）与左轨任务按钮（拼图 / 切图）的视觉同步。
+    // 业务逻辑仍按旧页签名（canvas / text / logo / template / puzzle / grid / grade）分流；
+    // 「属性」页签的 data-tab 跟着当前上下文走，旧脚本读 .tab.active.dataset.tab 仍拿得到上下文名。
+    _syncInspChrome(name) {
+        const tabs = this.dom.tabs;
+        const isGrade = name === 'grade';
+        const propBtn = document.getElementById('inspTabProps');
+        if (tabs) {
+            if (propBtn) {
+                tabs.querySelectorAll('.tab[data-tab]').forEach(t => {
+                    const on = t.dataset.insp === 'grade' ? isGrade : !isGrade;
+                    t.classList.toggle('active', on);
+                    t.setAttribute('aria-selected', on ? 'true' : 'false');
+                });
+                propBtn.dataset.tab = isGrade ? (this._lastPropTab || 'canvas') : name;
+            } else {
+                // 没有新外壳的页面（旧快照 / 同步到别处的副本）仍按旧规则点亮同名页签
+                tabs.querySelectorAll('.tab[data-tab]').forEach(t => {
+                    const on = t.dataset.tab === name;
+                    t.classList.toggle('active', on);
+                    t.setAttribute('aria-selected', on ? 'true' : 'false');
+                });
+            }
+        }
+        const ctx = document.getElementById('inspContext');
+        if (ctx) {
+            if (isGrade) { ctx.hidden = true; ctx.textContent = ''; }
+            else {
+                ctx.hidden = false;
+                ctx.textContent = '属性 · ' + this._inspContextTitle(name);
+                if (name === 'canvas' && typeof this._syncCanvasContextTitle === 'function') this._syncCanvasContextTitle();
+            }
+        }
+        for (const [id, key] of [['btnTaskPuzzle', 'puzzle'], ['btnTaskGrid', 'grid']]) {
+            const b = document.getElementById(id);
+            if (!b) continue;
+            const on = name === key;
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
+        const exit = document.getElementById('btnTaskExit');
+        if (exit) {
+            const inTask = name === 'puzzle' || name === 'grid';
+            exit.hidden = !inTask;
+            exit.textContent = name === 'grid' ? '退出切图' : (name === 'puzzle' ? '退出拼图' : '退出');
+        }
+    },
+
+    // 进入任务模式：把「属性」切到对应上下文（拼图 / 切图）。任务按钮自己也走这里，
+    // 再点一次当前任务就回画布（由 app.js 绑定）。
+    toggleTaskTab(name) {
+        if (this._activeTab === name) this.switchTab('canvas');
+        else this.switchTab(name);
+    },
+
     switchTab(name) {
         // 导出期间模板正被导出流程临时改写（元素按倍率放大、拼图可能被临时关掉）。
         // 切页签会触发 disablePuzzle() 把 enabled 置 0，后面几张就丢拼图了。
         if (this._exporting) { this.setStatus('正在导出，完成后再切换页签'); return; }
+        // P1：「我的样式」搬到左栏「模板」抽屉，右栏不再有模板面板。
+        // 旧调用点（switchTab('template')）统一转成打开模板抽屉，右栏回到画布属性。
+        if (name === 'template') {
+            if (typeof this.setSideMode === 'function') this.setSideMode('template');
+            name = 'canvas';
+        }
+        // 「文字」同样搬到左栏「文字」抽屉：旧调用点（添加文字 / 选中文字 / 入口按钮）
+        // switchTab('text') 统一转成打开文字抽屉，右栏回到画布属性。
+        if (name === 'text') {
+            if (typeof this.ensureSidebarOpen === 'function') this.ensureSidebarOpen();
+            if (typeof this.setSideMode === 'function') this.setSideMode('text');
+            name = 'canvas';
+        }
+        // 设计室（自由画板）与拼图 / 切图是互斥的创作模式：切进任务前先退出设计室
+        if ((name === 'puzzle' || name === 'grid')
+            && typeof this.boardEnabled === 'function' && this.boardEnabled()
+            && typeof this.setBoardMode === 'function') {
+            this.setBoardMode(false);
+        }
         // 边框不再是独立主页签，而是「画布」页里的第二个子页。
         // 旧调用方（测试 / 元素跳转）仍可 switchTab('border')，这里统一转到子页。
         let wantSub = null;
         if (name === 'border') { name = 'canvas'; wantSub = 'border'; }
-        this.dom.tabs.querySelectorAll('.tab[data-tab]').forEach(t => {
-            const on = t.dataset.tab === name;
-            t.classList.toggle('active', on);
-            t.setAttribute('aria-selected', on ? 'true' : 'false');
-        });
-        this.dom.panels.forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
+        if (!name) name = 'canvas';
+        if (name !== 'grade') this._lastPropTab = name;
+        this._activeTab = name;
+        this._syncInspChrome(name);
+        const activePanelId = name === 'canvas' ? 'panel-canvas' : ('panel-' + name);
+        this.dom.panels.forEach(p => p.classList.toggle('active', p.id === activePanelId));
         if (name === 'canvas') this.setCanvasSubTab(wantSub || this._canvasSubTab || 'basic');
         // 蒙版编辑层盖在画布上并接管 pointer 事件。离开调色页签时必须退出蒙版编辑，
         // 否则去 Logo/文字页拖元素时，点击会先被透明蒙版层吃掉（看起来像画布点不动）。
         if (name !== 'grade' && this._activeMaskId) this.setActiveMask(null);
         if (name === 'logo') this.renderLogoPools();
-        if (name === 'template') this.refreshTemplates();
-        // 照片库只在拼图页签露出；进/出拼图自动接管并还原左侧素材栏
-        const photoTab = document.getElementById('sideTabPhoto');
-        if (photoTab) photoTab.hidden = name !== 'puzzle';
+        // 照片抽屉常驻左轨（P1）；拼图进/出仍自动切过去并还原左侧上一个抽屉
         if (typeof this.updateSideModeForTab === 'function') this.updateSideModeForTab(name);
         // 离开拼图页签即退出拼图（切图也一样）：只关开关，版式与格子里的照片都留在模板里。
         // 不做「切回自动恢复」——用户明确要求点拼图外就取消。

@@ -267,6 +267,10 @@
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 3 8l9 4.5L21 8z"/><path d="M3 12.5 12 17l9-4.5"/><path d="M3 16.8 12 21.3l9-4.5"/></svg>
                         <span>模板</span>
                     </button>
+                    <button id="sideTabText" class="side-rail-btn" type="button" data-side-mode="text" role="tab" aria-selected="false" aria-controls="sideTextBody" title="文字：添加文字、字体字号颜色、相机参数与 EXIF 参数条">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6.5h14"/><path d="M12 6.5v12"/><path d="M8.5 18.5h7"/></svg>
+                        <span>文字</span>
+                    </button>
                     <button id="sideTabLogo" class="side-rail-btn" type="button" data-side-mode="logo" role="tab" aria-selected="false" aria-controls="sideLogoBody" title="Logo：内置标记 / 品牌 Logo / 自定义图标，按住拖到画布放置">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 7.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z"/></svg>
                         <span>Logo</span>
@@ -510,6 +514,496 @@
                         </div>
                     </div>
 
+                <div id="sideTextBody" class="side-body" hidden>
+                    <!-- ══ 左栏「文字」抽屉：自定义文字 + 相机参数(EXIF 参数条) 整体从右栏搬来，所有 id 不变 ══ -->
+                    <div class="side-text-panel" id="panel-text">
+<div class="param-group" id="grpCustomText">
+                            <div class="pg-title collapsible">自定义文字</div>
+                            <button class="mini-btn block" id="btnAddFreeText" aria-pressed="false" title="点一下按钮进入添加模式，再在画布上双击你要放字的位置；双击已有文字改内容，拖四角缩放，拖顶部圆点旋转">＋ 添加文字（双击画布放置）</button>
+                            <div class="el-status" id="txtStyleStatus">未选中文字</div>
+<!--                            <div class="pool-note">点上面的「添加文字」进入添加模式，再在画布上双击位置。放好后直接打字，Ctrl+Enter 或点空白处确认，Esc 取消。选中一段文字后，下面的字体 / 字号 / 颜色 / 字重 / 描边 / 阴影会立刻生效；位置 / 旋转 / 层级在「Logo → 元素管理」里调。</div>-->
+                            <div class="param-row" id="rowElTextContent" style="display:none">
+                                <label>文字</label>
+                                <textarea id="tfElText" class="ctl-tx" rows="2" placeholder="输入文字，支持多行；也可在画布上双击修改" title="支持多行：回车换行，Ctrl+Enter 或点空白处确认，Esc 取消"></textarea>
+                            </div>
+                            <div class="param-row" id="rowElTextFont" style="display:none">
+                                <label>字体</label>
+                                <select id="cbElTextFont" class="ctl-sel"></select>
+                            </div>
+                            <div class="param-row" id="rowElTextWeight" style="display:none">
+                                <label>字重</label>
+                                <select id="cbElTextWeight" class="ctl-sel">
+                                    <option value="300">细体 300</option>
+                                    <option value="400">常规 400</option>
+                                    <option value="500">中等 500</option>
+                                    <option value="600">半粗 600</option>
+                                    <option value="700">粗体 700</option>
+                                    <option value="900">特粗 900</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowElTextSize" style="display:none">
+                                <label>字号</label>
+                                <input type="range" id="slElTextSize" class="ctl-rng" min="8" max="400" step="1" value="48" />
+                                <input type="number" id="inpElTextSize" class="ctl-num" min="6" max="600" step="1" value="48" />
+                                <span class="pval" id="lblElTextSize"></span>
+                            </div>
+                            <div class="param-row" id="rowElTextColor" style="display:none">
+                                <label>颜色</label>
+                                <input type="color" id="cpElTextColor" class="ctl-cl" value="#ffffff" />
+                            </div>
+                            <div class="param-row" id="rowElTextDir" style="display:none">
+                                <label>文字方向</label>
+                                <select id="cbElTextDir" class="ctl-sel" title="横排 / 竖排（逐字直立，中文用）/ 侧排（整行旋转 90°，编号英文用）">
+                                    <option value="h">横排</option>
+                                    <option value="v">竖排（直立）</option>
+                                    <option value="side">侧排（旋转 90°）</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowElTextSpacing" style="display:none">
+                                <label>字距</label>
+                                <input type="range" id="slElTextSpacing" class="ctl-rng" min="0" max="40" step="1" value="0" />
+                                <span class="pval" id="lblElTextSpacing"></span>
+                            </div>
+                            <div class="param-row" id="rowElTextStroke" style="display:none">
+                                <label>描边</label>
+                                <input type="checkbox" id="chkElTextStroke" class="ctl-chk" title="给文字加描边，深色底/亮照片上都更清楚" />
+                                <input type="color" id="cpElTextStroke" class="ctl-cl" value="#000000" title="描边颜色" />
+                                <span class="chk-hint">颜色</span>
+                            </div>
+                            <div class="param-row" id="rowElTextStrokeWidth" style="display:none">
+                                <label>描边粗细</label>
+                                <input type="range" id="slElTextStrokeWidth" class="ctl-rng" min="1" max="40" step="1" value="3" />
+                                <span class="pval" id="lblElTextStrokeWidth"></span>
+                            </div>
+                            <div class="param-row" id="rowElTextShadow" style="display:none">
+                                <label>阴影</label>
+                                <input type="checkbox" id="chkElTextShadow" class="ctl-chk" title="给文字加投影，白字压亮背景时不再糊成一片" />
+                                <input type="color" id="cpElTextShadow" class="ctl-cl" value="#000000" title="阴影颜色" />
+                                <span class="chk-hint">颜色</span>
+                            </div>
+                            <div class="param-row" id="rowElTextShadowBlur" style="display:none">
+                                <label>阴影模糊</label>
+                                <input type="range" id="slElTextShadowBlur" class="ctl-rng" min="0" max="60" step="1" value="8" />
+                                <span class="pval" id="lblElTextShadowBlur"></span>
+                            </div>
+                            <div class="param-row" id="rowElTextShadowOffset" style="display:none">
+                                <label>阴影偏移</label>
+                                <input type="number" id="inpElTextShadowX" class="ctl-num ctl-num-sm" step="1" value="0" title="阴影水平偏移（像素）" />
+                                <input type="number" id="inpElTextShadowY" class="ctl-num ctl-num-sm" step="1" value="2" title="阴影垂直偏移（像素）" />
+                                <span class="chk-hint">X / Y</span>
+                            </div>
+                        </div>
+                        <div class="param-empty-note">导入照片后即可调节文字与相机信息</div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">参数文字</div>
+                            <div class="param-row" id="rowParamFontSize">
+                                <label>参数字号</label>
+                                <input type="range" id="slParamFontSize" class="ctl-rng" min="0" max="160" step="1" value="100" />
+                                <span class="pval pval-wide" id="lblParamFontSize"></span>
+                                <span class="pval-note" id="lblParamFontNote"></span>
+                            </div>
+                            <div class="param-row" id="rowParamScale" style="display:none;">
+                                <label>参数缩放</label>
+                                <input type="range" id="slParamScale" class="ctl-rng" min="50" max="300" step="5" value="100" />
+                                <span class="pval" id="lblParamScale"></span>
+                            </div>
+                            <div class="param-row" id="rowParamColor" style="display:none;">
+                                <label>参数颜色</label>
+                                <select id="cbParamColor" class="ctl-sel">
+                                    <option value="auto">自动</option>
+                                    <option value="#000">黑色</option>
+                                    <option value="#fff">白色</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowParamType" style="display:none;">
+                                <label>参数类型</label>
+                                <select id="cbParamType" class="ctl-sel">
+                                    <option value="0">完整参数</option>
+                                    <option value="1">居中参数</option>
+                                    <option value="2">日期参数</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowParamPos" style="display:none;">
+                                <label>参数位置</label>
+                                <select id="cbParamPosition" class="ctl-sel">
+                                    <option value="CENTER">居中</option>
+                                    <option value="RIGHT">居右</option>
+                                    <option value="SPLIT">分列</option>
+                                </select>
+                            </div>
+                            <!-- 底部两行字的几何（上下位置 / 行间距 / 品牌间距）留在画布栏：
+                                 参照系是照片底边，和「边距大小 / 图片缩放」同一屏调才顺。
+                                 这里只给入口 —— 否则用户在文字栏找不到，会以为没有这些设置。
+                                 注意「参数位置」是左/中/右，「上下位置」是垂直偏移，别混。 -->
+                            <div class="hint-box hint-goto" id="hintBlurTextWhere" style="display:none;">底部两行字的位置与间距在
+                                <button type="button" class="hint-link" id="btnGotoBlurText" title="切到「画布」页签并定位到「底部文字排版」">画布 › 底部文字排版</button>
+                                里调。</div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">品牌行</div>
+                            <div class="param-row" id="rowBrandSize" style="display:none;">
+                                <label>品牌大小</label>
+                                <input type="range" id="slBrandSize" class="ctl-rng" min="50" max="300" step="5" value="100" />
+                                <span class="pval" id="lblBrandSize"></span>
+                            </div>
+                            <div class="param-row" id="rowBrandLogo" style="display:none;">
+                                <label>品牌显示</label>
+                                <select id="chkBrandLogo" class="ctl-sel" title="仅Logo:品牌文字由自动匹配的 Logo 替换;不显示:隐藏品牌行">
+                                    <option value="0">仅文字</option>
+                                    <option value="1">文字+Logo</option>
+                                    <option value="2">仅Logo</option>
+                                    <option value="3">不显示品牌</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowSignModel" style="display:none;">
+                                <label>品牌行含型号</label>
+                                <input type="checkbox" id="chkSignModel" class="ctl-chk" />
+                                <span class="chk-hint">勾选后品牌行显示「品牌+型号」</span>
+                            </div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">玻璃条</div>
+                            <div class="param-row" id="rowGlassSize" style="display:none;">
+                                <label>玻璃条大小</label>
+                                <input type="range" id="slGlassSize" class="ctl-rng" min="50" max="200" step="5" value="100"
+                                       title="整体缩放底部玻璃条:高度、内边距、文字与阴影一起变,100% 为预设原始尺寸" />
+                                <span class="pval" id="lblGlassSize"></span>
+                            </div>
+                            <div class="param-row" id="rowGlassDate" style="display:none;">
+                                <label>显示日期</label>
+                                <input type="checkbox" id="chkGlassDate" class="ctl-chk" />
+                                <span class="chk-hint">勾选后在玻璃条右侧显示日期;关闭后参数行垂直居中</span>
+                            </div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">拍立得</div>
+                            <div class="param-row" id="rowPolaroidCaption" style="display:none;">
+                                <label>底部文字</label>
+                                <input type="text" id="inpPolaroidCaption" class="ctl-tx" placeholder="留空显示日期" />
+                            </div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">哈苏水印</div>
+                            <div class="param-row" id="rowHassyCaption" style="display:none;">
+                                <label>品牌文字</label>
+                                <input type="text" id="inpHassyCaption" class="ctl-tx" placeholder="留空自动识别相机品牌型号，与识别品牌相同时自动用品牌色" />
+                            </div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">苹果信息卡</div>
+                            <div class="hint-box" id="rowAppleHint" style="display:none;">文本留空 = 自动识别；左侧固定使用参数水印衬线字体，右侧字体可选。</div>
+
+                            <div class="param-row" id="rowAppleDate" style="display:none;">
+                                <label>日期</label>
+                                <input type="text" id="tfAppleDate" class="ctl-tx" placeholder="留空 = 当前日期时间" title="留空自动用当前日期时间，如 2024.07.10 14:35:17" />
+                            </div>
+                            <div class="param-row" id="rowAppleFont" style="display:none;">
+                                <label>参数字体</label>
+                                <select id="cbAppleFont" class="ctl-sel">
+                                    <option value="Trebuchet MS">Trebuchet MS（人文）</option>
+                                    <option value="Segoe UI">Segoe UI（系统）</option>
+                                    <option value="Microsoft YaHei">微软雅黑</option>
+                                    <option value="PingFang SC">苹方</option>
+                                    <option value="Helvetica">Helvetica</option>
+                                    <option value="Arial">Arial</option>
+                                    <option value="Georgia">Georgia（衬线）</option>
+                                    <option value="Times New Roman">Times New Roman</option>
+                                    <option value="Book Antiqua">Book Antiqua</option>
+                                    <option value="Bodoni MT">Bodoni MT</option>
+                                    <option value="Consolas">Consolas（等宽）</option>
+                                    <option value="Courier New">Courier New</option>
+                                    <option value="Arial Black">Arial Black</option>
+                                </select>
+                            </div>
+
+                            <div class="param-row" id="rowAppleShow" style="display:none;">
+                                <label>显示</label>
+                                <div class="apple-chips">
+                                    <label class="apple-chip" title="显示左侧相机品牌"><input type="checkbox" id="chkAppleShowBrand" class="ctl-chk" checked /><span>品牌</span></label>
+                                    <label class="apple-chip" title="显示左侧相机型号"><input type="checkbox" id="chkAppleShowModel" class="ctl-chk" checked /><span>型号</span></label>
+                                    <label class="apple-chip" title="显示右侧拍摄参数"><input type="checkbox" id="chkAppleShowParams" class="ctl-chk" checked /><span>参数</span></label>
+                                    <label class="apple-chip" title="显示右侧日期时间"><input type="checkbox" id="chkAppleShowDate" class="ctl-chk" checked /><span>日期</span></label>
+                                    <label class="apple-chip" title="显示右侧品牌 Logo"><input type="checkbox" id="chkAppleShowLogo" class="ctl-chk" checked /><span>Logo</span></label>
+                                    <label class="apple-chip" title="显示 Logo 与文字之间的竖线"><input type="checkbox" id="chkAppleShowLine" class="ctl-chk" checked /><span>竖线</span></label>
+                                </div>
+                            </div>
+
+                            <div class="param-row" id="rowAppleModelSize" style="display:none;">
+                                <label>型号字号</label>
+                                <input type="range" id="slAppleModelSize" class="ctl-rng" min="50" max="250" step="5" value="100" />
+                                <span class="pval" id="lblAppleModelSize"></span>
+                            </div>
+                            <div class="param-row" id="rowAppleParamSize" style="display:none;">
+                                <label>参数字号</label>
+                                <input type="range" id="slAppleParamSize" class="ctl-rng" min="50" max="250" step="5" value="100" />
+                                <span class="pval" id="lblAppleParamSize"></span>
+                            </div>
+                            <div class="param-row" id="rowAppleDateSize" style="display:none;">
+                                <label>日期字号</label>
+                                <input type="range" id="slAppleDateSize" class="ctl-rng" min="50" max="250" step="5" value="100" />
+                                <span class="pval" id="lblAppleDateSize"></span>
+                            </div>
+                            <div class="param-row" id="rowAppleLogoSize" style="display:none;">
+                                <label>Logo 大小</label>
+                                <input type="range" id="slAppleLogoSize" class="ctl-rng" min="30" max="300" step="5" value="100" />
+                                <span class="pval" id="lblAppleLogoSize"></span>
+                            </div>
+                            <div class="param-row" id="rowAppleLogoOpacity" style="display:none;">
+                                <label>Logo 不透明度</label>
+                                <input type="range" id="slAppleLogoOpacity" class="ctl-rng" min="0" max="100" step="1" value="60" />
+                                <span class="pval" id="lblAppleLogoOpacity"></span>
+                            </div>
+                            <div class="param-row" id="rowAppleLineWidth" style="display:none;">
+                                <label>竖线粗细</label>
+                                <input type="range" id="slAppleLineWidth" class="ctl-rng" min="20" max="500" step="5" value="100" />
+                                <span class="pval" id="lblAppleLineWidth"></span>
+                            </div>
+
+                            <div class="param-row" id="rowAppleColors" style="display:none;">
+                                <label>配色</label>
+                                <div class="apple-colors">
+                                    <label class="apple-color" title="主文字颜色"><input type="color" id="cpAppleText" class="ctl-cl" value="#1d1d1f" /><span>主文字</span></label>
+                                    <label class="apple-color" title="次要文字颜色"><input type="color" id="cpAppleSub" class="ctl-cl" value="#86868b" /><span>次要</span></label>
+                                    <label class="apple-color" title="竖线颜色"><input type="color" id="cpAppleLine" class="ctl-cl" value="#d2d2d7" /><span>竖线</span></label>
+                                    <label class="apple-color" title="信息条底色"><input type="color" id="cpAppleBarBg" class="ctl-cl" value="#ffffff" /><span>条底</span></label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">联名水印</div>
+                            <div class="hint-box" id="rowXmHint" style="display:none;">品牌字标与主文案留空 = 自动识别相机品牌型号；Logo 与品牌大小由「品牌显示」「参数字号」统一控制。</div>
+
+                            <div class="param-row" id="rowXmText1" style="display:none;">
+                                <label>字标/文案</label>
+                                <div class="apple-pair">
+                                    <input type="text" id="tfXmBrand" class="ctl-tx" placeholder="品牌字标 留空自动" title="如 XIAOMI；留空自动取相机品牌大写" />
+                                    <input type="text" id="tfXmLine1" class="ctl-tx" placeholder="主文案 留空自动" title="如 Photo by Xiaomi 13；留空自动生成" />
+                                </div>
+                            </div>
+                            <div class="param-row" id="rowXmText2" style="display:none;">
+                                <label>副文案</label>
+                                <input type="text" id="tfXmLine2" class="ctl-tx" placeholder="如 Leica custom 徕卡定制；留空不显示" />
+                            </div>
+                            <div class="param-row" id="rowXmPartner" style="display:none;">
+                                <label>联名 Logo</label>
+                                <input type="text" id="tfXmPartner" class="ctl-tx" placeholder="留空跟随相机品牌；也可填素材池里的品牌名" title="从品牌 Logo 素材池按名称取图；留空则跟随照片的相机品牌" />
+                            </div>
+
+                            <div class="param-row" id="rowXmShow" style="display:none;">
+                                <label>显示</label>
+                                <div class="apple-chips">
+                                    <label class="apple-chip" title="显示 Logo 与文案之间的细竖线"><input type="checkbox" id="chkXmShowDiv" class="ctl-chk" checked /><span>竖线</span></label>
+                                    <label class="apple-chip" title="底部黑色渐变，保证白字在亮图上可读"><input type="checkbox" id="chkXmShowScrim" class="ctl-chk" checked /><span>渐变</span></label>
+                                </div>
+                            </div>
+
+                            <div class="param-row" id="rowXmAlign" style="display:none;">
+                                <label>位置</label>
+                                <select id="cbXmAlign" class="ctl-sel">
+                                    <option value="0">左下</option>
+                                    <option value="1" selected>底部居中</option>
+                                    <option value="2">右下</option>
+                                </select>
+                            </div>
+
+                            <div class="param-row" id="rowXmFont" style="display:none;">
+                                <label>字体</label>
+                                <select id="cbXmFont" class="ctl-sel">
+                                    <option value="Courier New" selected>Courier New（等宽 · 默认）</option>
+                                    <option value="Arial">Arial（参数横条同款）</option>
+                                    <option value="Trebuchet MS">Trebuchet MS（人文）</option>
+                                    <option value="Segoe UI">Segoe UI（系统）</option>
+                                    <option value="Microsoft YaHei">微软雅黑</option>
+                                    <option value="PingFang SC">苹方</option>
+                                    <option value="Helvetica">Helvetica</option>
+                                    <option value="Georgia">Georgia（衬线）</option>
+                                    <option value="Times New Roman">Times New Roman</option>
+                                    <option value="Book Antiqua">Book Antiqua</option>
+                                    <option value="Bodoni MT">Bodoni MT</option>
+                                    <option value="Consolas">Consolas（等宽）</option>
+                                    <option value="Arial Black">Arial Black</option>
+                                </select>
+                            </div>
+
+                            <div class="param-row" id="rowXmBrandSize" style="display:none;">
+                                <label>字标字号</label>
+                                <input type="range" id="slXmBrandSize" class="ctl-rng" min="40" max="300" step="5" value="100" />
+                                <span class="pval" id="lblXmBrandSize"></span>
+                            </div>
+                            <div class="param-row" id="rowXmLineSize" style="display:none;">
+                                <label>文案字号</label>
+                                <input type="range" id="slXmLineSize" class="ctl-rng" min="40" max="300" step="5" value="100" />
+                                <span class="pval" id="lblXmLineSize"></span>
+                            </div>
+                            <div class="param-row" id="rowXmBrandTrack" style="display:none;">
+                                <label>字标字距</label>
+                                <input type="range" id="slXmBrandTrack" class="ctl-rng" min="0" max="50" step="1" value="16" />
+                                <span class="pval" id="lblXmBrandTrack"></span>
+                            </div>
+                            <div class="param-row" id="rowXmLineWeight" style="display:none;">
+                                <label>文案字重</label>
+                                <select id="cbXmLineWeight" class="ctl-sel">
+                                    <option value="300">细 300</option>
+                                    <option value="400">常规 400</option>
+                                    <option value="600" selected>中粗 600</option>
+                                    <option value="700">粗 700</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowXmLogoSize" style="display:none;">
+                                <label>Logo 大小</label>
+                                <input type="range" id="slXmLogoSize" class="ctl-rng" min="30" max="300" step="5" value="100" />
+                                <span class="pval" id="lblXmLogoSize"></span>
+                            </div>
+                            <div class="param-row" id="rowXmLogoOpacity" style="display:none;">
+                                <label>Logo 不透明度</label>
+                                <input type="range" id="slXmLogoOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" />
+                                <span class="pval" id="lblXmLogoOpacity"></span>
+                            </div>
+                            <div class="param-row" id="rowXmLogoColor" style="display:none;">
+                                <label>Logo 颜色</label>
+                                <div class="apple-chips" style="align-items:center;gap:8px">
+                                    <input type="color" id="cpXmLogo" class="ctl-cl" value="#ffffff" title="给单色 Logo 上色；彩色标（如徕卡红圆）建议勾选「原色」" style="width:26px;height:22px;padding:1px;border-radius:6px" />
+                                    <label class="apple-chip" title="保留素材本身颜色"><input type="checkbox" id="chkXmLogoRaw" class="ctl-chk" checked /><span>原色</span></label>
+                                </div>
+                            </div>
+                            <div class="param-row" id="rowXmPad" style="display:none;">
+                                <label>边距</label>
+                                <input type="range" id="slXmPad" class="ctl-rng" min="40" max="300" step="5" value="100" />
+                                <span class="pval" id="lblXmPad"></span>
+                            </div>
+                            <div class="param-row" id="rowXmScrim" style="display:none;">
+                                <label>渐变强度</label>
+                                <input type="range" id="slXmScrim" class="ctl-rng" min="0" max="100" step="1" value="45" />
+                                <span class="pval" id="lblXmScrim"></span>
+                            </div>
+
+                            <div class="param-row" id="rowXmColors" style="display:none;">
+                                <label>配色</label>
+                                <div class="apple-colors">
+                                    <label class="apple-color" title="字标与主文案颜色"><input type="color" id="cpXmText" class="ctl-cl" value="#ffffff" /><span>主文字</span></label>
+                                    <label class="apple-color" title="副文案颜色"><input type="color" id="cpXmSub" class="ctl-cl" value="#d9d9d9" /><span>副文字</span></label>
+                                    <label class="apple-color" title="竖线颜色"><input type="color" id="cpXmDiv" class="ctl-cl" value="#ffffff" /><span>竖线</span></label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="param-group">
+                            <div class="pg-title collapsible">签名 / 头像</div>
+                            <div class="param-row" id="rowCreditMode" style="display:none;">
+                                <label>署名内容</label>
+                                <select id="cbCreditMode" class="ctl-sel">
+                                    <option value="0">个性签名</option>
+                                    <option value="1">相机型号</option>
+                                </select>
+                            </div>
+                            <div class="param-row sign-stack" id="rowSignText" style="display:none;">
+                                <label>个性签名</label>
+                                <div class="sign-main">
+                                    <input type="text" id="inpSignature" class="ctl-tx" placeholder="输入你的签名文字" />
+                                    <div class="sig-lib-line">
+                                        <div class="sig-lib" id="sigLibraryList"></div>
+                                        <button type="button" class="mini-btn sig-lib-save" id="btnSaveSignature" title="把当前签名存入签名库（最多 3 个）">存为常用</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="param-row" id="rowSignFont" style="display:none;">
+                                <label>签名字体</label>
+                                <select id="cbSignFont" class="ctl-sel">
+                                    <option value="Courier New" selected>Courier New（等宽 · 默认）</option>
+                                    <option value="Arial">Arial无衬线</option>
+                                    <option value="Georgia">Georgia衬线</option>
+                                    <option value="cursive">手写斜体</option>
+                                    <option value="Bradley Hand">Bradley手写</option>
+                                    <option value="Segoe Script">Script花体</option>
+                                    <option value="Comic Sans MS">Comic趣味</option>
+                                    <option value="Brush Script MT">Brush书法</option>
+                                    <option value="Lucida Handwriting">Lucida手写</option>
+                                    <option value="Pristina">Pristina花体</option>
+                                    <option value="Mistral">Mistral飘逸</option>
+                                    <option value="Impact">冲击粗体</option>
+                                    <option value="Arial Black">极粗黑体</option>
+                                    <option value="Cooper Black">圆润粗体</option>
+                                    <option value="Showcard Gothic">展示粗体</option>
+                                    <option value="Rockwell Extra Bold">极粗衬线</option>
+                                    <option value="Monotype Corsiva">斜体花字</option>
+                                    <option value="Rage Italic">狂野斜体</option>
+                                    <option value="French Script MT">法式手写</option>
+                                    <option value="Viner Hand ITC">手绘花体</option>
+                                    <option value="STXingkai">中文行楷</option>
+                                    <option value="STHupo">中文琥珀</option>
+                                    <option value="FZShuTi">方正舒体</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowSignColor" style="display:none;">
+                                <label>签名颜色</label>
+                                <select id="cbSignColor" class="ctl-sel">
+                                    <option value="#fff">白色</option>
+                                    <option value="#555">深灰</option>
+                                    <option value="#333">黑色</option>
+                                    <option value="#c9a96e">金色</option>
+                                    <option value="#e74c3c">红色</option>
+                                    <option value="#3498db">蓝色</option>
+                                    <option value="#2ecc71">绿色</option>
+                                    <option value="#9b59b6">紫色</option>
+                                    <option value="#e67e22">橙色</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowSignSize" style="display:none;">
+                                <label>签名大小</label>
+                                <input type="range" id="rgSignSize" min="50" max="200" value="100" />
+                                <span class="pval" id="valSignSize"></span>
+                            </div>
+                            <div class="param-row chk-row" id="rowAvatarShow" style="display:none;">
+                                <label>显示头像</label>
+                                <input type="checkbox" id="chkAvatarShow" class="ctl-chk" />
+                                <span class="chk-hint">勾选后头像才会出现在边框/邮票上</span>
+                            </div>
+                            <div class="param-row" id="rowAvatarScale" style="display:none;">
+                                <label>头像大小</label>
+                                <input type="range" id="rgAvatarScale" min="50" max="200" value="85" />
+                                <span class="pval" id="valAvatarScale"></span>
+                            </div>
+                            <div class="btn-row">
+                                <button class="mini-btn" id="btnEditUserProfile" type="button" title="设置昵称与头像；仅保存在本机，用于签名 / 头像参数">昵称与头像…</button>
+                            </div>
+                        </div>
+
+                        <div class="param-group collapsed">
+                            <div class="pg-title collapsible">相机参数(自动识别)</div>
+<!--                            <div class="hint-box">已自动识别照片 EXIF 并显示在下方，可直接修改，画布实时更新；全部清空则走原版随机相机参数。</div>-->
+                            <div class="param-row"><label>参数库</label><select id="cbCamLib" class="ctl-sel"><option value="">-- 选择已存参数(自动填入) --</option></select></div>
+                            <div class="btn-row btn-3">
+                                <button class="mini-btn" id="btnCamLibSave" title="把当前参数保存到库,下次一键填入">存入库</button>
+                                <button class="mini-btn" id="btnCamLibRename" title="重命名当前选中的库条目" style="display:none">重命名</button>
+                                <button class="mini-btn danger" id="btnCamLibDel" title="删除当前选中的库条目" style="display:none">删除</button>
+                            </div>
+                            <div class="param-row"><label>品牌</label><input type="text" id="tfExifBrand" class="ctl-tx" placeholder="SONY" /></div>
+                            <div class="param-row"><label>型号</label><input type="text" id="tfExifModel" class="ctl-tx" placeholder="A7 IV" /></div>
+                            <div class="param-row"><label>焦距</label><input type="text" id="tfExifFocal" class="ctl-tx" placeholder="50mm" /></div>
+                            <div class="param-row"><label>光圈</label><input type="text" id="tfExifAperture" class="ctl-tx" placeholder="f/2.8" /></div>
+                            <div class="param-row"><label>ISO</label><input type="text" id="tfExifIso" class="ctl-tx" placeholder="ISO 400" /></div>
+                            <div class="param-row"><label>快门</label><input type="text" id="tfExifShutter" class="ctl-tx" placeholder="1/125" /></div>
+                            <div class="exif-line" id="exifLine" style="display:none"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1" y="3.4" width="14" height="10" rx="2"/><circle cx="8" cy="8.4" r="3"/><path d="M4.4 3.4 5.2 1.6h5.6l.8 1.8"/></svg> <span id="exifLineText"></span></div>
+                            <div class="param-row chk-row" id="rowExifText">
+                                <label>EXIF 参数条</label>
+                                <input type="checkbox" id="cbExifText" class="ctl-chk" title="勾选后把底部的落款文字换成照片的相机参数（沿用那行的字体/字号/颜色）；没有底部文字时，在留白处画一条参数条" />
+                                <span class="pval-note" id="exifTextHint"></span>
+                            </div>
+                            <div class="param-row chk-row">
+                                <label>等效焦距换算</label>
+                                <input type="checkbox" id="cbFocalEq" class="ctl-chk" title="勾选后直接用 EXIF 的 35mm 等效焦距替换实际焦距（如 35mm 显示为 53mm）；照片未写入该字段时保持实际焦距" />
+                                <span class="pval-note" id="focalEqHint"></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
                 </div>
                     <div id="sidebarResizer" class="side-resizer" title="拖动调整素材栏宽度，双击恢复默认"></div>
                 </div>
@@ -1083,496 +1577,6 @@
                             </div>
                         </div>
                     </div>
-
-                    <!-- ══ Tab2 文字 / 信息 ══ -->
-                    <div class="tab-panel" id="panel-text">
-<div class="param-group" id="grpCustomText">
-                            <div class="pg-title collapsible">自定义文字</div>
-                            <button class="mini-btn block" id="btnAddFreeText" aria-pressed="false" title="点一下按钮进入添加模式，再在画布上双击你要放字的位置；双击已有文字改内容，拖四角缩放，拖顶部圆点旋转">＋ 添加文字（双击画布放置）</button>
-                            <div class="el-status" id="txtStyleStatus">未选中文字</div>
-<!--                            <div class="pool-note">点上面的「添加文字」进入添加模式，再在画布上双击位置。放好后直接打字，Ctrl+Enter 或点空白处确认，Esc 取消。选中一段文字后，下面的字体 / 字号 / 颜色 / 字重 / 描边 / 阴影会立刻生效；位置 / 旋转 / 层级在「Logo → 元素管理」里调。</div>-->
-                            <div class="param-row" id="rowElTextContent" style="display:none">
-                                <label>文字</label>
-                                <textarea id="tfElText" class="ctl-tx" rows="2" placeholder="输入文字，支持多行；也可在画布上双击修改" title="支持多行：回车换行，Ctrl+Enter 或点空白处确认，Esc 取消"></textarea>
-                            </div>
-                            <div class="param-row" id="rowElTextFont" style="display:none">
-                                <label>字体</label>
-                                <select id="cbElTextFont" class="ctl-sel"></select>
-                            </div>
-                            <div class="param-row" id="rowElTextWeight" style="display:none">
-                                <label>字重</label>
-                                <select id="cbElTextWeight" class="ctl-sel">
-                                    <option value="300">细体 300</option>
-                                    <option value="400">常规 400</option>
-                                    <option value="500">中等 500</option>
-                                    <option value="600">半粗 600</option>
-                                    <option value="700">粗体 700</option>
-                                    <option value="900">特粗 900</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowElTextSize" style="display:none">
-                                <label>字号</label>
-                                <input type="range" id="slElTextSize" class="ctl-rng" min="8" max="400" step="1" value="48" />
-                                <input type="number" id="inpElTextSize" class="ctl-num" min="6" max="600" step="1" value="48" />
-                                <span class="pval" id="lblElTextSize"></span>
-                            </div>
-                            <div class="param-row" id="rowElTextColor" style="display:none">
-                                <label>颜色</label>
-                                <input type="color" id="cpElTextColor" class="ctl-cl" value="#ffffff" />
-                            </div>
-                            <div class="param-row" id="rowElTextDir" style="display:none">
-                                <label>文字方向</label>
-                                <select id="cbElTextDir" class="ctl-sel" title="横排 / 竖排（逐字直立，中文用）/ 侧排（整行旋转 90°，编号英文用）">
-                                    <option value="h">横排</option>
-                                    <option value="v">竖排（直立）</option>
-                                    <option value="side">侧排（旋转 90°）</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowElTextSpacing" style="display:none">
-                                <label>字距</label>
-                                <input type="range" id="slElTextSpacing" class="ctl-rng" min="0" max="40" step="1" value="0" />
-                                <span class="pval" id="lblElTextSpacing"></span>
-                            </div>
-                            <div class="param-row" id="rowElTextStroke" style="display:none">
-                                <label>描边</label>
-                                <input type="checkbox" id="chkElTextStroke" class="ctl-chk" title="给文字加描边，深色底/亮照片上都更清楚" />
-                                <input type="color" id="cpElTextStroke" class="ctl-cl" value="#000000" title="描边颜色" />
-                                <span class="chk-hint">颜色</span>
-                            </div>
-                            <div class="param-row" id="rowElTextStrokeWidth" style="display:none">
-                                <label>描边粗细</label>
-                                <input type="range" id="slElTextStrokeWidth" class="ctl-rng" min="1" max="40" step="1" value="3" />
-                                <span class="pval" id="lblElTextStrokeWidth"></span>
-                            </div>
-                            <div class="param-row" id="rowElTextShadow" style="display:none">
-                                <label>阴影</label>
-                                <input type="checkbox" id="chkElTextShadow" class="ctl-chk" title="给文字加投影，白字压亮背景时不再糊成一片" />
-                                <input type="color" id="cpElTextShadow" class="ctl-cl" value="#000000" title="阴影颜色" />
-                                <span class="chk-hint">颜色</span>
-                            </div>
-                            <div class="param-row" id="rowElTextShadowBlur" style="display:none">
-                                <label>阴影模糊</label>
-                                <input type="range" id="slElTextShadowBlur" class="ctl-rng" min="0" max="60" step="1" value="8" />
-                                <span class="pval" id="lblElTextShadowBlur"></span>
-                            </div>
-                            <div class="param-row" id="rowElTextShadowOffset" style="display:none">
-                                <label>阴影偏移</label>
-                                <input type="number" id="inpElTextShadowX" class="ctl-num ctl-num-sm" step="1" value="0" title="阴影水平偏移（像素）" />
-                                <input type="number" id="inpElTextShadowY" class="ctl-num ctl-num-sm" step="1" value="2" title="阴影垂直偏移（像素）" />
-                                <span class="chk-hint">X / Y</span>
-                            </div>
-                        </div>
-                        <div class="param-empty-note">导入照片后即可调节文字与相机信息</div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">参数文字</div>
-                            <div class="param-row" id="rowParamFontSize">
-                                <label>参数字号</label>
-                                <input type="range" id="slParamFontSize" class="ctl-rng" min="0" max="160" step="1" value="100" />
-                                <span class="pval pval-wide" id="lblParamFontSize"></span>
-                                <span class="pval-note" id="lblParamFontNote"></span>
-                            </div>
-                            <div class="param-row" id="rowParamScale" style="display:none;">
-                                <label>参数缩放</label>
-                                <input type="range" id="slParamScale" class="ctl-rng" min="50" max="300" step="5" value="100" />
-                                <span class="pval" id="lblParamScale"></span>
-                            </div>
-                            <div class="param-row" id="rowParamColor" style="display:none;">
-                                <label>参数颜色</label>
-                                <select id="cbParamColor" class="ctl-sel">
-                                    <option value="auto">自动</option>
-                                    <option value="#000">黑色</option>
-                                    <option value="#fff">白色</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowParamType" style="display:none;">
-                                <label>参数类型</label>
-                                <select id="cbParamType" class="ctl-sel">
-                                    <option value="0">完整参数</option>
-                                    <option value="1">居中参数</option>
-                                    <option value="2">日期参数</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowParamPos" style="display:none;">
-                                <label>参数位置</label>
-                                <select id="cbParamPosition" class="ctl-sel">
-                                    <option value="CENTER">居中</option>
-                                    <option value="RIGHT">居右</option>
-                                    <option value="SPLIT">分列</option>
-                                </select>
-                            </div>
-                            <!-- 底部两行字的几何（上下位置 / 行间距 / 品牌间距）留在画布栏：
-                                 参照系是照片底边，和「边距大小 / 图片缩放」同一屏调才顺。
-                                 这里只给入口 —— 否则用户在文字栏找不到，会以为没有这些设置。
-                                 注意「参数位置」是左/中/右，「上下位置」是垂直偏移，别混。 -->
-                            <div class="hint-box hint-goto" id="hintBlurTextWhere" style="display:none;">底部两行字的位置与间距在
-                                <button type="button" class="hint-link" id="btnGotoBlurText" title="切到「画布」页签并定位到「底部文字排版」">画布 › 底部文字排版</button>
-                                里调。</div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">品牌行</div>
-                            <div class="param-row" id="rowBrandSize" style="display:none;">
-                                <label>品牌大小</label>
-                                <input type="range" id="slBrandSize" class="ctl-rng" min="50" max="300" step="5" value="100" />
-                                <span class="pval" id="lblBrandSize"></span>
-                            </div>
-                            <div class="param-row" id="rowBrandLogo" style="display:none;">
-                                <label>品牌显示</label>
-                                <select id="chkBrandLogo" class="ctl-sel" title="仅Logo:品牌文字由自动匹配的 Logo 替换;不显示:隐藏品牌行">
-                                    <option value="0">仅文字</option>
-                                    <option value="1">文字+Logo</option>
-                                    <option value="2">仅Logo</option>
-                                    <option value="3">不显示品牌</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowSignModel" style="display:none;">
-                                <label>品牌行含型号</label>
-                                <input type="checkbox" id="chkSignModel" class="ctl-chk" />
-                                <span class="chk-hint">勾选后品牌行显示「品牌+型号」</span>
-                            </div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">玻璃条</div>
-                            <div class="param-row" id="rowGlassSize" style="display:none;">
-                                <label>玻璃条大小</label>
-                                <input type="range" id="slGlassSize" class="ctl-rng" min="50" max="200" step="5" value="100"
-                                       title="整体缩放底部玻璃条:高度、内边距、文字与阴影一起变,100% 为预设原始尺寸" />
-                                <span class="pval" id="lblGlassSize"></span>
-                            </div>
-                            <div class="param-row" id="rowGlassDate" style="display:none;">
-                                <label>显示日期</label>
-                                <input type="checkbox" id="chkGlassDate" class="ctl-chk" />
-                                <span class="chk-hint">勾选后在玻璃条右侧显示日期;关闭后参数行垂直居中</span>
-                            </div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">拍立得</div>
-                            <div class="param-row" id="rowPolaroidCaption" style="display:none;">
-                                <label>底部文字</label>
-                                <input type="text" id="inpPolaroidCaption" class="ctl-tx" placeholder="留空显示日期" />
-                            </div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">哈苏水印</div>
-                            <div class="param-row" id="rowHassyCaption" style="display:none;">
-                                <label>品牌文字</label>
-                                <input type="text" id="inpHassyCaption" class="ctl-tx" placeholder="留空自动识别相机品牌型号，与识别品牌相同时自动用品牌色" />
-                            </div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">苹果信息卡</div>
-                            <div class="hint-box" id="rowAppleHint" style="display:none;">文本留空 = 自动识别；左侧固定使用参数水印衬线字体，右侧字体可选。</div>
-
-                            <div class="param-row" id="rowAppleDate" style="display:none;">
-                                <label>日期</label>
-                                <input type="text" id="tfAppleDate" class="ctl-tx" placeholder="留空 = 当前日期时间" title="留空自动用当前日期时间，如 2024.07.10 14:35:17" />
-                            </div>
-                            <div class="param-row" id="rowAppleFont" style="display:none;">
-                                <label>参数字体</label>
-                                <select id="cbAppleFont" class="ctl-sel">
-                                    <option value="Trebuchet MS">Trebuchet MS（人文）</option>
-                                    <option value="Segoe UI">Segoe UI（系统）</option>
-                                    <option value="Microsoft YaHei">微软雅黑</option>
-                                    <option value="PingFang SC">苹方</option>
-                                    <option value="Helvetica">Helvetica</option>
-                                    <option value="Arial">Arial</option>
-                                    <option value="Georgia">Georgia（衬线）</option>
-                                    <option value="Times New Roman">Times New Roman</option>
-                                    <option value="Book Antiqua">Book Antiqua</option>
-                                    <option value="Bodoni MT">Bodoni MT</option>
-                                    <option value="Consolas">Consolas（等宽）</option>
-                                    <option value="Courier New">Courier New</option>
-                                    <option value="Arial Black">Arial Black</option>
-                                </select>
-                            </div>
-
-                            <div class="param-row" id="rowAppleShow" style="display:none;">
-                                <label>显示</label>
-                                <div class="apple-chips">
-                                    <label class="apple-chip" title="显示左侧相机品牌"><input type="checkbox" id="chkAppleShowBrand" class="ctl-chk" checked /><span>品牌</span></label>
-                                    <label class="apple-chip" title="显示左侧相机型号"><input type="checkbox" id="chkAppleShowModel" class="ctl-chk" checked /><span>型号</span></label>
-                                    <label class="apple-chip" title="显示右侧拍摄参数"><input type="checkbox" id="chkAppleShowParams" class="ctl-chk" checked /><span>参数</span></label>
-                                    <label class="apple-chip" title="显示右侧日期时间"><input type="checkbox" id="chkAppleShowDate" class="ctl-chk" checked /><span>日期</span></label>
-                                    <label class="apple-chip" title="显示右侧品牌 Logo"><input type="checkbox" id="chkAppleShowLogo" class="ctl-chk" checked /><span>Logo</span></label>
-                                    <label class="apple-chip" title="显示 Logo 与文字之间的竖线"><input type="checkbox" id="chkAppleShowLine" class="ctl-chk" checked /><span>竖线</span></label>
-                                </div>
-                            </div>
-
-                            <div class="param-row" id="rowAppleModelSize" style="display:none;">
-                                <label>型号字号</label>
-                                <input type="range" id="slAppleModelSize" class="ctl-rng" min="50" max="250" step="5" value="100" />
-                                <span class="pval" id="lblAppleModelSize"></span>
-                            </div>
-                            <div class="param-row" id="rowAppleParamSize" style="display:none;">
-                                <label>参数字号</label>
-                                <input type="range" id="slAppleParamSize" class="ctl-rng" min="50" max="250" step="5" value="100" />
-                                <span class="pval" id="lblAppleParamSize"></span>
-                            </div>
-                            <div class="param-row" id="rowAppleDateSize" style="display:none;">
-                                <label>日期字号</label>
-                                <input type="range" id="slAppleDateSize" class="ctl-rng" min="50" max="250" step="5" value="100" />
-                                <span class="pval" id="lblAppleDateSize"></span>
-                            </div>
-                            <div class="param-row" id="rowAppleLogoSize" style="display:none;">
-                                <label>Logo 大小</label>
-                                <input type="range" id="slAppleLogoSize" class="ctl-rng" min="30" max="300" step="5" value="100" />
-                                <span class="pval" id="lblAppleLogoSize"></span>
-                            </div>
-                            <div class="param-row" id="rowAppleLogoOpacity" style="display:none;">
-                                <label>Logo 不透明度</label>
-                                <input type="range" id="slAppleLogoOpacity" class="ctl-rng" min="0" max="100" step="1" value="60" />
-                                <span class="pval" id="lblAppleLogoOpacity"></span>
-                            </div>
-                            <div class="param-row" id="rowAppleLineWidth" style="display:none;">
-                                <label>竖线粗细</label>
-                                <input type="range" id="slAppleLineWidth" class="ctl-rng" min="20" max="500" step="5" value="100" />
-                                <span class="pval" id="lblAppleLineWidth"></span>
-                            </div>
-
-                            <div class="param-row" id="rowAppleColors" style="display:none;">
-                                <label>配色</label>
-                                <div class="apple-colors">
-                                    <label class="apple-color" title="主文字颜色"><input type="color" id="cpAppleText" class="ctl-cl" value="#1d1d1f" /><span>主文字</span></label>
-                                    <label class="apple-color" title="次要文字颜色"><input type="color" id="cpAppleSub" class="ctl-cl" value="#86868b" /><span>次要</span></label>
-                                    <label class="apple-color" title="竖线颜色"><input type="color" id="cpAppleLine" class="ctl-cl" value="#d2d2d7" /><span>竖线</span></label>
-                                    <label class="apple-color" title="信息条底色"><input type="color" id="cpAppleBarBg" class="ctl-cl" value="#ffffff" /><span>条底</span></label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">联名水印</div>
-                            <div class="hint-box" id="rowXmHint" style="display:none;">品牌字标与主文案留空 = 自动识别相机品牌型号；Logo 与品牌大小由「品牌显示」「参数字号」统一控制。</div>
-
-                            <div class="param-row" id="rowXmText1" style="display:none;">
-                                <label>字标/文案</label>
-                                <div class="apple-pair">
-                                    <input type="text" id="tfXmBrand" class="ctl-tx" placeholder="品牌字标 留空自动" title="如 XIAOMI；留空自动取相机品牌大写" />
-                                    <input type="text" id="tfXmLine1" class="ctl-tx" placeholder="主文案 留空自动" title="如 Photo by Xiaomi 13；留空自动生成" />
-                                </div>
-                            </div>
-                            <div class="param-row" id="rowXmText2" style="display:none;">
-                                <label>副文案</label>
-                                <input type="text" id="tfXmLine2" class="ctl-tx" placeholder="如 Leica custom 徕卡定制；留空不显示" />
-                            </div>
-                            <div class="param-row" id="rowXmPartner" style="display:none;">
-                                <label>联名 Logo</label>
-                                <input type="text" id="tfXmPartner" class="ctl-tx" placeholder="留空跟随相机品牌；也可填素材池里的品牌名" title="从品牌 Logo 素材池按名称取图；留空则跟随照片的相机品牌" />
-                            </div>
-
-                            <div class="param-row" id="rowXmShow" style="display:none;">
-                                <label>显示</label>
-                                <div class="apple-chips">
-                                    <label class="apple-chip" title="显示 Logo 与文案之间的细竖线"><input type="checkbox" id="chkXmShowDiv" class="ctl-chk" checked /><span>竖线</span></label>
-                                    <label class="apple-chip" title="底部黑色渐变，保证白字在亮图上可读"><input type="checkbox" id="chkXmShowScrim" class="ctl-chk" checked /><span>渐变</span></label>
-                                </div>
-                            </div>
-
-                            <div class="param-row" id="rowXmAlign" style="display:none;">
-                                <label>位置</label>
-                                <select id="cbXmAlign" class="ctl-sel">
-                                    <option value="0">左下</option>
-                                    <option value="1" selected>底部居中</option>
-                                    <option value="2">右下</option>
-                                </select>
-                            </div>
-
-                            <div class="param-row" id="rowXmFont" style="display:none;">
-                                <label>字体</label>
-                                <select id="cbXmFont" class="ctl-sel">
-                                    <option value="Courier New" selected>Courier New（等宽 · 默认）</option>
-                                    <option value="Arial">Arial（参数横条同款）</option>
-                                    <option value="Trebuchet MS">Trebuchet MS（人文）</option>
-                                    <option value="Segoe UI">Segoe UI（系统）</option>
-                                    <option value="Microsoft YaHei">微软雅黑</option>
-                                    <option value="PingFang SC">苹方</option>
-                                    <option value="Helvetica">Helvetica</option>
-                                    <option value="Georgia">Georgia（衬线）</option>
-                                    <option value="Times New Roman">Times New Roman</option>
-                                    <option value="Book Antiqua">Book Antiqua</option>
-                                    <option value="Bodoni MT">Bodoni MT</option>
-                                    <option value="Consolas">Consolas（等宽）</option>
-                                    <option value="Arial Black">Arial Black</option>
-                                </select>
-                            </div>
-
-                            <div class="param-row" id="rowXmBrandSize" style="display:none;">
-                                <label>字标字号</label>
-                                <input type="range" id="slXmBrandSize" class="ctl-rng" min="40" max="300" step="5" value="100" />
-                                <span class="pval" id="lblXmBrandSize"></span>
-                            </div>
-                            <div class="param-row" id="rowXmLineSize" style="display:none;">
-                                <label>文案字号</label>
-                                <input type="range" id="slXmLineSize" class="ctl-rng" min="40" max="300" step="5" value="100" />
-                                <span class="pval" id="lblXmLineSize"></span>
-                            </div>
-                            <div class="param-row" id="rowXmBrandTrack" style="display:none;">
-                                <label>字标字距</label>
-                                <input type="range" id="slXmBrandTrack" class="ctl-rng" min="0" max="50" step="1" value="16" />
-                                <span class="pval" id="lblXmBrandTrack"></span>
-                            </div>
-                            <div class="param-row" id="rowXmLineWeight" style="display:none;">
-                                <label>文案字重</label>
-                                <select id="cbXmLineWeight" class="ctl-sel">
-                                    <option value="300">细 300</option>
-                                    <option value="400">常规 400</option>
-                                    <option value="600" selected>中粗 600</option>
-                                    <option value="700">粗 700</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowXmLogoSize" style="display:none;">
-                                <label>Logo 大小</label>
-                                <input type="range" id="slXmLogoSize" class="ctl-rng" min="30" max="300" step="5" value="100" />
-                                <span class="pval" id="lblXmLogoSize"></span>
-                            </div>
-                            <div class="param-row" id="rowXmLogoOpacity" style="display:none;">
-                                <label>Logo 不透明度</label>
-                                <input type="range" id="slXmLogoOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" />
-                                <span class="pval" id="lblXmLogoOpacity"></span>
-                            </div>
-                            <div class="param-row" id="rowXmLogoColor" style="display:none;">
-                                <label>Logo 颜色</label>
-                                <div class="apple-chips" style="align-items:center;gap:8px">
-                                    <input type="color" id="cpXmLogo" class="ctl-cl" value="#ffffff" title="给单色 Logo 上色；彩色标（如徕卡红圆）建议勾选「原色」" style="width:26px;height:22px;padding:1px;border-radius:6px" />
-                                    <label class="apple-chip" title="保留素材本身颜色"><input type="checkbox" id="chkXmLogoRaw" class="ctl-chk" checked /><span>原色</span></label>
-                                </div>
-                            </div>
-                            <div class="param-row" id="rowXmPad" style="display:none;">
-                                <label>边距</label>
-                                <input type="range" id="slXmPad" class="ctl-rng" min="40" max="300" step="5" value="100" />
-                                <span class="pval" id="lblXmPad"></span>
-                            </div>
-                            <div class="param-row" id="rowXmScrim" style="display:none;">
-                                <label>渐变强度</label>
-                                <input type="range" id="slXmScrim" class="ctl-rng" min="0" max="100" step="1" value="45" />
-                                <span class="pval" id="lblXmScrim"></span>
-                            </div>
-
-                            <div class="param-row" id="rowXmColors" style="display:none;">
-                                <label>配色</label>
-                                <div class="apple-colors">
-                                    <label class="apple-color" title="字标与主文案颜色"><input type="color" id="cpXmText" class="ctl-cl" value="#ffffff" /><span>主文字</span></label>
-                                    <label class="apple-color" title="副文案颜色"><input type="color" id="cpXmSub" class="ctl-cl" value="#d9d9d9" /><span>副文字</span></label>
-                                    <label class="apple-color" title="竖线颜色"><input type="color" id="cpXmDiv" class="ctl-cl" value="#ffffff" /><span>竖线</span></label>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">签名 / 头像</div>
-                            <div class="param-row" id="rowCreditMode" style="display:none;">
-                                <label>署名内容</label>
-                                <select id="cbCreditMode" class="ctl-sel">
-                                    <option value="0">个性签名</option>
-                                    <option value="1">相机型号</option>
-                                </select>
-                            </div>
-                            <div class="param-row sign-stack" id="rowSignText" style="display:none;">
-                                <label>个性签名</label>
-                                <div class="sign-main">
-                                    <input type="text" id="inpSignature" class="ctl-tx" placeholder="输入你的签名文字" />
-                                    <div class="sig-lib-line">
-                                        <div class="sig-lib" id="sigLibraryList"></div>
-                                        <button type="button" class="mini-btn sig-lib-save" id="btnSaveSignature" title="把当前签名存入签名库（最多 3 个）">存为常用</button>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="param-row" id="rowSignFont" style="display:none;">
-                                <label>签名字体</label>
-                                <select id="cbSignFont" class="ctl-sel">
-                                    <option value="Courier New" selected>Courier New（等宽 · 默认）</option>
-                                    <option value="Arial">Arial无衬线</option>
-                                    <option value="Georgia">Georgia衬线</option>
-                                    <option value="cursive">手写斜体</option>
-                                    <option value="Bradley Hand">Bradley手写</option>
-                                    <option value="Segoe Script">Script花体</option>
-                                    <option value="Comic Sans MS">Comic趣味</option>
-                                    <option value="Brush Script MT">Brush书法</option>
-                                    <option value="Lucida Handwriting">Lucida手写</option>
-                                    <option value="Pristina">Pristina花体</option>
-                                    <option value="Mistral">Mistral飘逸</option>
-                                    <option value="Impact">冲击粗体</option>
-                                    <option value="Arial Black">极粗黑体</option>
-                                    <option value="Cooper Black">圆润粗体</option>
-                                    <option value="Showcard Gothic">展示粗体</option>
-                                    <option value="Rockwell Extra Bold">极粗衬线</option>
-                                    <option value="Monotype Corsiva">斜体花字</option>
-                                    <option value="Rage Italic">狂野斜体</option>
-                                    <option value="French Script MT">法式手写</option>
-                                    <option value="Viner Hand ITC">手绘花体</option>
-                                    <option value="STXingkai">中文行楷</option>
-                                    <option value="STHupo">中文琥珀</option>
-                                    <option value="FZShuTi">方正舒体</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowSignColor" style="display:none;">
-                                <label>签名颜色</label>
-                                <select id="cbSignColor" class="ctl-sel">
-                                    <option value="#fff">白色</option>
-                                    <option value="#555">深灰</option>
-                                    <option value="#333">黑色</option>
-                                    <option value="#c9a96e">金色</option>
-                                    <option value="#e74c3c">红色</option>
-                                    <option value="#3498db">蓝色</option>
-                                    <option value="#2ecc71">绿色</option>
-                                    <option value="#9b59b6">紫色</option>
-                                    <option value="#e67e22">橙色</option>
-                                </select>
-                            </div>
-                            <div class="param-row" id="rowSignSize" style="display:none;">
-                                <label>签名大小</label>
-                                <input type="range" id="rgSignSize" min="50" max="200" value="100" />
-                                <span class="pval" id="valSignSize"></span>
-                            </div>
-                            <div class="param-row chk-row" id="rowAvatarShow" style="display:none;">
-                                <label>显示头像</label>
-                                <input type="checkbox" id="chkAvatarShow" class="ctl-chk" />
-                                <span class="chk-hint">勾选后头像才会出现在边框/邮票上</span>
-                            </div>
-                            <div class="param-row" id="rowAvatarScale" style="display:none;">
-                                <label>头像大小</label>
-                                <input type="range" id="rgAvatarScale" min="50" max="200" value="85" />
-                                <span class="pval" id="valAvatarScale"></span>
-                            </div>
-                            <div class="btn-row">
-                                <button class="mini-btn" id="btnEditUserProfile" type="button" title="设置昵称与头像；仅保存在本机，用于签名 / 头像参数">昵称与头像…</button>
-                            </div>
-                        </div>
-
-                        <div class="param-group collapsed">
-                            <div class="pg-title collapsible">相机参数(自动识别)</div>
-<!--                            <div class="hint-box">已自动识别照片 EXIF 并显示在下方，可直接修改，画布实时更新；全部清空则走原版随机相机参数。</div>-->
-                            <div class="param-row"><label>参数库</label><select id="cbCamLib" class="ctl-sel"><option value="">-- 选择已存参数(自动填入) --</option></select></div>
-                            <div class="btn-row btn-3">
-                                <button class="mini-btn" id="btnCamLibSave" title="把当前参数保存到库,下次一键填入">存入库</button>
-                                <button class="mini-btn" id="btnCamLibRename" title="重命名当前选中的库条目" style="display:none">重命名</button>
-                                <button class="mini-btn danger" id="btnCamLibDel" title="删除当前选中的库条目" style="display:none">删除</button>
-                            </div>
-                            <div class="param-row"><label>品牌</label><input type="text" id="tfExifBrand" class="ctl-tx" placeholder="SONY" /></div>
-                            <div class="param-row"><label>型号</label><input type="text" id="tfExifModel" class="ctl-tx" placeholder="A7 IV" /></div>
-                            <div class="param-row"><label>焦距</label><input type="text" id="tfExifFocal" class="ctl-tx" placeholder="50mm" /></div>
-                            <div class="param-row"><label>光圈</label><input type="text" id="tfExifAperture" class="ctl-tx" placeholder="f/2.8" /></div>
-                            <div class="param-row"><label>ISO</label><input type="text" id="tfExifIso" class="ctl-tx" placeholder="ISO 400" /></div>
-                            <div class="param-row"><label>快门</label><input type="text" id="tfExifShutter" class="ctl-tx" placeholder="1/125" /></div>
-                            <div class="exif-line" id="exifLine" style="display:none"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1" y="3.4" width="14" height="10" rx="2"/><circle cx="8" cy="8.4" r="3"/><path d="M4.4 3.4 5.2 1.6h5.6l.8 1.8"/></svg> <span id="exifLineText"></span></div>
-                            <div class="param-row chk-row" id="rowExifText">
-                                <label>EXIF 参数条</label>
-                                <input type="checkbox" id="cbExifText" class="ctl-chk" title="勾选后把底部的落款文字换成照片的相机参数（沿用那行的字体/字号/颜色）；没有底部文字时，在留白处画一条参数条" />
-                                <span class="pval-note" id="exifTextHint"></span>
-                            </div>
-                            <div class="param-row chk-row">
-                                <label>等效焦距换算</label>
-                                <input type="checkbox" id="cbFocalEq" class="ctl-chk" title="勾选后直接用 EXIF 的 35mm 等效焦距替换实际焦距（如 35mm 显示为 53mm）；照片未写入该字段时保持实际焦距" />
-                                <span class="pval-note" id="focalEqHint"></span>
-                            </div>
-                        </div>
-                    </div>
-
 
                     <!-- ══ Tab5 Logo ══ -->
                     <div class="tab-panel" id="panel-logo">

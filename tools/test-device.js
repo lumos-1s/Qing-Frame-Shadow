@@ -680,7 +680,7 @@ try {
 
     const html = read('src/renderer/index.html');
     check(html.indexOf('id="canvasSubDevice"') >= 0, '⑦ 机型参数在右栏有独立子页');
-    const sub = html.slice(html.indexOf('id="canvasSubDevice"'), html.indexOf('id="panel-text"'));
+    const sub = html.slice(html.indexOf('id="canvasSubDevice"'), html.indexOf('id="panel-logo"'));
     check(sub.indexOf('id="dlStack"') >= 0 && sub.indexOf('id="dfX"') >= 0,
         '⑦ 版式与取景滑块搬到右栏');
     check(sub.indexOf('id="dlSide"') >= 0, '⑦ 第三种版式「左右拼」有独立按钮');
@@ -1368,12 +1368,14 @@ try {
         const hole = pngHoleBox(bodyPng);
         check(hole && hole.bw > 300 && hole.bh > 300, '⑮ 共享素材的屏幕是空的', hole && (hole.bw + 'x' + hole.bh));
         if (hole) {
-            // 洞必须是 4:3——尼康这块屏就是 4:3，比例错了照片会被拉伸
-            near(hole.bw / hole.bh, 4 / 3, 0.03, '⑮ 屏幕洞是 4:3');
-            // 槽位必须由洞推出来：洞挪了槽不挪，就会在屏幕边上露一圈黑框
+            // 屏幕物理比不写死：老素材约 4:3，新素材约 1.46:1（更接近 3:2）。
+            // 真正要保证的是槽跟着洞走——下面四条反推断言 + 槽/洞物理比断言就够，
+            // 硬钉 4:3 会把新素材的照片硬拉变形。
             const doc = readDev('nikon-d7000');
             const im = (doc.layers || []).filter((l) => l && l.type === 'image')[0];
             const p = (doc.layers || []).filter((l) => l && l.type === 'photo')[0];
+            near(p.w / (p.h * 1.5), hole.bw / hole.bh, 0.03, '⑮ 槽物理比与屏幕洞一致（照片不拉伸）');
+            // 槽位必须由洞推出来：洞挪了槽不挪，就会在屏幕边上露一圈黑框
             near(p.x, im.x + (hole.x / hole.w) * im.w, 0.004, '⑮ 槽位左边缘由洞反推');
             near(p.y, im.y + (hole.y / hole.h) * im.h, 0.004, '⑮ 槽位上边缘由洞反推');
             near(p.w, (hole.bw / hole.w) * im.w, 0.004, '⑮ 槽宽由洞反推');
@@ -1888,11 +1890,17 @@ try {
     check(over.length === 0, '㉑ 经典卡机身不顶标题 / 不压参数行（' + n + ' 台）', over.join(' '));
 
     // 1DX 专项：修复后槽物理比仍守 3:2（洞与 photo 槽同比缩放，没被拉变形）
+    // 2026-12-17 换新后背素材（屏幕洞 276,793,700,1061 → 425×269）基线 1.5801；
+    // 2026-12-18 再重框一次（槽 .3444×.143 → .3328×.144），基线随素材更新为 1.5407。
+    // photo 槽与 rect 洞仍逐字段一致，这里只盯「有没有被拉变形」，不是钉死某台机器的绝对尺寸。
     const dx = readDev('canon-eos-1dx');
     const di = dx.layers.find((l) => l.type === 'image');
     const dp = dx.layers.find((l) => l.type === 'photo');
+    const dh = dx.layers.find((l) => l.type === 'rect' && l.fill === '#000000');
     const ratio = dp.w / (dp.h * 1.5);
-    check(Math.abs(ratio - 1.6056) < 0.01, '㉑ 1DX 修复后槽物理比不变', ratio.toFixed(4));
+    check(Math.abs(ratio - 1.5407) < 0.01, '㉑ 1DX 修复后槽物理比不变', ratio.toFixed(4));
+    check(dh && dh.x === dp.x && dh.y === dp.y && dh.w === dp.w && dh.h === dp.h,
+        '㉑ 1DX 屏幕洞与照片槽逐字段对齐（重框没把两者拉歪）');
     check(di.y >= 0.228 + 0.006 && di.y + di.h <= 0.783 - 0.006,
         '㉑ 1DX 机身落在标题线与参数行之间',
         (di.y.toFixed(3) + '~' + (di.y + di.h).toFixed(3)));
@@ -1917,12 +1925,37 @@ try {
     check(/\.device-filter-panel\s*\{[^}]*\}/.test(css) && /\.device-filter-badge\s*\{[^}]*\}/.test(css),
         '㉒ 筛选面板与角标样式存在');
     const blurRule = (css.match(/#rowDeviceBgBlur\s*\{[^}]*\}/) || [''])[0];
-    check(/grid-template-areas:\s*"lbl val unit tgl"\s*"rng rng rng rng"/.test(blurRule),
-        '㉒ 背景模糊滑块行：标签数值与经典版开关同上行，滑块独占下一行');
+    check(/display:\s*flex/.test(blurRule)
+        && /#rowDeviceBgBlur > #btnDeviceBgBlurToggle\s*\{/.test(css)
+        && /\.dev-switch\.is-on\s*\{/.test(css)
+        && /\.dev-switch-label\s*\{/.test(css),
+        '㉒ 背景模糊滑块行：标签·滑块·数值·真开关同一行（不再是胶囊文字）');
+    // 机型面板重排后的新契约：头卡 → 文案 → 取景 → 卡片背景二选一 → 底部维护
+    const head = html.indexOf('id="grpDeviceHead"');
+    const rows = html.indexOf('id="grpDeviceRows"');
+    const focus = html.indexOf('id="deviceFocus"');
+    const bg = html.indexOf('id="grpDeviceBg"');
+    const foot = html.indexOf('id="devFoot"');
+    check(head > 0 && rows > head && focus > rows && bg > focus && foot > bg,
+        '㉒ 右栏机型面板按「头卡→文案→取景→卡片背景→底部维护」分层');
+    check(html.indexOf('id="deviceBgModeSeg"') > 0
+        && html.indexOf('data-device-bg="blur"') > 0 && html.indexOf('data-device-bg="paper"') > 0
+        && html.indexOf('id="deviceBgBlurPane"') > 0 && html.indexOf('id="grpCanvasBg"') > 0,
+        '㉒ 卡片背景：照片虚化 / 底纸 二选一分段与两栏内容');
+    check(/syncDeviceSections/.test(panel) && /syncDeviceBgSeg/.test(panel)
+        && /setDeviceBgMode/.test(panel) && /setDeviceRowsAll/.test(panel)
+        && /resetDevicePaper/.test(panel)
+        && /if \(rows\) rows\.hidden = !rowsOn;/.test(panel)
+        && /if \(bg\) bg\.hidden = !on;/.test(panel)
+        && /if \(foot\) foot\.hidden = !on;/.test(panel),
+        '㉒ 五个分组的显隐与二选一 / 全开 / 恢复默认 都有接线');
     check(/#canvasSubDevice \.device-focus\s*\{[^}]*background:\s*transparent/.test(css),
         '㉒ 照片取景区去掉外框卡片');
     check(/#canvasSubDevice \.photo-meta\s*\{[^}]*background:\s*transparent/.test(css),
         '㉒ 当前机型头部去掉输入框感');
+    check(/\.device-exif-rec\s*\{[^}]*flex:\s*0 0 auto/.test(css) && /@container sidebar \(max-width: 250px\)/.test(css)
+        && html.indexOf('<span>自动套用</span>') >= 0,
+        '㉒ EXIF 推荐卡不被压缩裁切，窄侧栏下工具行文案完整不截断');
 }
 
 console.log('─'.repeat(72));

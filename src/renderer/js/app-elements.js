@@ -6,8 +6,8 @@ const LOGO_MAX_SIZE = 500;
 // 拖动/缩放/旋转前要记住的几何字段。只抄几何，不抄 dataUrl / src 这类大字符串：
 // 每次按下都整份克隆 Logo 的 base64 会明显拖慢 mousedown。
 const EL_GEOMETRY_KEYS = [
-    'x', 'y', 'rel', 'rx', 'ry', 'offsetX', 'offsetY', 'align',
-    'rotation', 'size', 'scale',
+    'x', 'y', 'w', 'h', 'rel', 'rx', 'ry', 'offsetX', 'offsetY', 'align',
+    'rotation', 'rot', 'size', 'scale', 'zoom',
     'fontSize', 'letterSpacing', 'strokeWidth',
     'shadowBlur', 'shadowOffsetX', 'shadowOffsetY',
     'cx', 'cy', 'r', 'x1', 'y1', 'x2', 'y2',
@@ -26,17 +26,34 @@ window.App = Object.assign(window.App || {}, {
 
     hasEl(list, el) { return list.some(x => x.kind === el.kind && x.obj === el.obj); },
 
-    /* 画布上选中元素后，把右侧面板翻到能改它的地方并滚到对应分组：
-       文字 → 「文字」页签的「自定义文字」组；Logo / 贴纸 → 「Logo」页签的「元素管理」组。
-       以前只有「双击文字」会翻页签，点选 Logo 时右侧还停在别的页签，用户得自己找。 */
+    /* 画布上选中元素后，把对应面板翻到能改它的地方并滚到对应分组：
+       文字 → 左栏「文字」抽屉的「自定义文字」组；Logo / 贴纸 / 照片框 → 右栏「属性」的「图层」组。 */
     revealElementPanel(kind) {
         // AI 图层的可编辑属性不在右侧面板里，别把用户从 AI 造型的工作流里翻走。
         if (kind === 'aiLayer') return;
-        const tab = (kind === 'text') ? 'text' : 'logo';
+        // 设计室照片框（kind='frame'）：设计室模式下点画布里的照片框 = 选中它，并把右栏「属性」
+        // 翻到图层 / 照片框属性（取景、缩放、圆角、白边、投影、透明度都在那边）。
+        // 不在设计室时不存在照片框；保留守卫防止异常数据把别的页签甩走。
+        if (kind === 'frame' && !(typeof this.boardEnabled === 'function' && this.boardEnabled())) return;
+        // 文字设置整体在左栏「文字」抽屉里（P1 改版）：选中文字时直接打开并滚到自定义文字组。
+        if (kind === 'text') {
+            if (typeof this.ensureSidebarOpen === 'function') this.ensureSidebarOpen();
+            if (typeof this.setSideMode === 'function') this.setSideMode('text');
+            const anchor = document.getElementById('grpCustomText');
+            const body = document.querySelector('#sideTextBody .side-text-panel');
+            if (!anchor || !body) return;
+            const ar = anchor.getBoundingClientRect();
+            const br = body.getBoundingClientRect();
+            if (ar.top < br.top || ar.bottom > br.bottom) {
+                body.scrollTop += (ar.top - br.top) - 8;
+            }
+            return;
+        }
+        const tab = 'logo';
         const panel = document.getElementById('panel-' + tab);
         if (!panel) return;
         if (!panel.classList.contains('active') && typeof this.switchTab === 'function') this.switchTab(tab);
-        const anchor = document.getElementById(tab === 'text' ? 'grpCustomText' : 'grpElManage');
+        const anchor = document.getElementById('grpElManage');
         const body = document.querySelector('#inspector .insp-body');
         if (!anchor || !body) return;
         // 自己算滚动量：scrollIntoView 会连带把外层容器一起滚走
@@ -47,14 +64,15 @@ window.App = Object.assign(window.App || {}, {
         }
     },
 
-    // 命中检测:logo/贴纸/自由文字/AI 边框图层 + 风格内建文字
+    // 命中检测:logo/贴纸/自由文字/AI 边框图层/风格内建文字/设计室照片框
     pickElement(pt) {
         const hitLogo = this.hitTestLogos(pt);
         const hitStk = this.hitTestStickers(pt);
         const hitTxt = this.hitTestTexts(pt);
         const hitAi = this.hitTestAiLayers(pt);
         const hitStyle = this.hitTestStyleTexts(pt);
-        const cands = [hitLogo, hitStk, hitTxt, hitAi, hitStyle].filter(Boolean);
+        const hitFrame = (typeof this.hitTestFrames === 'function') ? this.hitTestFrames(pt) : null;
+        const cands = [hitLogo, hitStk, hitTxt, hitAi, hitStyle, hitFrame].filter(Boolean);
         if (!cands.length) return null;
         cands.sort((a, b) => (b.z || 0) - (a.z || 0));
         return cands[0];
@@ -225,6 +243,85 @@ window.App = Object.assign(window.App || {}, {
         return out;
     },
 
+    // 设计室照片框的吸附：画布边 / 中线 / 三分线 + 其它照片框的边、中线。
+    // 坐标与 aiSnapGuides 同一套（画布像素）；frame 几何是 0..1 归一化，这里自己换算。
+    // 旋转（rot）不参与吸附——中心吸附始终准，边吸附在旋转时可能差半个旋转量，
+    // 足够用且不会把框吸到奇怪的位置。
+    frameSnapGuides(cx, cy, frame, cw, ch) {
+        const out = { x: cx, y: cy, guides: [] };
+        if (!frame) return out;
+        if (this._aiSnapOff) { this._aiGuides = []; return out; }
+        const rect = this.dom.canvas.getBoundingClientRect();
+        const k = rect.width > 0 ? cw / rect.width : 1;
+        const tol = 8 * k;
+        const fw = Math.max(0.001, Number(frame.w) || 0) * cw;
+        const fh = Math.max(0.001, Number(frame.h) || 0) * ch;
+        const vLines = [], hLines = [];
+        const V = (pos, type) => vLines.push({ pos, type });
+        const H = (pos, type) => hLines.push({ pos, type });
+        [cw / 3, cw / 2, cw * 2 / 3].forEach(p => V(p, 'grid'));
+        [ch / 3, ch / 2, ch * 2 / 3].forEach(p => H(p, 'grid'));
+        V(0, 'edge'); V(cw, 'edge'); H(0, 'edge'); H(ch, 'edge');
+        const frames = (typeof this.boardFrames === 'function') ? this.boardFrames() : [];
+        for (const f of frames) {
+            if (!f || f === frame || f.hidden) continue;
+            V(f.x * cw, 'frame'); V((f.x + f.w / 2) * cw, 'frame'); V((f.x + f.w) * cw, 'frame');
+            H(f.y * ch, 'frame'); H((f.y + f.h / 2) * ch, 'frame'); H((f.y + f.h) * ch, 'frame');
+        }
+        const av = [{ off: -fw / 2, tag: 'left' }, { off: 0, tag: 'center' }, { off: fw / 2, tag: 'right' }];
+        const ah = [{ off: -fh / 2, tag: 'top' }, { off: 0, tag: 'center' }, { off: fh / 2, tag: 'bottom' }];
+        let bestV = null, bestH = null;
+        for (const line of vLines) for (const a of av) {
+            const d = line.pos - (cx + a.off);
+            if (Math.abs(d) <= tol && (!bestV || Math.abs(d) < Math.abs(bestV.d))) bestV = { d, line, anchor: a };
+        }
+        for (const line of hLines) for (const a of ah) {
+            const d = line.pos - (cy + a.off);
+            if (Math.abs(d) <= tol && (!bestH || Math.abs(d) < Math.abs(bestH.d))) bestH = { d, line, anchor: a };
+        }
+        if (bestV) { out.x = cx + bestV.d; out.guides.push({ axis: 'v', pos: bestV.line.pos, type: bestV.line.type }); }
+        if (bestH) { out.y = cy + bestH.d; out.guides.push({ axis: 'h', pos: bestH.line.pos, type: bestH.line.type }); }
+        this._aiGuides = out.guides;
+        this._aiSnap = { x: out.x, y: out.y };
+        return out;
+    },
+
+    // 照片框拖动的辅助线：画布三分/中线（淡）+ 其它照片框轮廓（虚）+ 命中吸附线（亮绿）+ 中心点
+    drawFrameGuides(ctx, cw, ch, frame) {
+        try {
+            ctx.save();
+            const line = (x1, y1, x2, y2, color, width, dash) => {
+                ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+                ctx.strokeStyle = color; ctx.lineWidth = width;
+                ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+            };
+            [cw / 3, cw * 2 / 3].forEach(x => line(x, 0, x, ch, 'rgba(255,255,255,0.22)', 1));
+            [ch / 3, ch * 2 / 3].forEach(y => line(0, y, cw, y, 'rgba(255,255,255,0.22)', 1));
+            line(cw / 2, 0, cw / 2, ch, 'rgba(255,255,255,0.34)', 1);
+            line(0, ch / 2, cw, ch / 2, 'rgba(255,255,255,0.34)', 1);
+            const frames = (typeof this.boardFrames === 'function') ? this.boardFrames() : [];
+            for (const f of frames) {
+                if (!f || f === frame || f.hidden) continue;
+                const x = f.x * cw, y = f.y * ch, w = f.w * cw, h = f.h * ch;
+                line(x, y, x + w, y, 'rgba(255,255,255,0.30)', 1, [6, 5]);
+                line(x, y + h, x + w, y + h, 'rgba(255,255,255,0.30)', 1, [6, 5]);
+                line(x, y, x, y + h, 'rgba(255,255,255,0.30)', 1, [6, 5]);
+                line(x + w, y, x + w, y + h, 'rgba(255,255,255,0.30)', 1, [6, 5]);
+            }
+            (this._aiGuides || []).forEach(g => {
+                ctx.shadowColor = '#00e5a0'; ctx.shadowBlur = 8;
+                if (g.axis === 'v') line(g.pos, 0, g.pos, ch, '#00e5a0', 2.5);
+                else line(0, g.pos, cw, g.pos, '#00e5a0', 2.5);
+                ctx.shadowBlur = 0;
+            });
+            if (this._aiSnap) {
+                ctx.beginPath(); ctx.arc(this._aiSnap.x, this._aiSnap.y, 4, 0, Math.PI * 2);
+                ctx.fillStyle = '#00e5a0'; ctx.fill();
+            }
+            ctx.restore();
+        } catch (err) { console.warn('drawFrameGuides', err); }
+    },
+
     hitTestLogos(pt) {
         const els = (this.template && this.template.logoElements) || [];
         // rel 比例(rx/ry)已统一为「显示画布 canvas.width/height」的分数,与引擎
@@ -382,7 +479,7 @@ window.App = Object.assign(window.App || {}, {
     },
 
     // ── 文字工具（像 PS 那样：双击画布落字、画布内编辑、拖角缩放）──
-    // 必须先点右侧「文字」页签里的「添加文字」进入放置状态，再双击画布才创建；
+    // 必须先点左栏「文字」抽屉里的「添加文字」进入放置状态，再双击画布才创建；
     // 这样位置是用户双击的位置，也不会在普通浏览时误触新建文字。
     beginAddText() {
         // 再点一次按钮 = 取消（和 PS 工具按钮一样是可切换的）
@@ -392,7 +489,7 @@ window.App = Object.assign(window.App || {}, {
         if (!(w > 1) || !(h > 1)) { this.setStatus('先导入一张照片，再添加文字'); return; }
         this._textPlaceMode = true;
         this.dom.canvas.style.cursor = 'text';
-        // 文字设置在「文字」页签：进入放置态就把它翻出来，放好字后不用再找。
+        // 文字设置在左栏「文字」抽屉（switchTab('text') 会转去打开它），放好字后不用再找。
         if (typeof this.switchTab === 'function') this.switchTab('text');
         this.setStatus('添加模式：在画布上双击放置文字；Esc 取消');
         this._syncAddTextBtn();
@@ -701,7 +798,7 @@ window.App = Object.assign(window.App || {}, {
         const hd = this._rotHandle;
         const sel = this.selectedEls;
         // 同 hitResizeHandle：选中态已变但还没重绘时，旧把手不能再生效
-        if (!hd || !sel || sel.length !== 1 || sel[0].kind !== 'text') return null;
+        if (!hd || !sel || sel.length !== 1 || (sel[0].kind !== 'text' && sel[0].kind !== 'frame')) return null;
         if (this._rotHandleOwner && this._rotHandleOwner !== sel[0].obj) return null;
         return Math.hypot(pt.x - hd.x, pt.y - hd.y) <= hd.r + 6 ? hd : null;
     },
@@ -729,6 +826,21 @@ window.App = Object.assign(window.App || {}, {
     beginRotate(pt) {
         const sel = this.selectedEls && this.selectedEls[0];
         if (!sel || !sel.obj) return null;
+        if (sel.kind === 'frame') {
+            // 照片框：中心 + 当前角度（拖顶部把手绕中心转）
+            const p = this.boardFramePx(sel.obj);
+            this._dropDragBase();
+            this._hideRotateHint();
+            this._rotEl = {
+                ref: sel.obj, kind: 'frame',
+                cx: p.cx, cy: p.cy,
+                base: Number(sel.obj.rot) || 0,
+                a0: Math.atan2(pt.y - p.cy, pt.x - p.cx),
+                moved: false,
+                orig: this.snapshotElementGeometry(sel.obj),
+            };
+            return this._rotEl;
+        }
         const m = this.textMetricsOf(sel.obj);
         if (!m) return null;
         const k = this.textSpaceScale();
@@ -754,6 +866,22 @@ window.App = Object.assign(window.App || {}, {
     applyRotate(pt, shift) {
         const r = this._rotEl;
         if (!r) return;
+        if (r.kind === 'frame') {
+            const a = Math.atan2(pt.y - r.cy, pt.x - r.cx);
+            let deg = r.base + (a - r.a0) * 180 / Math.PI;
+            deg = ((deg % 360) + 360) % 360;
+            if (shift) deg = (Math.round(deg / 15) * 15) % 360;
+            const next = Math.round(deg * 10) / 10;
+            if (!r.moved) {
+                if (next === r.base) return;
+                r.moved = true;
+                this.pushGestureUndo(r);
+            }
+            r.ref.rot = next;
+            if (this.syncFramePropsUI) this.syncFramePropsUI();
+            this.scheduleRender();
+            return;
+        }
         const k = this.textSpaceScale();
         const px = pt.x / k, py = pt.y / k;
         const a = Math.atan2(py - r.cy, px - r.cx);
@@ -820,7 +948,7 @@ window.App = Object.assign(window.App || {}, {
         const sel = this.selectedEls;
         // 取消选中后可能还没来得及重绘，旧手柄坐标仍在内存里；没有「单选文字」就不算命中
         if (!hs || !hs.length || !pt || !sel || sel.length !== 1
-            || (sel[0].kind !== 'text' && sel[0].kind !== 'aiLayer')) return null;
+            || (sel[0].kind !== 'text' && sel[0].kind !== 'aiLayer' && sel[0].kind !== 'frame')) return null;
         if (this._resizeHandleOwner && this._resizeHandleOwner !== sel[0].obj) return null;
         const k = this.textSpaceScale();
         const r = Math.max(8, 9 * k);
@@ -847,6 +975,17 @@ window.App = Object.assign(window.App || {}, {
             this._hideRotateHint();
             this._resizeEl = { ref: sel.obj, isAi: true, cx, cy,
                 d0: Math.max(4, Math.hypot(pt.x - cx, pt.y - cy)), moved: false,
+                orig: this.snapshotElementGeometry(sel.obj) };
+            return this._resizeEl;
+        }
+        if (sel.kind === 'frame') {
+            // 照片框：拖角 = 绕中心等比缩放（归一化宽高一起缩，中心不动）
+            const p = this.boardFramePx(sel.obj);
+            this._dropDragBase();
+            this._hideRotateHint();
+            this._resizeEl = { ref: sel.obj, kind: 'frame', cx: p.cx, cy: p.cy,
+                d0: Math.max(4, Math.hypot(pt.x - p.cx, pt.y - p.cy)), moved: false,
+                w0: Number(sel.obj.w) || 0.3, h0: Number(sel.obj.h) || 0.3,
                 orig: this.snapshotElementGeometry(sel.obj) };
             return this._resizeEl;
         }
@@ -880,6 +1019,21 @@ window.App = Object.assign(window.App || {}, {
     applyResize(pt) {
         const r = this._resizeEl;
         if (!r) return false;
+        if (r.kind === 'frame') {
+            const d = Math.hypot(pt.x - r.cx, pt.y - r.cy);
+            if (!r.moved && Math.abs(d - r.d0) < 2) return false;
+            if (!r.moved) { r.moved = true; this.pushGestureUndo(r); }
+            const cv = this.dom.canvas;
+            const cw = cv.width || 1, ch = cv.height || 1;
+            const ratio = clampNum(d / r.d0, 0.05, 8);
+            const w = clampNum(r.w0 * ratio, 0.02, 4), h = clampNum(r.h0 * ratio, 0.02, 4);
+            r.ref.w = w; r.ref.h = h;
+            r.ref.x = r.cx / cw - w / 2;
+            r.ref.y = r.cy / ch - h / 2;
+            if (this.syncFramePropsUI) this.syncFramePropsUI();
+            this.scheduleRender();
+            return true;
+        }
         if (r.isAi) {
             const d = Math.hypot(pt.x - r.cx, pt.y - r.cy);
             if (!r.moved && Math.abs(d - r.d0) < 2) return false;
@@ -1196,6 +1350,10 @@ window.App = Object.assign(window.App || {}, {
 
     _elCenterX(sel) {
         const e = sel.obj;
+        if (sel.kind === 'frame') {
+            const cv = this.dom && this.dom.canvas;
+            return Math.round((Number(e.x) + Number(e.w) / 2) * ((cv && cv.width) || 1));
+        }
         if (sel.kind === 'aiLayer') {
             const cv = this.dom.canvas;
             const c = window.AiLayers && window.AiLayers.layerCenter
@@ -1217,6 +1375,10 @@ window.App = Object.assign(window.App || {}, {
     },
     _elCenterY(sel) {
         const e = sel.obj;
+        if (sel.kind === 'frame') {
+            const cv = this.dom && this.dom.canvas;
+            return Math.round((Number(e.y) + Number(e.h) / 2) * ((cv && cv.height) || 1));
+        }
         if (sel.kind === 'aiLayer') {
             const cv = this.dom.canvas;
             const c = window.AiLayers && window.AiLayers.layerCenter
@@ -1253,6 +1415,11 @@ window.App = Object.assign(window.App || {}, {
     setElementCenter(sel, x, y) {
         const e = sel.obj;
         const cw = this.dom.canvas.width || 0, ch = this.dom.canvas.height || 0;
+        if (sel.kind === 'frame') {
+            e.x = x / (cw || 1) - (Number(e.w) || 0) / 2;
+            e.y = y / (ch || 1) - (Number(e.h) || 0) / 2;
+            return;
+        }
         if (sel.kind === 'aiLayer') {
             if (window.AiLayers && window.AiLayers.setLayerCenter) window.AiLayers.setLayerCenter(e, x, y, cw, ch);
             if (this._syncAiLayerEdit) this._syncAiLayerEdit();
@@ -1283,7 +1450,8 @@ window.App = Object.assign(window.App || {}, {
             aiLayer: Array.isArray(t.aiLayers) ? t.aiLayers : [],
             logo: Array.isArray(t.logoElements) ? t.logoElements : [],
             sticker: (t.decorConfig && Array.isArray(t.decorConfig.stickers)) ? t.decorConfig.stickers : [],
-            text: (t.decorConfig && Array.isArray(t.decorConfig.textLines)) ? t.decorConfig.textLines : []
+            text: (t.decorConfig && Array.isArray(t.decorConfig.textLines)) ? t.decorConfig.textLines : [],
+            frame: (t.board && Array.isArray(t.board.frames)) ? t.board.frames : []
         };
         const old = this.selectedEls || [];
         const out = [];
@@ -1348,6 +1516,16 @@ window.App = Object.assign(window.App || {}, {
         const e = drag.ref;
         const cv = this.dom.canvas;
         const cw = cv.width || 0, ch = cv.height || 0;
+        if (drag.kind === 'frame') {
+            // 照片框几何是 0..1 归一化：画布像素中心 ÷ 画布尺寸 写回，导出/预览同一分数。
+            // 先过吸附：画布边/中线/三分线 + 其它照片框的边/中线，拖到附近吸住并亮辅助线。
+            const snap = this.frameSnapGuides(x, y, e, cw, ch);
+            const nx = clampNum(snap.x / (cw || 1), 0, 1), ny = clampNum(snap.y / (ch || 1), 0, 1);
+            e.x = nx - (Number(e.w) || 0) / 2;
+            e.y = ny - (Number(e.h) || 0) / 2;
+            this.onElementDragMove();
+            return;
+        }
         if (drag.kind === 'aiLayer') {
             // 照片层：拖它是「挪取景」，不是挪屏幕——屏幕位置由机型模板定死，
             // 一动屏幕照片就飞出机框了。所以这里改 offsetX/offsetY，不改 x/y。
@@ -1556,7 +1734,7 @@ window.App = Object.assign(window.App || {}, {
         const rot = $('slElementRotation'), op = $('slActiveIconOpacity'), sz = $('slElementSize');
         // 先归一化到 [0,360) 再取 1 位小数：直接取模会把 3.2 变成 3.200000000000017，
         // 那个长串会从 46px 的 .pval 里溢出来（用户截图里就是它）。
-        const rotDeg = Math.round((((Number(e.rotation) || 0) % 360) + 360) % 360 * 10) / 10;
+        const rotDeg = Math.round((((Number(el.kind === 'frame' ? e.rot : e.rotation) || 0) % 360) + 360) % 360 * 10) / 10;
         if (rot) rot.value = rotDeg;
         if (op) op.value = Math.round(e.opacity != null ? e.opacity : 100);
         // Logo 的缩放上限随画布尺寸/纵横比变化；滑块仍用 0~1000 的平方映射，
@@ -1710,6 +1888,57 @@ window.App = Object.assign(window.App || {}, {
                 // 正在画布内编辑的文字已经有 textarea 边框和把手外的编辑框，
                 // 再画一遍选中框会出现两层虚线，视觉上很脏。
                 if (this._textEditor && this._textEditor.el === e) continue;
+                // 设计室照片框：旋转虚线框 + 四角等比缩放手柄 + 顶部旋转把手
+                if (sel.kind === 'frame') {
+                    const cwF = canvas.width || 1, chF = canvas.height || 1;
+                    const kF = this.textSpaceScale();
+                    const cx = (Number(e.x) + Number(e.w) / 2) * cwF;
+                    const cy = (Number(e.y) + Number(e.h) / 2) * chF;
+                    const hw = Math.max(2, Number(e.w) * cwF / 2), hh = Math.max(2, Number(e.h) * chF / 2);
+                    const th = (Number(e.rot) || 0) * Math.PI / 180;
+                    const l2w = (lx, ly) => ({
+                        x: cx + lx * Math.cos(th) - ly * Math.sin(th),
+                        y: cy + lx * Math.sin(th) + ly * Math.cos(th)
+                    });
+                    ctx.save();
+                    ctx.translate(cx, cy);
+                    if (th) ctx.rotate(th);
+                    ctx.strokeStyle = '#00e5a0';
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([6, 4]);
+                    ctx.strokeRect(-hw - 3, -hh - 3, hw * 2 + 6, hh * 2 + 6);
+                    ctx.setLineDash([]);
+                    ctx.fillStyle = '#00e5a0';
+                    const hF = Math.max(6, 7 * kF);
+                    const cornersF = [
+                        ['nw', -hw - 3, -hh - 3], ['ne', hw + 3 - hF, -hh - 3],
+                        ['sw', -hw - 3, hh + 3 - hF], ['se', hw + 3 - hF, hh + 3 - hF]
+                    ];
+                    cornersF.forEach(([, x, y]) => ctx.fillRect(x, y, hF, hF));
+                    if (this.selectedEls.length === 1) {
+                        const hand = hF / 2;
+                        this._resizeHandleOwner = e;
+                        this._resizeHandles = cornersF.map(([name, x, y]) => {
+                            const wpt = l2w(x + hand, y + hand);
+                            return { name, x: wpt.x, y: wpt.y,
+                                cursor: (name === 'nw' || name === 'se') ? 'nwse-resize' : 'nesw-resize' };
+                        });
+                        // 旋转把手：框顶外侧
+                        const kr = 7 * kF;
+                        const dist = hh + 18 * kF;
+                        ctx.strokeStyle = 'rgba(0,229,160,0.9)';
+                        ctx.lineWidth = 1.5 * kF;
+                        ctx.beginPath(); ctx.moveTo(0, -hh); ctx.lineTo(0, -dist); ctx.stroke();
+                        ctx.beginPath(); ctx.arc(0, -dist, kr, 0, Math.PI * 2);
+                        ctx.fillStyle = '#00e5a0'; ctx.fill();
+                        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * kF; ctx.stroke();
+                        const rhp = l2w(0, -dist);
+                        this._rotHandle = { x: rhp.x, y: rhp.y, r: kr };
+                        this._rotHandleOwner = e;
+                    }
+                    ctx.restore();
+                    continue;
+                }
                 if (sel.kind === 'aiLayer') {
                     if (!window.AiLayers || typeof window.AiLayers.layerBounds !== 'function') continue;
                     const b = window.AiLayers.layerBounds(this.aiMeasureCtx(), e, canvas.width, canvas.height);
@@ -1841,6 +2070,7 @@ window.App = Object.assign(window.App || {}, {
             const ctx = canvas.getContext('2d');
             const cw = canvas.width, ch = canvas.height;
             if (xf.kind === 'aiLayer' || xf.isAi) { this.drawAiGuides(ctx, xf.ref, cw, ch); return; }
+            if (xf.kind === 'frame') { this.drawFrameGuides(ctx, cw, ch, xf.ref); return; }
             const vLines = [cw / 3, cw / 2, cw * 2 / 3];
             const hLines = [ch / 3, ch / 2, ch * 2 / 3];
             ctx.save();
@@ -2219,6 +2449,15 @@ window.App = Object.assign(window.App || {}, {
         if (!list) return;
         const t = this.template;
         const items = [];
+        // 设计室模式：图层列表最上面先列照片框（照片框恒在元素之下）
+        if (typeof this.boardEnabled === 'function' && this.boardEnabled()) {
+            const ims = (this.images && this.images.length) ? this.images : (this.image ? [this.image] : []);
+            (typeof this.boardFrames === 'function' ? this.boardFrames() : []).forEach((f, i) => {
+                const im = (Number.isInteger(f.imageIndex) && ims[f.imageIndex]) ? ims[f.imageIndex] : null;
+                const src = im ? ((im.thumb && im._thumbEl === im.el) ? im.thumb : (im.el && im.el.src)) : null;
+                items.push({ kind: 'frame', i, label: f.name || ('照片 ' + (i + 1)), src, obj: f });
+            });
+        }
         (t && t.logoElements || []).forEach((el, i) => items.push({ kind: 'logo', i, label: el.name || 'Logo', src: el.dataUrl, obj: el }));
         (t && t.decorConfig && t.decorConfig.stickers || []).forEach((el, i) => items.push({ kind: 'sticker', i, label: '贴纸', src: el.src, obj: el }));
         (t && t.decorConfig && t.decorConfig.textLines || []).forEach((el, i) => {
@@ -2233,17 +2472,18 @@ window.App = Object.assign(window.App || {}, {
             status.textContent = '未选中元素';
             const e = document.createElement('div');
             e.className = 'el-row';
-            e.textContent = '画布上暂无文字/贴纸/Logo';
+            e.textContent = '画布上暂无照片框/文字/贴纸/Logo';
             list.appendChild(e);
+            if (this.syncFramePropsUI) this.syncFramePropsUI();
             return;
         }
-        const tagMap = { logo: 'Logo', sticker: '贴纸', text: '文字', aiLayer: 'AI 边框' };
+        const tagMap = { logo: 'Logo', sticker: '贴纸', text: '文字', aiLayer: 'AI 边框', frame: '照片框' };
         items.forEach(it => {
             const r = document.createElement('div');
             r.className = 'el-row';
-            if (it.kind === 'logo' || it.kind === 'sticker') {
+            if (it.kind === 'logo' || it.kind === 'sticker' || it.kind === 'frame') {
                 const img = document.createElement('img');
-                img.src = it.src;
+                img.src = it.src || '';
                 r.appendChild(img);
             }
             const span = document.createElement('span');
@@ -2251,8 +2491,25 @@ window.App = Object.assign(window.App || {}, {
             r.appendChild(span);
             const tag = document.createElement('span');
             tag.className = 'tag';
-            tag.textContent = tagMap[it.kind];
+            tag.textContent = tagMap[it.kind] || it.kind;
             r.appendChild(tag);
+            if (it.kind === 'frame') {
+                // 照片框行：显隐 toggle（隐藏的框不参与渲染与命中，但保留在列表里可恢复）
+                const eye = document.createElement('button');
+                eye.type = 'button';
+                eye.className = 'el-row-eye' + (it.obj.hidden ? ' off' : '');
+                eye.title = it.obj.hidden ? '显示该照片框' : '隐藏该照片框';
+                eye.textContent = it.obj.hidden ? '○' : '●';
+                eye.addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    this.onSettingCommit();
+                    it.obj.hidden = !it.obj.hidden;
+                    this.refreshElList();
+                    this.saveCurrentTemplate();
+                    this.scheduleRender(true);
+                });
+                r.appendChild(eye);
+            }
             const sel = this.selectedEls.some(x => x.kind === it.kind && x.obj === it.obj);
             if (sel) r.classList.add('active');
             // 列表多选:普通点击=单选;Ctrl/Cmd 点击=加选/取消;Shift 点击=范围选取。
@@ -2293,6 +2550,7 @@ window.App = Object.assign(window.App || {}, {
         if (first) this.syncSliderFromEl({ kind: first.kind, obj: first.obj });
         else this.syncTextRows(null);   // 取消选中时把「方向/字距」两行也收起来
         this.syncElInputs();
+        if (this.syncFramePropsUI) this.syncFramePropsUI();
     },
 
     elLabel(el) {
@@ -2342,6 +2600,17 @@ window.App = Object.assign(window.App || {}, {
             const decor = t.decorConfig || (t.decorConfig = {});
             if (!decor.textLines) decor.textLines = [];
             const n = make(); decor.textLines.push(n); placed = { kind: 'text', obj: n };
+        } else if (this._elClip.kind === 'frame') {
+            const bd = (typeof this.boardOf === 'function') ? this.boardOf(true) : null;
+            if (bd) {
+                const n = JSON.parse(JSON.stringify(this._elClip.el));
+                n.id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+                n.x = (Number(n.x) || 0) + 0.03;
+                n.y = (Number(n.y) || 0) + 0.03;
+                n.z = bd.frames.reduce((m, f) => Math.max(m, Number(f.z) || 0), -1) + 1;
+                bd.frames.push(n);
+                placed = { kind: 'frame', obj: n };
+            }
         }
         if (placed) this.selectedEls = [placed];
         this.refreshUI();
@@ -2363,6 +2632,10 @@ window.App = Object.assign(window.App || {}, {
             else if (s.kind === 'sticker') { const a = (t.decorConfig && t.decorConfig.stickers) || []; const i = a.indexOf(s.obj); if (i >= 0) a.splice(i, 1); }
             else if (s.kind === 'text') { const a = (t.decorConfig && t.decorConfig.textLines) || []; const i = a.indexOf(s.obj); if (i >= 0) a.splice(i, 1); }
             else if (s.kind === 'aiLayer') { const a = t.aiLayers || []; const i = a.indexOf(s.obj); if (i >= 0) a.splice(i, 1); }
+            else if (s.kind === 'frame') {
+                const bd = (typeof this.boardOf === 'function') ? this.boardOf(true) : null;
+                if (bd) { const i = bd.frames.indexOf(s.obj); if (i >= 0) bd.frames.splice(i, 1); }
+            }
         });
         this.selectedEls = [];
         this._aiGuides = null; this._aiSnap = null;
@@ -2391,6 +2664,19 @@ window.App = Object.assign(window.App || {}, {
     moveZOrder(delta) {
         if (!this.selectedEls.length) { this.setStatus('请先选中元素'); return; }
         this.onSettingCommit();
+        // 设计室照片框：z 值 + delta 后按序重排
+        const frameSel = this.selectedEls.filter(s => s.kind === 'frame');
+        if (frameSel.length) {
+            const bd = (typeof this.boardOf === 'function') ? this.boardOf(true) : null;
+            if (bd) {
+                const frames = bd.frames;
+                frames.forEach((f, i) => { if (f.z == null) f.z = i; });
+                frameSel.forEach(s => {
+                    s.obj.z = clampNum((Number(s.obj.z) || 0) + delta, -100, 100);
+                });
+                frames.sort((a, b) => (Number(a.z) || 0) - (Number(b.z) || 0));
+            }
+        }
         const kinds = ['logo', 'sticker', 'text'];
         kinds.forEach(kind => {
             const els = (kind === 'logo') ? (this.template.logoElements || [])
