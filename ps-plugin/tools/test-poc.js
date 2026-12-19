@@ -556,6 +556,20 @@ app.whenReady().then(async () => {
             .every((img) => /devices\\/thumbs\\/[^/]+\\.webp$/.test(img.getAttribute('src') || ''));
         const deviceBrandCount = document.querySelectorAll('#devicePanel [data-device-brand]').length;
 
+        // EXIF 推荐机型：当前照片 EXIF 为 SONY ILCE-6000 → 推荐 SONY A6000 同机身两款
+        const recBox = document.getElementById('deviceExifRec');
+        const recVisible = !!(recBox && !recBox.hidden);
+        const recIds = recBox
+            ? Array.from(recBox.querySelectorAll('[data-rec-device]')).map((b) => b.dataset.recDevice)
+            : [];
+        const recTitle = recBox ? ((recBox.querySelector('.der-title') || {}).textContent || '') : '';
+        const recExif = recBox ? ((recBox.querySelector('.der-exif') || {}).textContent || '') : '';
+        const recBadge = document.querySelector('#deviceList [data-device="sony-a6000-silver"] .device-rec');
+        const recBadgeOn = !!(recBadge && !recBadge.hidden);
+        const recFirst = recBox ? recBox.querySelector('[data-rec-device]') : null;
+        if (recFirst) recFirst.click();
+        const recClickId = (dp.current() && dp.current().device && dp.current().device.id) || '';
+
         // 品牌筛选 / 搜索
         document.querySelector('#devicePanel [data-device-brand="NIKON"]').click();
         const deviceNikonCount = Array.from(document.querySelectorAll('#deviceList [data-device]'))
@@ -576,8 +590,27 @@ app.whenReady().then(async () => {
         const autoMatchedId = (dp.current() && dp.current().device && dp.current().device.id) || '';
 
         // 点选 SONY A7S II：默认上下拼（4:5）
-        document.querySelector('#deviceList [data-device="sony-a7s2"]').click();
+        // 同时验证：点击卡片不重建网格（DOM/缩略图/滚动位置保留），预览会预加载机身素材
+        const gridEl = document.getElementById('deviceList');
+        gridEl.scrollTop = 120;
+        const cardBefore = document.querySelector('#deviceList [data-device="sony-a7s2"]');
+        const AL = window.AiLayers;
+        const origPreload = AL.preloadImages;
+        const preloadedSrcs = [];
+        AL.preloadImages = function (layers, cb) {
+            (layers || []).forEach((l) => { if (l && l.src) preloadedSrcs.push(l.src); });
+            return origPreload.call(this, layers, cb);
+        };
+        cardBefore.click();
         await wait(260);
+        AL.preloadImages = origPreload;
+        const gridAfter = document.getElementById('deviceList');
+        const cardAfter = document.querySelector('#deviceList [data-device="sony-a7s2"]');
+        const clickKeepsDom = gridAfter === gridEl && cardAfter === cardBefore;
+        const clickKeepsScroll = gridEl.scrollTop === 120;
+        const preloadedBody = preloadedSrcs.indexOf('devices/sony-a7s2.webp') >= 0;
+        const currentBox = document.getElementById('deviceCurrent');
+        const currentVisible = !!(currentBox && !currentBox.hidden && currentBox.querySelector('#btnDeviceClear'));
         const ratioOfPreview = () => {
             const cv = document.getElementById('previewCanvas');
             return cv && cv.height ? cv.width / cv.height : 0;
@@ -783,6 +816,8 @@ app.whenReady().then(async () => {
             // 机型卡片
             deviceCount, deviceThumbCount, deviceThumbsOk, deviceBrandCount, deviceTabVisible,
             deviceNikonCount, expectNikon, deviceSearchCount, autoMatchedId,
+            recVisible, recIds, recTitle, recExif, recBadgeOn, recClickId,
+            clickKeepsDom, clickKeepsScroll, preloadedBody, currentVisible,
             stackRatio, stackDefaultOk, deviceParamCtls, deviceBorderNote, deviceExifAutoHidden,
             classicRatio, classicTitle, classicSpec, classicDate,
             sideRatio, sideLens, sideSpec, sideDate, sideModel,
@@ -949,6 +984,16 @@ app.whenReady().then(async () => {
         '机型品牌筛选与搜索可用',
         JSON.stringify({ nikon: r.deviceNikonCount, expect: r.expectNikon, search: r.deviceSearchCount }));
     check(r.autoMatchedId === 'sony-a6000-silver', '按 EXIF 识别机型卡片', String(r.autoMatchedId));
+    check(r.recVisible && r.recTitle === '根据 EXIF 推荐' && /ILCE-6000/.test(r.recExif)
+        && r.recIds.length >= 2 && r.recIds.indexOf('sony-a6000-silver') >= 0
+        && r.recBadgeOn && r.recClickId === r.recIds[0],
+        'EXIF 推荐机型条与卡片「推荐」角标（同机身多配色一起列出，可点击套用）',
+        JSON.stringify({ visible: r.recVisible, title: r.recTitle, exif: r.recExif, ids: r.recIds,
+            badge: r.recBadgeOn, clicked: r.recClickId }));
+    check(r.clickKeepsDom && r.clickKeepsScroll && r.preloadedBody && r.currentVisible,
+        '点选机型不重建网格/缩略图且保留滚动位置，预览先等机身素材就绪',
+        JSON.stringify({ dom: r.clickKeepsDom, scroll: r.clickKeepsScroll,
+            preload: r.preloadedBody, current: r.currentVisible }));
     check(r.stackDefaultOk && Math.abs(r.stackRatio - 0.8) < 0.02,
         '机型默认上下拼 4:5 并渲染预览', JSON.stringify({ ok: r.stackDefaultOk, ratio: r.stackRatio }));
     check(r.deviceParamCtls === 0 && /机型卡/.test(r.deviceBorderNote) && r.deviceExifAutoHidden,

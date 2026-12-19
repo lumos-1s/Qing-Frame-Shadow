@@ -259,25 +259,65 @@
         if (btn) btn.classList.remove('on');
     }
 
+    // 引擎里的素材（机型机身 WebP / Logo / 贴纸）是异步解码的：首帧没加载完时
+    // 先等它们就绪再画，否则卡片会缺机身，得等用户再动一下才出现。
+    function preloadTemplateAssets(t, cb) {
+        const done = typeof cb === 'function' ? cb : () => {};
+        const AL = window.AiLayers;
+        const layers = t && (t.layers || t.aiLayers);
+        const imgs = Array.isArray(layers) ? layers.filter((l) => l && l.type === 'image' && l.src) : [];
+        if (!AL || typeof AL.preloadImages !== 'function' || !imgs.length) { done(); return; }
+        let called = false;
+        const finish = () => {
+            if (called) return;
+            called = true;
+            clearTimeout(timer);
+            done();
+        };
+        // 素材异常/缺失时最多等 4 秒，别把套用或预览卡死
+        const timer = setTimeout(finish, 4000);
+        try {
+            AL.preloadImages(imgs, finish);
+        } catch (_) {
+            finish();
+        }
+    }
+    function waitTemplateAssets(t) {
+        return new Promise((resolve) => preloadTemplateAssets(t, resolve));
+    }
+
+    let previewToken = 0;
     function doPreviewRender() {
         if (!previewSource || !liveTemplate) return;
         try {
             const pc = document.getElementById('previewCanvas');
             if (!pc) return;
-            const A = window.App;
-            A.dom = { canvas: pc };
-            A.image = previewSource;
-            A.images = [previewSource];
-            A.template = liveTemplate;
-            A.selectedEls = [];
-            A.displayMax = PREVIEW_MAX;
-            A.uiDprOverride = 1;
-            A._gesture = false;
-            A._forceFitNext = true;
-            delete A.exportScale;
-            syncImageExif(liveTemplate, previewSource);
-            window.__render(A, false);
-            updatePreviewMeta(pc, liveTemplate);
+            const tpl = liveTemplate;
+            const im = previewSource;
+            const token = ++previewToken;
+            const paint = () => {
+                // 期间换了模板/图片，或正在套用写回：这一帧作废，避免旧图盖新图或动到导出画布
+                if (busy || token !== previewToken || tpl !== liveTemplate || im !== previewSource) return;
+                try {
+                    const A = window.App;
+                    A.dom = { canvas: pc };
+                    A.image = im;
+                    A.images = [im];
+                    A.template = tpl;
+                    A.selectedEls = [];
+                    A.displayMax = PREVIEW_MAX;
+                    A.uiDprOverride = 1;
+                    A._gesture = false;
+                    A._forceFitNext = true;
+                    delete A.exportScale;
+                    syncImageExif(liveTemplate, im);
+                    window.__render(A, false);
+                    updatePreviewMeta(pc, liveTemplate);
+                } catch (e) {
+                    log('预览失败：' + ((e && e.message) || e));
+                }
+            };
+            preloadTemplateAssets(tpl, paint);
         } catch (e) {
             log('预览失败：' + ((e && e.message) || e));
         }
@@ -285,6 +325,8 @@
 
     // 节流而不是防抖：拖动过程中也能持续看到变化，同时不会把主线程塞满。
     function renderPreviewLive() {
+        // 套用/批量/自检占用同一张导出画布，过程中不跑预览重绘
+        if (busy) return;
         if (!previewSource || !liveTemplate) return;
         const style = String(liveTemplate.photoFrameStyle || '').toUpperCase();
         if (HEAVY_PREVIEW_STYLES.indexOf(style) >= 0) {
@@ -689,7 +731,10 @@
         };
         // 机型卡的参数/日期行写在自己的图层里（bind: exif.spec / exif.date），
         // 和预设的参数条是两条管线；这里统一回填，预览与成品用的是同一份模板。
-        if (window.QF_DevicePanel) window.QF_DevicePanel.fillExif(t, im);
+        if (window.QF_DevicePanel) {
+            window.QF_DevicePanel.fillExif(t, im);
+            if (typeof window.QF_DevicePanel.refresh === 'function') window.QF_DevicePanel.refresh(im.exif);
+        }
     }
 
     function tempDir() {
@@ -1385,6 +1430,7 @@
             clearTimeout(previewTimer);
             previewTimer = 0;
             setStatus('正在渲染边框…', 'busy');
+            await waitTemplateAssets(template);
             const A = setupApp(image, template, Math.max(fitW || image.w, fitH || image.h));
             window.__render(A, false);
             paintPreviewFromFull(template);
@@ -1718,6 +1764,7 @@
                     if (previewSource) syncImageExif(template, previewSource);
                     template.__qfDocW = state.w;
                     template.__qfDocH = state.h;
+                    await waitTemplateAssets(template);
                     const A = setupApp(loaded, template, Math.max(state.w || loaded.w, state.h || loaded.h));
                     window.__render(A, false);
 
@@ -1782,6 +1829,7 @@
             syncImageExif(template, loaded.el);
             template.__qfDocW = state.w;
             template.__qfDocH = state.h;
+            await waitTemplateAssets(template);
             const A = setupApp(loaded, template, Math.max(state.w, state.h));
             window.__render(A, false);
 
@@ -1827,6 +1875,12 @@
     }
 
     function init() {
+        // 引擎素材（机身 WebP / Logo / 纹理）加载完会通知重绘；stub 里是空函数，
+        // 这里接回预览渲染，否则首帧没解码完的素材要等用户再动一下才出现。
+        if (window.App) {
+            window.App.scheduleRender = () => { renderPreviewLive(); };
+            window.App.requestRender = () => { renderPreviewLive(); };
+        }
         const list = window.QF_PRESETS || [];
         migrateSettings();
         applyOutputSettings(readJson(OUTPUT_KEY, OUTPUT_DEFAULTS));

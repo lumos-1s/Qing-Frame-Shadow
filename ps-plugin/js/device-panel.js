@@ -24,6 +24,8 @@
     let query = '';
     let onChange = null;
     let onMessage = null;
+    let exifInfo = null;        // 当前照片 EXIF（main 在 syncImageExif 里同步进来）
+    let recSig = '';            // 推荐区上次渲染的签名，避免重复重建
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -257,6 +259,19 @@
         return true;
     }
 
+    // 照片 EXIF 命中哪台机型：和桌面端同一个 shared 匹配器。
+    function exifNow() {
+        if (exifInfo && typeof exifInfo === 'object') return exifInfo;
+        const im = window.App && window.App.image;
+        return (im && im.exif && typeof im.exif === 'object') ? im.exif : {};
+    }
+    function recommendHit() {
+        const Sb = S();
+        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') return null;
+        const hit = Sb.matchDeviceByExif(list(), exifNow());
+        return hit && deviceById(hit.id) ? hit : null;
+    }
+
     function fire(t, msg) {
         if (onChange) onChange(t, msg || '');
     }
@@ -359,7 +374,11 @@
         const suffix = useStack ? (' · 上下拼' + (nextStyle === 'aside' ? ' · 左机右文' : ''))
             : (nextLayout === 'side' ? ' · 左右拼' : '');
         saveState();
-        render();
+        // 只更新「当前机型」控制区和卡片选中态；网格 DOM 与滚动位置原样保留，
+        // 不重建 73 张卡片和缩略图（以前每次点击都会跳回顶部、图片闪白）。
+        syncCurrent();
+        renderRecommend();
+        syncActive();
         fire(next, '已套用机型：' + label + suffix);
         return true;
     }
@@ -380,13 +399,14 @@
         activeId = '';
         rowsChosen = null;
         saveState();
-        render();
+        syncCurrent();
+        syncActive();
         fire(null, '已取消机型卡片');
         return true;
     }
 
     function matchExif() {
-        const ex = (window.App && window.App.image && window.App.image.exif) || {};
+        const ex = exifNow();
         const Sb = S();
         if (!Sb || typeof Sb.matchDeviceByExif !== 'function') return null;
         const hit = Sb.matchDeviceByExif(list(), ex);
@@ -412,7 +432,7 @@
             tpl.deviceBgMode = 'paper';
         }
         tpl.deviceBgOn = !!on;
-        render();
+        syncCurrent();
         fire(tpl);
     }
     function setBlur(v) {
@@ -431,7 +451,7 @@
             { mode: 'solid' });
         tpl.deviceBgMode = 'paper';
         tpl.deviceBgOn = false;
-        render();
+        syncCurrent();
         fire(tpl);
     }
     function setFocus(key, v) {
@@ -448,7 +468,6 @@
         const cur = Math.round((Number(pl.photoRot) || 0) / 90) * 90;
         const next = ((cur + 90) % 360 + 360) % 360;
         if (next) pl.photoRot = next; else delete pl.photoRot;
-        render();
         fire(tpl);
     }
     function toggleRow(key) {
@@ -478,68 +497,134 @@
         });
     }
 
-    function render() {
-        if (!host) return;
-        // 只有面板手里真有一张机型模板时才显示「当前机型」控制区；
-        // 存档里记着上次选的 id 但还没套进 liveTemplate 时，先只列卡片。
-        const dev = (tpl && activeId && isDevice(tpl)) ? deviceById(activeId) : null;
-        const all = list();
+    // 「当前机型」控制区的内容：只包含随选中机型/版式变化的控件。
+    function currentHtml(dev) {
         const Sb = S(), Lb = L();
         const blur = tpl && Sb && typeof Sb.deviceBgBlurOf === 'function'
             ? Sb.deviceBgBlurOf(tpl) : 100;
         const which = layoutOf(tpl);
         const classic = which === 'classic';
         const style = stackStyleOf(tpl);
-        const curRows = dev ? rowsOf(tpl, which, style) : [];
+        const curRows = rowsOf(tpl, which, style);
         const photoList = isDevice(tpl) ? photoLayersOf(tpl) : [];
         const base = layersOf(tpl).find((l) => l && l.type === 'rect' && fullBleed(l));
         const paper = (tpl && typeof tpl.canvasColor === 'string' && tpl.canvasColor.trim())
             || (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
-        let cur = '';
-        if (dev) {
-            const has = { classic: true, stack: !!dev.stackTemplate, side: !!dev.sideTemplate };
-            const chip = (on, dis, attr) => `class="chip${on ? ' active' : ''}"${dis ? ' disabled' : ''} ${attr}`;
-            const on = classic ? tpl.deviceBgOn === true : tpl.deviceBgOn !== false;
-            cur = `<div class="device-current">
-                <div class="device-current-head"><b>${esc(nameOf(dev))}</b>
-                    <button id="btnDeviceClear" type="button">取消机型</button></div>
-                <p class="device-label">版式</p>
-                <div class="device-chip-row">
-                    <button type="button" ${chip(which === 'classic', false, 'data-device-layout="classic"')}>经典</button>
-                    <button type="button" ${chip(which === 'stack', !has.stack, 'data-device-layout="stack"')}>上下拼</button>
-                    <button type="button" ${chip(which === 'side', !has.side, 'data-device-layout="side"')}>左右拼</button>
-                </div>
-                ${which === 'stack' ? `<p class="device-label">排版</p>
-                <div class="device-chip-row">
-                    <button type="button" ${chip(style === 'split', false, 'data-device-stack="split"')}>上下居中</button>
-                    <button type="button" ${chip(style === 'aside', !dev.stackTemplateAside, 'data-device-stack="aside"')}>左机右文</button>
-                </div>` : ''}
-                <p class="device-label">相机背景模糊</p>
-                <div class="device-chip-row"><button id="btnDeviceBgOn" type="button" class="chip${on ? ' active' : ''}" aria-pressed="${on ? 'true' : 'false'}">${on ? '已开启' : '已关闭'}</button></div>
-                <div class="ctl-row"><label>强度</label>
-                    <input id="deviceBgBlur" type="range" min="0" max="100" step="5" value="${blur}">
-                    <output id="outDeviceBgBlur">${blur}%</output></div>
-                <div class="ctl-row"><label>纸色</label><input id="devicePaper" type="color" value="${esc(paper)}">
-                    <button type="button" id="btnDevicePaperReset" class="chip">默认</button></div>
-                ${photoList.length ? `<p class="device-label">取景</p>
-                <div class="ctl-row"><label>缩放</label>
-                    <input id="deviceZoom" type="range" min="100" max="300" step="5" value="${Math.round((Number(photoList[0].zoom) || 1) * 100)}">
-                    <output id="outDeviceZoom">${Math.round((Number(photoList[0].zoom) || 1) * 100)}%</output></div>
-                <div class="ctl-row"><label>水平</label>
-                    <input id="deviceOffsetX" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetX) || 0) * 100)}">
-                    <output id="outDeviceOffsetX">${Math.round((Number(photoList[0].offsetX) || 0) * 100)}</output></div>
-                <div class="ctl-row"><label>垂直</label>
-                    <input id="deviceOffsetY" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetY) || 0) * 100)}">
-                    <output id="outDeviceOffsetY">${Math.round((Number(photoList[0].offsetY) || 0) * 100)}</output></div>` : ''}
-                ${photoList.length >= 2 ? `<p class="device-label">两侧照片旋转</p>
-                <div class="btn-row"><button type="button" data-device-spin="0">${which === 'side' ? '左' : '上'}栏 +90°</button>
-                    <button type="button" data-device-spin="1">${which === 'side' ? '右' : '下'}栏 +90°</button></div>` : ''}
-                ${which !== 'classic' ? `<p class="device-label">文案行</p>
-                <div class="device-chip-row">${(Lb && Lb.ROW_KEYS ? Lb.ROW_KEYS : []).map((k) =>
-                    `<button type="button" class="chip${curRows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${ROW_LABEL[k] || k}</button>`).join('')}</div>` : ''}
-                <p class="note">背景模糊与画布底纸二选一；选纸色会关闭背景模糊，开启背景模糊会清掉自定义纸色。</p>
-            </div>`;
+        const has = { classic: true, stack: !!dev.stackTemplate, side: !!dev.sideTemplate };
+        const chip = (on, dis, attr) => `class="chip${on ? ' active' : ''}"${dis ? ' disabled' : ''} ${attr}`;
+        const on = classic ? tpl.deviceBgOn === true : tpl.deviceBgOn !== false;
+        return `<div class="device-current-head"><b>${esc(nameOf(dev))}</b>
+                <button id="btnDeviceClear" type="button">取消机型</button></div>
+            <p class="device-label">版式</p>
+            <div class="device-chip-row">
+                <button type="button" ${chip(which === 'classic', false, 'data-device-layout="classic"')}>经典</button>
+                <button type="button" ${chip(which === 'stack', !has.stack, 'data-device-layout="stack"')}>上下拼</button>
+                <button type="button" ${chip(which === 'side', !has.side, 'data-device-layout="side"')}>左右拼</button>
+            </div>
+            ${which === 'stack' ? `<p class="device-label">排版</p>
+            <div class="device-chip-row">
+                <button type="button" ${chip(style === 'split', false, 'data-device-stack="split"')}>上下居中</button>
+                <button type="button" ${chip(style === 'aside', !dev.stackTemplateAside, 'data-device-stack="aside"')}>左机右文</button>
+            </div>` : ''}
+            <p class="device-label">相机背景模糊</p>
+            <div class="device-chip-row"><button id="btnDeviceBgOn" type="button" class="chip${on ? ' active' : ''}" aria-pressed="${on ? 'true' : 'false'}">${on ? '已开启' : '已关闭'}</button></div>
+            <div class="ctl-row"><label>强度</label>
+                <input id="deviceBgBlur" type="range" min="0" max="100" step="5" value="${blur}">
+                <output id="outDeviceBgBlur">${blur}%</output></div>
+            <div class="ctl-row"><label>纸色</label><input id="devicePaper" type="color" value="${esc(paper)}">
+                <button type="button" id="btnDevicePaperReset" class="chip">默认</button></div>
+            ${photoList.length ? `<p class="device-label">取景</p>
+            <div class="ctl-row"><label>缩放</label>
+                <input id="deviceZoom" type="range" min="100" max="300" step="5" value="${Math.round((Number(photoList[0].zoom) || 1) * 100)}">
+                <output id="outDeviceZoom">${Math.round((Number(photoList[0].zoom) || 1) * 100)}%</output></div>
+            <div class="ctl-row"><label>水平</label>
+                <input id="deviceOffsetX" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetX) || 0) * 100)}">
+                <output id="outDeviceOffsetX">${Math.round((Number(photoList[0].offsetX) || 0) * 100)}</output></div>
+            <div class="ctl-row"><label>垂直</label>
+                <input id="deviceOffsetY" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetY) || 0) * 100)}">
+                <output id="outDeviceOffsetY">${Math.round((Number(photoList[0].offsetY) || 0) * 100)}</output></div>` : ''}
+            ${photoList.length >= 2 ? `<p class="device-label">两侧照片旋转</p>
+            <div class="btn-row"><button type="button" data-device-spin="0">${which === 'side' ? '左' : '上'}栏 +90°</button>
+                <button type="button" data-device-spin="1">${which === 'side' ? '右' : '下'}栏 +90°</button></div>` : ''}
+            ${which !== 'classic' ? `<p class="device-label">文案行</p>
+            <div class="device-chip-row">${(Lb && Lb.ROW_KEYS ? Lb.ROW_KEYS : []).map((k) =>
+                `<button type="button" class="chip${curRows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${ROW_LABEL[k] || k}</button>`).join('')}</div>` : ''}
+            <p class="note">背景模糊与画布底纸二选一；选纸色会关闭背景模糊，开启背景模糊会清掉自定义纸色。</p>`;
+    }
+
+    // 只重建「当前机型」控制区（位于机型网格下方），网格与滚动位置不动。
+    function syncCurrent() {
+        if (!host) return;
+        const box = host.querySelector('#deviceCurrent');
+        if (!box) return;
+        const dev = (tpl && activeId && isDevice(tpl)) ? deviceById(activeId) : null;
+        box.hidden = !dev;
+        box.innerHTML = dev ? currentHtml(dev) : '';
+        if (dev) bindCurrent(box);
+    }
+
+    // 卡片选中态 + 推荐角标 + 推荐条选中态：纯 class/属性更新，不碰 DOM 结构和图片。
+    function syncActive() {
+        if (!host) return;
+        host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.device === activeId);
+        });
+        const hit = recommendHit();
+        const recDev = hit ? deviceById(hit.id) : null;
+        const recKey = recDev ? String(recDev.group || recDev.id) : '';
+        host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
+            const badge = b.querySelector('.device-rec');
+            if (!badge) return;
+            const d = deviceById(b.dataset.device);
+            badge.hidden = !(recDev && d
+                && (d.id === recDev.id || (recKey && String(d.group || d.id) === recKey)));
+        });
+        host.querySelectorAll('#deviceExifRec [data-rec-device]').forEach((b) => {
+            b.classList.toggle('on', b.dataset.recDevice === activeId);
+        });
+    }
+
+    // 照片 EXIF 能对上的机型单独列在列表最上面（与桌面端同一口径）：
+    // 抬头写「根据 EXIF 推荐」+ EXIF 原文，下面是可点的机型行；同 group 多配色一起列。
+    function renderRecommend() {
+        if (!host) return;
+        const box = host.querySelector('#deviceExifRec');
+        if (!box) return;
+        const hit = recommendHit();
+        const dev = hit ? deviceById(hit.id) : null;
+        if (!hit || !dev) {
+            if (recSig !== 'none' || !box.hidden) {
+                recSig = 'none';
+                box.hidden = true;
+                box.textContent = '';
+                box.title = '';
+            }
+            return;
         }
+        const ex = exifNow();
+        const exifText = [String(ex.make || '').trim(), String(ex.model || '').trim()]
+            .filter(Boolean).join(' ');
+        const key = dev.group || dev.id;
+        let sibs = list().filter((d) => (d.group || d.id) === key);
+        if (!sibs.length) sibs = [dev];
+        const sig = [hit.id, hit.ambiguous ? '1' : '0', exifText, sibs.map((d) => d.id).join(',')].join('|');
+        if (sig === recSig && !box.hidden) return;
+        recSig = sig;
+        box.innerHTML = `<div class="der-head">
+                <span class="der-title">${hit.ambiguous ? 'EXIF 匹配到多款' : '根据 EXIF 推荐'}</span>
+                ${exifText ? `<span class="der-exif" title="照片 EXIF 里的相机厂商与型号：${esc(exifText)}">${esc(exifText)}</span>` : ''}
+            </div>
+            <div class="der-list">${sibs.map((d) => `<button type="button"
+                class="der-item${d.id === activeId ? ' on' : ''}" data-rec-device="${esc(d.id)}"
+                title="${esc(nameOf(d))}">${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : '<span class="der-ph"></span>'}
+                <span class="der-name">${esc(d.model || nameOf(d))}</span></button>`).join('')}</div>`;
+        box.title = hit.ambiguous ? 'EXIF 型号能对上不止一台，点一台确认' : '';
+        box.hidden = false;
+    }
+
+    function render() {
+        if (!host) return;
+        const all = list();
         const brands = ['全部'].concat(Array.from(new Set(all.map((d) => d.brand).filter(Boolean))));
         const cards = all.map((d) => {
             const name = nameOf(d);
@@ -547,12 +632,15 @@
             return `<button type="button" class="device-card${activeId === d.id ? ' active' : ''}"
                 data-device="${esc(d.id)}" data-brand="${esc(d.brand || '')}" data-search="${esc(search)}"
                 title="${esc(name)}">
-                <span class="device-thumb"><img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async"></span>
+                <i class="device-rec" hidden>推荐</i>
+                <span class="device-thumb"><img src="${esc(d.thumb)}" alt=""></span>
                 <span class="device-name">${esc(name)}</span>
                 <span class="device-meta">${esc([d.brand, d.category].filter(Boolean).join(' · '))}</span>
             </button>`;
         }).join('');
-        host.innerHTML = `${cur}
+        const oldGrid = host.querySelector('#deviceList');
+        const keepScroll = oldGrid ? oldGrid.scrollTop : 0;
+        host.innerHTML = `
             <div class="device-tools">
                 <input id="deviceQuery" type="search" placeholder="搜品牌或型号" autocomplete="off" value="${esc(query)}">
                 <button id="btnDeviceAuto" type="button">按 EXIF 识别</button>
@@ -560,9 +648,17 @@
             <div class="device-brands">${brands.map((b) =>
                 `<button type="button" class="chip${brand === b ? ' active' : ''}" data-device-brand="${esc(b)}">${esc(b)}</button>`).join('')}</div>
             <div class="style-head"><label>机型库</label><span id="deviceCount" class="count">${all.length} 台</span></div>
-            <div class="device-grid" id="deviceList">${cards}</div>`;
+            <div id="deviceExifRec" class="device-exif-rec" hidden></div>
+            <div class="device-grid" id="deviceList">${cards}</div>
+            <div id="deviceCurrent" class="device-current" hidden></div>`;
+        recSig = '';
         filterCards();
         bind();
+        const grid = host.querySelector('#deviceList');
+        if (grid && keepScroll) grid.scrollTop = keepScroll;
+        syncCurrent();
+        renderRecommend();
+        syncActive();
     }
 
     function bind() {
@@ -570,54 +666,74 @@
         if (q) q.addEventListener('input', () => { query = q.value; filterCards(); });
         const auto = host.querySelector('#btnDeviceAuto');
         if (auto) auto.addEventListener('click', () => matchExif());
-        const clearBtn = host.querySelector('#btnDeviceClear');
-        if (clearBtn) clearBtn.addEventListener('click', clear);
         host.querySelectorAll('[data-device-brand]').forEach((b) => b.addEventListener('click', () => {
             brand = b.dataset.deviceBrand;
             saveState();
-            render();
+            filterCards();
         }));
-        host.querySelectorAll('[data-device]').forEach((b) => b.addEventListener('click', () => {
-            applyDevice(b.dataset.device, undefined, {});
-        }));
-        host.querySelectorAll('[data-device-layout]').forEach((b) => b.addEventListener('click', () => {
+        // 卡片与推荐行用事件委托：网格只建一次 DOM，点击只切 active/重画控制区。
+        const grid = host.querySelector('#deviceList');
+        if (grid) grid.addEventListener('click', (e) => {
+            const b = e.target && e.target.closest ? e.target.closest('[data-device]') : null;
+            if (b && grid.contains(b)) applyDevice(b.dataset.device, undefined, {});
+        });
+        const rec = host.querySelector('#deviceExifRec');
+        if (rec) rec.addEventListener('click', (e) => {
+            const b = e.target && e.target.closest ? e.target.closest('[data-rec-device]') : null;
+            if (b) applyDevice(b.dataset.recDevice, undefined, {});
+        });
+    }
+
+    function bindCurrent(box) {
+        if (!box) return;
+        const clearBtn = box.querySelector('#btnDeviceClear');
+        if (clearBtn) clearBtn.addEventListener('click', clear);
+        box.querySelectorAll('[data-device-layout]').forEach((b) => b.addEventListener('click', () => {
             applyDevice(activeId, b.dataset.deviceLayout, { style: stackStyle });
         }));
-        host.querySelectorAll('[data-device-stack]').forEach((b) => b.addEventListener('click', () => {
+        box.querySelectorAll('[data-device-stack]').forEach((b) => b.addEventListener('click', () => {
             applyDevice(activeId, 'stack', { style: b.dataset.deviceStack });
         }));
-        host.querySelectorAll('[data-device-row]').forEach((b) => b.addEventListener('click', () => toggleRow(b.dataset.deviceRow)));
-        host.querySelectorAll('[data-device-spin]').forEach((b) => b.addEventListener('click', () => rotatePhoto(Number(b.dataset.deviceSpin))));
-        const bgOn = host.querySelector('#btnDeviceBgOn');
+        box.querySelectorAll('[data-device-row]').forEach((b) => b.addEventListener('click', () => toggleRow(b.dataset.deviceRow)));
+        box.querySelectorAll('[data-device-spin]').forEach((b) => b.addEventListener('click', () => rotatePhoto(Number(b.dataset.deviceSpin))));
+        const bgOn = box.querySelector('#btnDeviceBgOn');
         if (bgOn) bgOn.addEventListener('click', () => setBgOn(bgOn.getAttribute('aria-pressed') !== 'true'));
-        const blur = host.querySelector('#deviceBgBlur');
+        const blur = box.querySelector('#deviceBgBlur');
         if (blur) blur.addEventListener('input', () => {
-            const out = host.querySelector('#outDeviceBgBlur');
+            const out = box.querySelector('#outDeviceBgBlur');
             if (out) out.textContent = blur.value + '%';
             setBlur(Number(blur.value));
         });
-        const paper = host.querySelector('#devicePaper');
+        const paper = box.querySelector('#devicePaper');
         if (paper) paper.addEventListener('change', () => setPaper(paper.value));
-        const paperReset = host.querySelector('#btnDevicePaperReset');
+        const paperReset = box.querySelector('#btnDevicePaperReset');
         if (paperReset) paperReset.addEventListener('click', () => {
             if (!isDevice(tpl)) return;
             resetPaper(tpl);
             tpl.deviceBgMode = 'paper';
             tpl.deviceBgOn = false;
-            render();
+            syncCurrent();
             fire(tpl);
         });
         [['deviceZoom', 'outDeviceZoom', 'zoom', 100],
             ['deviceOffsetX', 'outDeviceOffsetX', 'offsetX', 100],
             ['deviceOffsetY', 'outDeviceOffsetY', 'offsetY', 100]].forEach(([id, outId, key, mul]) => {
-            const el = host.querySelector('#' + id);
+            const el = box.querySelector('#' + id);
             if (!el) return;
             el.addEventListener('input', () => {
-                const out = host.querySelector('#' + outId);
+                const out = box.querySelector('#' + outId);
                 if (out) out.textContent = el.value + (key === 'zoom' ? '%' : '');
                 setFocus(key, Number(el.value) / mul);
             });
         });
+    }
+
+    // main 在 syncImageExif 末尾把照片 EXIF 同步过来：更新推荐区与推荐角标。
+    function refresh(exif) {
+        if (exif && typeof exif === 'object') exifInfo = exif;
+        if (!host) return;
+        renderRecommend();
+        syncActive();
     }
 
     function activate() {
@@ -630,11 +746,15 @@
             }
         } else if (isDevice(tpl)) {
             // 从风格页切回来：把面板里保留的机型卡重新接回实时模板，并通知 main 刷新预览。
-            render();
+            syncCurrent();
+            renderRecommend();
+            syncActive();
             fire(tpl, '已切回机型：' + nameOf(deviceById(activeId) || {}));
             return;
         }
-        render();
+        syncCurrent();
+        renderRecommend();
+        syncActive();
     }
     function deactivate() { if (host) host.hidden = true; }
 
@@ -644,9 +764,19 @@
         isDevice,
         fillExif,
         current: () => tpl,
-        setTemplate(t) { tpl = t || null; if (t && isDevice(t)) activeId = String(t.device.id || activeId); render(); },
+        setTemplate(t) {
+            tpl = t || null;
+            if (t && isDevice(t)) activeId = String(t.device.id || activeId);
+            if (!host) return;
+            if (!host.querySelector('#deviceList')) { render(); return; }
+            syncCurrent();
+            renderRecommend();
+            syncActive();
+        },
         applyDevice,
         matchExif,
+        recommend: () => recommendHit(),
+        refresh,
         reset,
         clear,
         activate,

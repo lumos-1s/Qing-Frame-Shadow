@@ -247,7 +247,8 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 
 /* ── 机型卡片 ── */
 .device-panel { display:flex; flex-direction:column; gap:6px; }
-.device-current { display:flex; flex-direction:column; gap:2px; padding-bottom:4px; border-bottom:1px solid var(--line-soft); }
+.device-current { display:flex; flex-direction:column; gap:2px; padding-top:4px; border-top:1px solid var(--line-soft); }
+.device-current[hidden] { display:none; }
 .device-current-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:2px 0; }
 .device-current-head b { font-size:11px; font-weight:600; }
 .device-current-head button {
@@ -281,11 +282,32 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 }
 .device-tools button:hover { border-color:var(--primary); color:var(--primary); }
 .device-brands { display:flex; flex-wrap:wrap; gap:4px; }
+/* 照片 EXIF 能对上的机型推荐条（与桌面端同一口径，网格滚动不影响它） */
+.device-exif-rec {
+  display:flex; flex-direction:column; gap:5px; padding:6px 7px;
+  border:1px solid rgba(61,217,176,.45); border-radius:8px; background:rgba(61,217,176,.06);
+}
+.device-exif-rec[hidden] { display:none; }
+.der-head { display:flex; align-items:baseline; gap:6px; min-width:0; }
+.der-title { flex:0 0 auto; font-size:10px; font-weight:600; color:var(--primary); }
+.der-exif { min-width:0; font-size:9px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.der-list { display:flex; flex-wrap:wrap; gap:4px; }
+.der-item {
+  display:inline-flex; align-items:center; gap:5px; min-height:26px; padding:2px 8px 2px 2px;
+  border:1px solid var(--line); border-radius:999px; background:var(--panel);
+  color:var(--text); font-size:10px; cursor:pointer; text-align:left; max-width:100%;
+}
+.der-item:hover { border-color:var(--primary); }
+.der-item.on { border-color:var(--primary); color:var(--primary); background:rgba(61,217,176,.08); }
+.der-item img { width:20px; height:20px; padding:1px; box-sizing:border-box; border-radius:50%; object-fit:contain; background:#181818; flex:0 0 auto; }
+.der-ph { width:20px; height:20px; border-radius:50%; background:#181818; flex:0 0 auto; }
+.der-name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .device-grid {
   display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
   max-height:230px; overflow-y:auto; scrollbar-width:thin; padding:1px 1px 2px;
 }
 .device-card {
+  position:relative;
   display:flex; flex-direction:column; align-items:stretch; gap:2px;
   padding:4px 4px 5px; background:transparent; color:var(--text);
   border:1px solid var(--line-soft); border-radius:5px; cursor:pointer; overflow:hidden;
@@ -293,6 +315,12 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 .device-card[hidden] { display:none; }
 .device-card:hover:not(.active) { border-color:var(--line); background:var(--panel); }
 .device-card.active { border-color:var(--primary); background:rgba(61,217,176,.08); }
+.device-rec {
+  position:absolute; top:4px; left:4px; font-style:normal; font-size:9px; line-height:1;
+  padding:3px 5px; border-radius:6px; background:var(--panel-2); border:1px solid var(--primary);
+  color:var(--primary); font-weight:600; pointer-events:none;
+}
+.device-rec[hidden] { display:none; }
 .device-thumb {
   display:flex; align-items:center; justify-content:center;
   height:52px; padding:3px; background:#181818; border-radius:3px; overflow:hidden;
