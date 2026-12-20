@@ -37,24 +37,24 @@
    "type": "photo",
    "x": 0.3672,
    "y": 0.4272,
-   "w": 0.2749,
+   "w": 0.2637,
    "h": 0.101,
-   "radius": 0.061,
+   "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
    "x": 0.3672,
    "y": 0.4272,
-   "w": 0.2749,
+   "w": 0.2637,
    "h": 0.101,
-   "radius": 0.061,
+   "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.12
   },
   {
    "type": "image",
-   "src": "assets/devices/insta360-luna-ultra.png",
+   "src": "assets/devices/insta360-luna-ultra.webp",
    "x": 0.3303,
    "y": 0.17,
    "w": 0.3394,
@@ -94,7 +94,6 @@
  "model": "LUNA ULTRA",
  "color": "black",
  "group": "insta360-luna-ultra",
- "category": "Vlog",
  "aliases": [
   "Luna Ultra",
   "LUNA ULTRA",
@@ -107,5 +106,6 @@
   "LunaUltra",
   "INSTA360 Luna Ultra",
   "INSTA360 LunaUltra"
- ]
+ ],
+ "category": "Vlog"
 }

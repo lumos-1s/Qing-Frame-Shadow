@@ -1,0 +1,384 @@
+{
+  "templateName": "参数刻度尺",
+  "templateTag": "极简",
+  "canvasRatio": "2:3",
+  "presetParams": {
+    "id": "exif-ruler",
+    "groups": [
+      {
+        "title": "参数文字",
+        "items": [
+          {
+            "k": "aperture",
+            "label": "光圈",
+            "type": "text",
+            "def": "f/4",
+            "bind": {
+              "role": "v1",
+              "op": "text"
+            }
+          },
+          {
+            "k": "shutter",
+            "label": "快门",
+            "type": "text",
+            "def": "1/160 s",
+            "bind": {
+              "role": "v2",
+              "op": "text"
+            }
+          },
+          {
+            "k": "iso",
+            "label": "ISO",
+            "type": "text",
+            "def": "ISO 200",
+            "bind": {
+              "role": "v3",
+              "op": "text"
+            }
+          },
+          {
+            "k": "dateText",
+            "label": "日期文字",
+            "type": "text",
+            "def": "2026.12",
+            "bind": {
+              "role": "date",
+              "op": "text"
+            }
+          }
+        ]
+      },
+      {
+        "title": "刻度与外观",
+        "items": [
+          {
+            "k": "tickHeight",
+            "label": "刻度高度",
+            "type": "range",
+            "min": 50,
+            "max": 150,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "tick",
+              "op": "scale"
+            }
+          },
+          {
+            "k": "valueSize",
+            "label": "数值字号",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": [
+                "v1",
+                "v2",
+                "v3"
+              ],
+              "op": "fontScale"
+            }
+          },
+          {
+            "k": "labelSize",
+            "label": "标签字号",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "label",
+              "op": "fontScale"
+            }
+          },
+          {
+            "k": "photoRadius",
+            "label": "照片圆角",
+            "type": "range",
+            "min": 0,
+            "max": 100,
+            "step": 2,
+            "def": 24,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "radius",
+              "k": 0.0005
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "aiLayers": [
+    {
+      "type": "rect",
+      "role": "paper",
+      "x": 0,
+      "y": 0,
+      "w": 1,
+      "h": 1,
+      "fill": "#F7F4EC"
+    },
+    {
+      "type": "photo",
+      "role": "photo",
+      "x": 0.2,
+      "y": 0.06,
+      "w": 0.6,
+      "h": 0.6,
+      "radius": 0.012,
+      "fit": "contain"
+    },
+    {
+      "type": "rect",
+      "role": "rule",
+      "x": 0.07,
+      "y": 0.695,
+      "w": 0.86,
+      "h": 0.0016,
+      "fill": "#D6D0C2"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.1173,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.015,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.1653,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.024,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.2133,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.034,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.2613,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.024,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.3093,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.015,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.4023,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.015,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.4503,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.024,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.4983,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.034,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.5463,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.024,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.5943,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.015,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.6873,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.015,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.7353,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.024,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.7833,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.034,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.8313,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.024,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.8793,
+      "y": 0.703,
+      "w": 0.0034,
+      "h": 0.015,
+      "fill": "#8C9289"
+    },
+    {
+      "type": "text",
+      "role": "label",
+      "x": 0.215,
+      "y": 0.777,
+      "text": "APERTURE",
+      "size": 0.0105,
+      "color": "#8C9289",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.14,
+      "maxW": 0.26,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "label",
+      "x": 0.5,
+      "y": 0.777,
+      "text": "SHUTTER",
+      "size": 0.0105,
+      "color": "#8C9289",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.14,
+      "maxW": 0.26,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "label",
+      "x": 0.785,
+      "y": 0.777,
+      "text": "ISO",
+      "size": 0.0105,
+      "color": "#8C9289",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.14,
+      "maxW": 0.26,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "v1",
+      "x": 0.215,
+      "y": 0.817,
+      "text": "f/4",
+      "size": 0.024,
+      "color": "#202523",
+      "align": "center",
+      "weight": 600,
+      "letterSpacing": 0.04,
+      "maxW": 0.26,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "v2",
+      "x": 0.5,
+      "y": 0.817,
+      "text": "1/160 s",
+      "size": 0.024,
+      "color": "#202523",
+      "align": "center",
+      "weight": 600,
+      "letterSpacing": 0.04,
+      "maxW": 0.26,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "v3",
+      "x": 0.785,
+      "y": 0.817,
+      "text": "ISO 200",
+      "size": 0.024,
+      "color": "#202523",
+      "align": "center",
+      "weight": 600,
+      "letterSpacing": 0.04,
+      "maxW": 0.26,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "date",
+      "x": 0.93,
+      "y": 0.885,
+      "text": "2026.12",
+      "size": 0.012,
+      "color": "#8C9289",
+      "align": "right",
+      "weight": 400,
+      "letterSpacing": 0.08,
+      "maxW": 0.4,
+      "maxLines": 1
+    }
+  ]
+}

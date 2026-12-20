@@ -422,7 +422,7 @@ function renderTemplateStyle(app) {
 // 所以先在「整幅画布 + 四周留出羽化余量」的离屏画布上画好虚化底，再整块无滤镜贴回，
 // 主画布每一像素都取自不透明的内部区域（与 assign/extend 预览/导出一致）。
 let _devExtCv = null;
-function drawDeviceCanvasBlurBg(ctx, img, W, H, blurScale) {
+function drawDeviceCanvasBlurBg(ctx, img, W, H, blurScale, brightScale) {
     if (!img || !window.AiLayers) return false;
     const nw = img.naturalWidth || img.width || 0;
     const nh = img.naturalHeight || img.height || 0;
@@ -458,7 +458,7 @@ function drawDeviceCanvasBlurBg(ctx, img, W, H, blurScale) {
     octx.setTransform(1, 0, 0, 1, 0, 0);
     const slotBlur = offH > 0 ? blurPx / offH : 0;
     const slot = { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: slotBlur, role: 'bg' };
-    window.AiLayers.drawPhoto(octx, img, offW, offH, window.AiLayers.photoSlot(slot, 1));
+    window.AiLayers.drawPhoto(octx, img, offW, offH, window.AiLayers.photoSlot(slot, 1, brightScale));
     ctx.save();
     ctx.drawImage(off, 0, 0, offW, offH, -pad / kx, -pad / ky, offW / kx, offH / ky);
     ctx.restore();
@@ -588,6 +588,8 @@ function renderAiLayerStyle(app) {
     const S = window.QfsDeviceSchema;
     const bgBlurScale = S && typeof S.deviceBgBlurScale === 'function'
         ? S.deviceBgBlurScale(template) : 1;
+    const bgBrightScale = S && typeof S.deviceBgBrightScale === 'function'
+        ? S.deviceBgBrightScale(template) : 1;
     // 白底/自定义底：AI 的背景层可以完整覆盖它；画布颜色优先
     const cColor = skipPaper ? '' : (typeof template.canvasColor === 'string' ? template.canvasColor.trim() : '');
     const _aiBg = typeof template.aiBackground === 'string' ? template.aiBackground : '';
@@ -598,7 +600,7 @@ function renderAiLayerStyle(app) {
     // 机型卡没设底纸且背景模糊关闭时的兜底纸色与版式自带米色纸一致，不留白
     ctx.fillStyle = paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
     ctx.fillRect(0, 0, canvasW, canvasH);
-    if (extBlurBg && img) drawDeviceCanvasBlurBg(ctx, img, canvasW, canvasH, bgBlurScale);
+    if (extBlurBg && img) drawDeviceCanvasBlurBg(ctx, img, canvasW, canvasH, bgBlurScale, bgBrightScale);
     // 卡片内部底色 / 画布底纸：只在基准框内接管，不盖住延展区的虚化补边
     ctx.fillStyle = cColor || _aiBg || paperFill || (isDeviceCard ? '#F7F4EC' : '#ffffff');
     if (boxed) ctx.fillRect(offX, offY, baseW, baseH);
@@ -621,7 +623,7 @@ function renderAiLayerStyle(app) {
     if (classicBgOn && img) {
         const clipped = clipBaseBox();
         const bgLayer = { type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: 0.03, role: 'bg' };
-        window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(bgLayer, bgBlurScale));
+        window.AiLayers.drawPhoto(ctx, img, canvasW, canvasH, window.AiLayers.photoSlot(bgLayer, bgBlurScale, bgBrightScale));
         ctx.save();
         ctx.globalAlpha = 0.72;
         ctx.fillStyle = paperFill || _aiBg || '#F7F4EC';
@@ -658,12 +660,20 @@ function renderAiLayerStyle(app) {
         ctx.translate(offX, offY);
     }
     let cursor = 0;
+    // 主照片槽这一帧实际画出来的展示框（fit:auto 横图会撑宽，见 AiLayers.autoPhotoBox）：
+    // _photoRect 必须跟着真实绘制区域走，否则蒙版/取景换算会偏。
+    let mainDrawnBox = null;
     for (const pIdx of photoIdxs) {
         const seg = layers.slice(cursor, pIdx).filter(keep);
         window.AiLayers.render(ctx, seg, drawW, drawH, onAssetReady);
         const pl = layers[pIdx];
         const skipBg = skipBgPhotos && pl && String(pl.role || '').toLowerCase() === 'bg';
-        if (pl !== skip && !skipBg) window.AiLayers.drawPhoto(ctx, img, drawW, drawH, window.AiLayers.photoSlot(pl, bgBlurScale));
+        if (pl !== skip && !skipBg) {
+            const pslot = window.AiLayers.photoSlot(pl, bgBlurScale, bgBrightScale);
+            window.AiLayers.drawPhoto(ctx, img, drawW, drawH, pslot);
+            // _photoRect 跟随主照片（屏幕洞图/主槽），不跟 role:'bg' 的背景虚化纸走
+            if (!mainDrawnBox && pslot._drawRect && String(pl.role || '').toLowerCase() !== 'bg') mainDrawnBox = pslot._drawRect;
+        }
         cursor = pIdx + 1;
     }
     const tailLayers = layers.slice(cursor).filter(keep);
@@ -676,6 +686,11 @@ function renderAiLayerStyle(app) {
         const scx = offX + (slot.x + slot.w / 2) * drawW, scy = offY + (slot.y + slot.h / 2) * drawH;
         const rw = slot.h * drawW, rh = slot.w * drawH;
         app._photoRect = { x: scx - rw / 2, y: scy - rh / 2, w: rw, h: rh };
+    } else if (mainDrawnBox) {
+        app._photoRect = {
+            x: offX + mainDrawnBox.x, y: offY + mainDrawnBox.y,
+            w: mainDrawnBox.w, h: mainDrawnBox.h
+        };
     } else {
         app._photoRect = {
             x: offX + slot.x * drawW, y: offY + slot.y * drawH,
@@ -2460,7 +2475,50 @@ const FLOW_DIGIT_SEGMENTS = {
 // 笔画厚度保持接近原比例，仍是顶满画幅的「厚笔画数字块」。
 const FLOW_DIGIT_ASPECT = 0.60; // 单字宽 / 数字总高
 const FLOW_DIGIT_GAP = 0.58;    // 字间距 / 数字总高
-const FLOW_DIGIT_STROKE = 0.16; // 笔画厚 / 数字总高
+const FLOW_DIGIT_STROKE = 0.16; // 笔画厚 / 数字总高（旧默认；镂空样式可调）
+
+// 年份样式：fill 实心渐变 / outline 只描边 / photo 镂空·照片大图 / thumb 镂空·照片小图 / clear 镂空·透明。
+// 旧模板只带 outline(0/1)、没有 style 时按旧口径回落；enabled=0 表示年份关闭（退成普通照片墙）。
+function flowYearStyleOf(cfg) {
+    const c = cfg || {};
+    if (c.enabled === 0) return 'fill';
+    const s = String(c.style || '').toLowerCase();
+    if (s === 'fill' || s === 'outline' || s === 'photo' || s === 'thumb' || s === 'clear') return s;
+    const legacy = (c.outline === 1);
+    return legacy ? 'outline' : 'fill';
+}
+function flowYearStyle(pk) { return flowYearStyleOf(pk && pk.flowYear); }
+// 笔画厚度：显式 stroke 优先（0.10–0.34），否则镂空样式默认加粗到 0.24，实心/描边沿用旧 0.16。
+function flowYearStrokeOf(cfg) {
+    const c = cfg || {};
+    const n = Number(c.stroke);
+    if (isFinite(n) && n >= 0.10 && n <= 0.34) return n;
+    const s = flowYearStyleOf(c);
+    return (s === 'photo' || s === 'thumb' || s === 'clear') ? 0.24 : FLOW_DIGIT_STROKE;
+}
+function flowYearHoleCountOf(cfg) {
+    const n = Math.round(Number(cfg && cfg.holeCount) || 8);
+    return [4, 6, 8, 12].indexOf(n) >= 0 ? n : 8;
+}
+function flowYearHoleEdgeOf(cfg) {
+    const n = Number(cfg && cfg.holeEdge);
+    return isFinite(n) ? clamp(n, 0, 4) : 2;
+}
+// 孔内大图不能把墙吃空：墙外至少留 4 张照片（图少时先保四周有墙再填孔）
+function flowYearHoleTarget(pk, count) {
+    const c = Math.max(0, Math.round(Number(count) || 0));
+    return Math.min(flowYearHoleCountOf(pk && pk.flowYear), Math.max(0, c - 4));
+}
+// 孔内小图张数（镂空·照片小图）：24 / 36 / 48 / 64，默认 36。
+// 张数越多每张越小；实际落位由 flowYearThumbSlots 按笔画块面积分配（每块至少 1 张）。
+function flowYearThumbCountOf(cfg) {
+    const n = Math.round(Number(cfg && cfg.thumbCount) || 36);
+    return [24, 36, 48, 64].indexOf(n) >= 0 ? n : 36;
+}
+function flowYearThumbTarget(pk, count) {
+    const c = Math.max(0, Math.round(Number(count) || 0));
+    return Math.min(flowYearThumbCountOf(pk && pk.flowYear), Math.max(0, c - 4));
+}
 
 // 通高竖笔的长度：有下横的数字停在它顶部，没有下横的 1/4/7 要落到字底。
 // 抽成函数是为了让"7 不再矮一截"这条能被单测锁住，而不是靠肉眼盯截图。
@@ -2505,8 +2563,9 @@ function flowYearGeometry(pk) {
     const gap = span * FLOW_DIGIT_GAP / unit;     // 字间距 / 画布宽
     const dh = span * R / unit;                   // 数字总高 / 画布高
     // 笔画厚按像素算，但横竖落在不同比例尺上：竖笔占宽 tx 要再除画布比 R
-    const tx = span * FLOW_DIGIT_STROKE / unit;
-    const ty = dh * FLOW_DIGIT_STROKE;
+    const strokeK = flowYearStrokeOf(cfg);
+    const tx = span * strokeK / unit;
+    const ty = dh * strokeK;
     const x0 = (1 - span) / 2;
     const pos = cfg.pos || 'middle';
     const rawY = pos === 'top' ? 0.10 : pos === 'bottom' ? 0.78 - dh : (1 - dh) / 2;
@@ -2774,7 +2833,7 @@ function flowSplitWideRects(free, R, count, totalArea) {
 // 每张照片仍然只出现一次；返回顺序与照片顺序一致（第 i 个矩形就是第 i 张照片的槽）。
 function buildFlowRectsAroundGlyph(p, list, count) {
     // 只描边时字形内部本就透照片，不需要让位（退回整幅瀑布流铺底，数字描边压在上面）
-    if (p.flowYear && p.flowYear.outline === 1) return null;
+    if (flowYearStyle(p) === 'outline') return null;
     const g = flowYearGeometry(p);
     if (!g.rects.length) return null;
     let free = flowFreeRectsOf(g.rects, flowGlyphCutXs(g));
@@ -2866,19 +2925,215 @@ function buildFlowRectsAroundGlyph(p, list, count) {
 // 背景照片墙：默认错落的竖向瀑布流；年度数字开启时改为「数字先占位、照片绕字排」。
 // 每列宽度略有差异，列内按照片宽高比分配高度，列与列的横向接缝错开，形成参考图里那种
 // 大小不一、参差但有秩序的拼贴。只吃 items 里的照片，一张只出现一次。
-function buildFlowRects(pk, items) {
-    const p = pk || {};
-    const list = (Array.isArray(items) ? items : []).map((it) => {
-        const el = it && it.el;
-        const w = Number(it && (it.w || (el && el.naturalWidth))) || 1;
-        const h = Number(it && (it.h || (el && el.naturalHeight))) || 1;
-        return h > 0 ? w / h : 1;
-    }).filter((ar) => Number.isFinite(ar) && ar > 0);
-    if (!list.length) return [];
-    const target = clamp(Math.round(Number(p.flowCount) || 72), 1, 120);
-    const count = Math.min(target, list.length);
-    const around = buildFlowRectsAroundGlyph(p, list, count);
-    if (around) return around;
+// 孔内「大图位」：把 4 个数字的字框按张数切成 1–3 条横带（不超出字框），
+// 带 'yh' 标记（第 5 位标记一路带到渲染）；照片再按 2026 字形遮罩裁切。
+function flowYearHoleSlots(pk, n) {
+    const want = Math.max(0, Math.round(Number(n) || 0));
+    if (!want) return [];
+    const g = flowYearGeometry(pk);
+    const boxes = g.boxes || [];
+    if (!boxes.length) return [];
+    const out = [];
+    const base = Math.floor(want / boxes.length), rem = want % boxes.length;
+    for (let d = 0; d < boxes.length; d++) {
+        const b = boxes[d];
+        const bands = base + (d < rem ? 1 : 0);
+        for (let j = 0; j < bands; j++) {
+            out.push([
+                b[0], b[1] + (b[3] * j) / bands, b[2], b[3] / bands,
+                'yh' + d + '_' + j
+            ]);
+        }
+    }
+    return out;
+}
+
+// 孔内「小图位」（镂空·照片小图）：把 2026 的每个笔画矩形当成小抽屉，按分到的张数切成
+// 等高的横排，行内照片按各自宽高比分配宽度、正好铺满整行 —— 图片之间零缝隙、行行紧贴；
+// 每张尽量完整（比例接近就整张露出），行/块末端的少量余量由 cover 轻微裁切兜住。
+// list 是分给孔内的照片宽高比（与墙外不重复）；第 5 位标记 'yhT…' 与 photo 大图共用渲染/裁切通道。
+function flowYearThumbSlots(pk, list, n) {
+    const want = Math.max(0, Math.round(Number(n) || 0));
+    const g = flowYearGeometry(pk);
+    const rects = g.rects || [];
+    if (!want || !rects.length) return [];
+    const R = flowCanvasRatio(pk);
+    const aspects = (Array.isArray(list) ? list : [])
+        .map((a) => clamp(Number(a) || 1, 0.25, 4));
+    if (!aspects.length) return [];
+    const useN = Math.min(want, aspects.length);
+    // 1) 张数按面积分给各笔画块；块比照片多时优先给面积大的块，保证每张只出现一次
+    const areas = rects.map((r) => r[2] * r[3]);
+    const total = areas.reduce((s, v) => s + v, 0) || 1;
+    const alloc = new Array(rects.length).fill(0);
+    if (useN >= rects.length) {
+        for (let i = 0; i < rects.length; i++) alloc[i] = 1;
+        const left = useN - rects.length;
+        const exact = areas.map((a) => left * a / total);
+        const add = exact.map((v) => Math.floor(v));
+        let rem = left - add.reduce((s, v) => s + v, 0);
+        const order = exact.map((v, i) => ({ i, f: v - Math.floor(v) })).sort((a, b) => b.f - a.f);
+        for (let k = 0; rem > 0; k++, rem--) add[order[k % order.length].i]++;
+        for (let i = 0; i < rects.length; i++) alloc[i] += add[i];
+    } else {
+        const order = rects.map((r, i) => ({ i, a: areas[i] })).sort((a, b) => b.a - a.a);
+        for (let k = 0; k < useN; k++) alloc[order[k % order.length].i]++;
+    }
+    // 2) 每块的目标单张宽高比 = 笔画块宽高比 / 张数（一张照片尽量撑满整块/整行）；
+    //    按目标从窄到宽依次挑图：每次从剩余照片里挑宽高比最接近目标的 —— 竖图配窄块、
+    //    横图配宽块，让每张照片尽量接近完整，实在配不上才由 cover 轻裁。
+    const order = rects.map((r, i) => {
+        const ra = (r[2] * R) / Math.max(1e-9, r[3]);
+        return { i, target: ra / Math.max(1, alloc[i]) };
+    }).sort((a, b) => a.target - b.target);
+    const pool = aspects.map((a, i) => ({ i, a, used: false }));
+    const groupOf = new Array(rects.length).fill(null);
+    for (const o of order) {
+        const k = alloc[o.i];
+        if (k <= 0) continue;
+        const g2 = [];
+        for (let t = 0; t < k; t++) {
+            let best = -1, bd = Infinity;
+            for (let q = 0; q < pool.length; q++) {
+                if (pool[q].used) continue;
+                const d = Math.abs(Math.log(pool[q].a / o.target));
+                if (d < bd) { bd = d; best = q; }
+            }
+            if (best < 0) break;
+            pool[best].used = true;
+            g2.push(pool[best]);
+        }
+        groupOf[o.i] = g2;
+    }
+    // 2b) 跨块交换优化：行内拉伸因子 = 块宽高比 × 行数 / 行内比例和（1 = 不裁）。
+    //     贪心挑图后逐对互换照片，只要总偏差下降就换（和墙外绕字排版同一套代价思路），
+    //     把竖图/横图/方图换到更合适的块里，整体裁切最少。
+    const costOf = (ri, grp) => {
+        if (!grp || !grp.length) return 0;
+        const r = rects[ri];
+        const rectAsp = (r[2] * R) / Math.max(1e-9, r[3]);
+        const k = grp.length;
+        const avgA = grp.reduce((s2, it) => s2 + it.a, 0) / k;
+        let rows = clamp(Math.round(Math.sqrt(k * avgA / Math.max(0.05, rectAsp))), 1, k);
+        const base = Math.floor(k / rows), extra = k % rows;
+        let cost = 0, gi = 0;
+        for (let j = 0; j < rows; j++) {
+            const m = base + (j < extra ? 1 : 0);
+            const row = grp.slice(gi, gi + m);
+            gi += m;
+            const sumA = row.reduce((s2, it) => s2 + it.a, 0) || 1;
+            cost += m * Math.abs(Math.log((rectAsp * rows) / sumA));
+        }
+        return cost;
+    };
+    const groups = groupOf.map((g2) => g2 || []);
+    const costs = groups.map((g2, ri) => costOf(ri, g2));
+    for (let pass = 0; pass < 8; pass++) {
+        let bestGain = 1e-4, bi = -1, bj = -1, bx = -1, by = -1;
+        for (let a = 0; a < groups.length; a++) {
+            for (let b = a + 1; b < groups.length; b++) {
+                for (let x = 0; x < groups[a].length; x++) {
+                    for (let y = 0; y < groups[b].length; y++) {
+                        const pa = groups[a][x], pb = groups[b][y];
+                        if (Math.abs(pa.a - pb.a) < 1e-6) continue;
+                        groups[a][x] = pb; groups[b][y] = pa;
+                        const ca = costOf(a, groups[a]), cb = costOf(b, groups[b]);
+                        groups[a][x] = pa; groups[b][y] = pb;
+                        const gain = costs[a] + costs[b] - ca - cb;
+                        if (gain > bestGain) { bestGain = gain; bi = a; bj = b; bx = x; by = y; }
+                    }
+                }
+            }
+        }
+        if (bi < 0) break;
+        const tmp = groups[bi][bx];
+        groups[bi][bx] = groups[bj][by];
+        groups[bj][by] = tmp;
+        costs[bi] = costOf(bi, groups[bi]);
+        costs[bj] = costOf(bj, groups[bj]);
+    }
+    for (let ri = 0; ri < rects.length; ri++) groupOf[ri] = groups[ri];
+    // 3) 每块切等高的横排：行内按比例分宽、行末补余，行行紧贴 => 图片之间零缝隙
+    const out = new Array(useN);
+    for (let ri = 0; ri < rects.length; ri++) {
+        const group = groupOf[ri];
+        if (!group || !group.length) continue;
+        const r = rects[ri];
+        const k = group.length;
+        const rectAsp = (r[2] * R) / Math.max(1e-9, r[3]);
+        const avgA = group.reduce((s, it) => s + it.a, 0) / k;
+        let rows = Math.round(Math.sqrt(k * avgA / Math.max(0.05, rectAsp)));
+        rows = clamp(rows, 1, k);
+        const base = Math.floor(k / rows), extra = k % rows;
+        let gi = 0;
+        for (let j = 0; j < rows; j++) {
+            const m = base + (j < extra ? 1 : 0);
+            const row = group.slice(gi, gi + m);
+            gi += m;
+            const sumA = row.reduce((s, it) => s + it.a, 0) || 1;
+            const y = r[1] + r[3] * j / rows;
+            const hh = r[3] / rows;
+            let x = r[0];
+            for (let i = 0; i < m; i++) {
+                // 行末那张吃掉整行余量（保证零缝隙；多出来的宽度由 cover 轻裁）
+                const ww = i === m - 1 ? (r[0] + r[2] - x) : r[2] * row[i].a / sumA;
+                out[row[i].i] = [x, y, ww, hh, 'yhT' + ri + '_' + j + '_' + i];
+                x += ww;
+            }
+        }
+    }
+    // 兜底：极端情况下没落位的照片贴到第一个笔画块，保证槽位数与照片数一致
+    const fb = rects[0];
+    for (let i = 0; i < useN; i++) if (!out[i]) out[i] = [fb[0], fb[1], fb[2], fb[3], 'yhT0_0_' + i];
+    return out;
+}
+
+// 2026 字形并集的轮廓线段（坐标网格提取 + 合并同一直线上的连续边）：给「镂空·照片」画孔缘纸色细边。
+function flowYearOutlineEdges(g) {
+    const rects = (g && g.rects) || [];
+    if (!rects.length) return [];
+    const uniq = (arr) => {
+        arr.sort((a, b) => a - b);
+        const o = [];
+        for (const v of arr) if (!o.length || Math.abs(v - o[o.length - 1]) > 1e-6) o.push(v);
+        return o;
+    };
+    const xs = [], ys = [];
+    for (const r of rects) { xs.push(r[0], r[0] + r[2]); ys.push(r[1], r[1] + r[3]); }
+    const ux = uniq(xs), uy = uniq(ys);
+    const nx = ux.length - 1, ny = uy.length - 1;
+    if (nx < 1 || ny < 1) return [];
+    const inside = new Uint8Array(nx * ny);
+    const ixOf = (v) => { for (let i = 0; i < ux.length; i++) if (Math.abs(ux[i] - v) < 1e-6) return i; return -1; };
+    const iyOf = (v) => { for (let i = 0; i < uy.length; i++) if (Math.abs(uy[i] - v) < 1e-6) return i; return -1; };
+    for (const r of rects) {
+        const a = ixOf(r[0]), b = ixOf(r[0] + r[2]), c = iyOf(r[1]), d = iyOf(r[1] + r[3]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+        for (let j = c; j < d; j++) for (let i = a; i < b; i++) inside[j * nx + i] = 1;
+    }
+    const at = (i, j) => (i >= 0 && j >= 0 && i < nx && j < ny) ? inside[j * nx + i] : 0;
+    const segs = [];
+    for (let i = 0; i <= nx; i++) {
+        let runStart = -1;
+        for (let j = 0; j <= ny; j++) {
+            const edge = j < ny && (at(i - 1, j) !== at(i, j));
+            if (edge && runStart < 0) runStart = j;
+            if (!edge && runStart >= 0) { segs.push([ux[i], uy[runStart], ux[i], uy[j]]); runStart = -1; }
+        }
+    }
+    for (let j = 0; j <= ny; j++) {
+        let runStart = -1;
+        for (let i = 0; i <= nx; i++) {
+            const edge = i < nx && (at(i, j - 1) !== at(i, j));
+            if (edge && runStart < 0) runStart = i;
+            if (!edge && runStart >= 0) { segs.push([ux[runStart], uy[j], ux[i], uy[j]]); runStart = -1; }
+        }
+    }
+    return segs;
+}
+
+// 普通瀑布流（不避让字形）：没有年份块 / 只描边兜底 / 墙外回落都走这里。
+function waterfallFlowRects(p, list, count) {
     const cols = flowColsOf(p, count);
 
     const rawW = [];
@@ -2923,11 +3178,51 @@ function buildFlowRects(pk, items) {
     return rects;
 }
 
+// 背景照片墙：默认错落的竖向瀑布流；年度数字开启时改为「数字先占位、照片绕字排」。
+// 每列宽度略有差异，列内按照片宽高比分配高度，列与列的横向接缝错开，形成参考图里那种
+// 大小不一、参差但有秩序的拼贴。只吃 items 里的照片，一张只出现一次。
+function buildFlowRects(pk, items) {
+    const p = pk || {};
+    const list = (Array.isArray(items) ? items : []).map((it) => {
+        const el = it && it.el;
+        const w = Number(it && (it.w || (el && el.naturalWidth))) || 1;
+        const h = Number(it && (it.h || (el && el.naturalHeight))) || 1;
+        return h > 0 ? w / h : 1;
+    }).filter((ar) => Number.isFinite(ar) && ar > 0);
+    if (!list.length) return [];
+    const target = clamp(Math.round(Number(p.flowCount) || 72), 1, 120);
+    const count = Math.min(target, list.length);
+    const fyStyle = flowYearStyle(p);
+    if (fyStyle === 'photo' || fyStyle === 'thumb') {
+        // 孔内位排在最后：渲染按槽位顺序画，墙外（含绕到字框背后的回退块）先画、
+        // 孔内照片后画并压在字形上，最后再由 2026 字形裁切 —— 数字不会被墙外照片盖住。
+        // 前 wallCount 张绕字排墙外，最后 holeN 张进孔（每张仍只出现一次）。
+        const holeN = fyStyle === 'thumb' ? flowYearThumbTarget(p, count) : flowYearHoleTarget(p, count);
+        const holes = fyStyle === 'thumb'
+            ? flowYearThumbSlots(p, list.slice(Math.max(0, count - holeN)), holeN)
+            : flowYearHoleSlots(p, holeN);
+        const wallCount = count - holes.length;
+        if (wallCount <= 0) return holes.slice(0, count);
+        const wallList = list.slice(0, wallCount);
+        const around = buildFlowRectsAroundGlyph(p, wallList, wallCount);
+        const wall = around || waterfallFlowRects(p, wallList, wallCount);
+        return wall.concat(holes);
+    }
+    const around = buildFlowRectsAroundGlyph(p, list, count);
+    if (around) return around;
+    return waterfallFlowRects(p, list, count);
+}
+
 // 巨大渐变 2026：按七段坐标拼出四个厚笔画数字，一次性 fill，避免块与块之间出现接缝。
 // 只填笔画，不填字腔，所以 0 的洞、2/6 的开口都是照片。
 function drawFlowYearGlyph(ctx, pk, W, H) {
     const cfg = (pk && pk.flowYear) || {};
     if (cfg.enabled === 0) return;
+    const style = flowYearStyleOf(cfg);
+    // 镂空样式不画实心/描边字：孔内由「大图/小图层」（photo / thumb）或透明/外部视频（clear）填充
+    if (style === 'photo' || style === 'thumb' || style === 'clear') return;
+    const legacyOutline = cfg.outline === 1;
+    const outlineOnly = style === 'outline' || (cfg.style == null && legacyOutline);
     const digits = flowTextDigits(pk);
     const span = clamp(Number(cfg.width) || 1, 0.5, 1);
     const totalW = W * span;
@@ -2935,7 +3230,7 @@ function drawFlowYearGlyph(ctx, pk, W, H) {
     const dh = totalW / unit;
     const dw = dh * FLOW_DIGIT_ASPECT;
     const gap = dh * FLOW_DIGIT_GAP;
-    const t = dh * FLOW_DIGIT_STROKE;
+    const t = dh * flowYearStrokeOf(cfg);
     const x0 = (W - totalW) / 2;
     const pos = cfg.pos || 'middle';
     const rawY = pos === 'top' ? H * 0.10 : pos === 'bottom' ? H * 0.78 - dh : (H - dh) / 2;
@@ -2976,7 +3271,7 @@ function drawFlowYearGlyph(ctx, pk, W, H) {
     grad.addColorStop(0, cfg.from || '#ff7898');
     grad.addColorStop(1, cfg.to || '#ffc94f');
     ctx.globalAlpha = clamp(Number(cfg.opacity == null ? 100 : cfg.opacity), 0, 100) / 100;
-    if (cfg.outline === 1) {
+    if (outlineOnly) {
         // 只描边：字腔和笔画内部都透出照片，只留一圈渐变轮廓。
         ctx.strokeStyle = grad;
         ctx.lineWidth = Math.max(1, t * 0.28);
@@ -3036,11 +3331,17 @@ function clampPuzzleAxes(layoutType, axes) {
     return out;
 }
 
-// 槽内图片适配:cover/contain + 槽位缩放/偏移
+// 槽内图片适配:cover(裁图)/contain(完整)/stretch(拉伸) + 槽位缩放/偏移
+// stretch 无视图片原始宽高比，直接把图拉到格子尺寸（可能变形），不裁不留白。
 function puzzleFit(r, iw, ih, mode, zoomPct, offX, offY) {
     const z = (zoomPct == null ? 100 : zoomPct) / 100;
-    const s = mode === 'contain' ? Math.min(r.w / iw, r.h / ih) : Math.max(r.w / iw, r.h / ih);
-    const dw = iw * s * z, dh = ih * s * z;
+    let dw, dh;
+    if (mode === 'stretch') {
+        dw = r.w * z; dh = r.h * z;
+    } else {
+        const s = mode === 'contain' ? Math.min(r.w / iw, r.h / ih) : Math.max(r.w / iw, r.h / ih);
+        dw = iw * s * z; dh = ih * s * z;
+    }
     const dx = r.x + (r.w - dw) / 2 + (offX || 0) / 100 * (r.w - dw);
     const dy = r.y + (r.h - dh) / 2 + (offY || 0) / 100 * (r.h - dh);
     return { dx, dy, dw, dh };
@@ -3084,7 +3385,7 @@ function puzzleCapBandFrac(pk, W, H) {
     const p = pk || {};
     const Wn = Math.max(1, W), Hn = Math.max(1, H);
     const scaler = Math.min(Wn, Hn) / 1000;
-    const gapPx = Math.max(0, (p.gap == null ? 6 : p.gap) * scaler * 0.5);
+    const gapPx = Math.max(0, (p.gap == null ? 0 : p.gap) * scaler * 0.5);
     const base = Math.max(Hn / 1000, gapPx * 2);
     const want = Math.max(0, Number(p.capBand) || 0) * scaler;
     const cap = puzzleBottomCaption(p);
@@ -3435,7 +3736,7 @@ function renderPuzzle(app, compare, noSelection) {
         if (sc.imagePath) return srcs.find(x => x.name === sc.imagePath) || null;
         return null;
     });
-    const gap = Math.max(0, Math.round(((pk.gap == null ? 6 : pk.gap) / 100) * 1000));
+    const gap = Math.max(0, Math.round(((pk.gap == null ? 0 : pk.gap) / 100) * 1000));
     const S = 1000;
     let W = 1000, H = 1000;
     const sz = puzzleLayoutSize(layout, S, gap);
@@ -3470,6 +3771,15 @@ function renderPuzzle(app, compare, noSelection) {
     // 字号从 28 拖到 200 渲染出来一模一样。现在带高跟着字号走（见 puzzleCapBandFrac）。
     const capFs = Math.max(Wn, Hn) / 4000;
 
+    // 年度照片墙 · 镂空样式（photo 孔内照片大图 / thumb 孔内照片小图 / clear 孔内透明）共用 2026 字形几何。
+    // 孔内槽位在 flowRects 里带 'yh' 标记；照片按槽位铺满后，整体由字形矩形并集裁切。
+    const fyStyle = layout === 'flow' ? flowYearStyle(pk) : '';
+    const fyGeo = (fyStyle === 'photo' || fyStyle === 'thumb' || fyStyle === 'clear') ? flowYearGeometry(pk) : null;
+    const fyRectsPx = fyGeo && fyGeo.rects.length
+        ? fyGeo.rects.map((r) => [r[0] * Wn, r[1] * Hn, r[2] * Wn, r[3] * Hn]) : [];
+    const isHoleTag = (tag) => typeof tag === 'string' && tag.indexOf('yh') === 0;
+    const addFyPath = (c) => { for (const r of fyRectsPx) c.rect(r[0], r[1], r[2], r[3]); };
+
     if (pk.bgMode === 1 && used[0]) {
         drawDetailBlurBackground(ctx, used, rawSlots, Wn, Hn, proxyEdge);
     } else {
@@ -3483,6 +3793,7 @@ function renderPuzzle(app, compare, noSelection) {
         // 白色背景:保持原有边框铺满(整格外扩 b)
         ctx.fillStyle = rgba(border);
         slots0.forEach(r => {
+            if (isHoleTag(r[4])) return; // 孔内大图位不外扩白边：白边会从字形轮廓缝里露出来
             ctx.fillRect(px(r[0]) - b, py(r[1]) - b, pw(r[2]) + b * 2, ph(r[3]) + b * 2);
         });
     }
@@ -3528,6 +3839,36 @@ function renderPuzzle(app, compare, noSelection) {
         const rx = r[0], ry = r[1], rw = r[2], rh = r[3];
         const sc = slots[idx] || {};
         const im = used[idx] || null;
+        const holeSlot = isHoleTag(r[4]);
+        // 孔内大图位：整张照片 cover 铺满该槽位，再被 2026 字形裁切（只露字形内的部分）。
+        // 不加格子圆角/留缝：零缝隙由「槽位矩形状贴合 + 字形遮罩」保证；
+        // 支持单格缩放/位移（sc.zoom/offsetX/offsetY），方便把照片主体挪进露出区域。
+        if (holeSlot) {
+            if ((fyStyle !== 'photo' && fyStyle !== 'thumb') || !fyRectsPx.length) return; // 旧文档残留标记不画裸矩形
+            if (!im || !photoSrc(im)) {
+                if (noSelection) return;
+                ctx.fillStyle = 'rgba(224,224,224,1)';
+                ctx.fillRect(rx, ry, rw, rh);
+                if (app._activePuzzleSlot === idx) drawSlotSel(rx, ry, rw, rh);
+                return;
+            }
+            const hZoom = sc.zoom != null ? sc.zoom : 100;
+            const hOffX = clamp(sc.offsetX != null ? sc.offsetX : (pk.offsetX || 0), -100, 100);
+            const hOffY = clamp(sc.offsetY != null ? sc.offsetY : (pk.offsetY || 0), -100, 100);
+            const hSrc = noSelection ? photoSrc(im) : puzzleProxyOf(photoSrc(im), proxyEdge);
+            const hFit = puzzleFit({ x: rx, y: ry, w: rw, h: rh }, srcPxW(hSrc), srcPxH(hSrc), 'cover', hZoom, hOffX, hOffY);
+            ctx.save();
+            ctx.beginPath();
+            addFyPath(ctx);
+            ctx.clip();
+            ctx.beginPath();
+            ctx.rect(rx, ry, rw, rh);
+            ctx.clip();
+            ctx.drawImage(hSrc, hFit.dx, hFit.dy, hFit.dw, hFit.dh);
+            ctx.restore();
+            if (app._activePuzzleSlot === idx) drawSlotSel(rx, ry, rw, rh);
+            return;
+        }
         if (!im || !photoSrc(im)) {
             // 导出(noSelection)不画灰块：以前灰块会原样进成品，只有打开文件才发现
             // 9 宫格多出几个色块。空格直接留底色（模糊底模式则露出虚化背景），
@@ -3547,10 +3888,10 @@ function renderPuzzle(app, compare, noSelection) {
         // 字幕带厚度 = 外边距 = 2*gapPx,底部字幕带正好落进下外边距里,图片不必再让位。
         // (旧写法拿像素 r[1] 去比 0-1 归一化轴位,恒真 —— gap>0 时每一行都被削掉 gth。)
         const chh = Math.max(1, rh - gapPx * 2);
-        // 格子圆角(用户可调,默认3%)
+        // 格子圆角(用户可调,默认0%)
         const cornerVal = layout === 'collage'
             ? (pk.collageCorner == null ? 0 : pk.collageCorner)
-            : (pk.cornerRadius == null ? 3 : pk.cornerRadius);
+            : (pk.cornerRadius == null ? 0 : pk.cornerRadius);
         const cornerPct = cornerVal / 100;
         // 拖动中圆角按 0 处理：省掉每格一条圆角路径，也省掉 Skia 建圆角 clip mask 的开销
         const cr = fastDrag ? 0 : Math.max(0, Math.min(cw, chh) * cornerPct);
@@ -3582,21 +3923,20 @@ function renderPuzzle(app, compare, noSelection) {
         const imSrc = noSelection ? photoSrc(im) : puzzleProxyOf(photoSrc(im), proxyEdge);
         const fit = puzzleFit({ x: cx, y: cy, w: cw, h: chh }, srcPxW(imSrc), srcPxH(imSrc), fillMode, zoom, offX, offY);
         // 格子内图片旋转(0/90/180/270)
-        const rot = ((sc.rotate || 0) % 4 + 4) % 4;
-        if (rot === 0) {
-            ctx.drawImage(imSrc, fit.dx, fit.dy, fit.dw, fit.dh);
-        } else {
-            ctx.save();
-            ctx.translate(cx + cw / 2, cy + chh / 2);
-            ctx.rotate(rot * Math.PI / 2);
-            const rw = (rot % 2 === 1) ? chh : cw;
-            const rh = (rot % 2 === 1) ? cw : chh;
-            const rscale = Math.max(rw / srcPxW(imSrc), rh / srcPxH(imSrc));
-            const rdw = srcPxW(imSrc) * rscale;
-            const rdh = srcPxH(imSrc) * rscale;
-            ctx.drawImage(imSrc, -rdw / 2, -rdh / 2, rdw, rdh);
-            ctx.restore();
-        }
+            const rot = ((sc.rotate || 0) % 4 + 4) % 4;
+            if (rot === 0) {
+                ctx.drawImage(imSrc, fit.dx, fit.dy, fit.dw, fit.dh);
+            } else {
+                ctx.save();
+                ctx.translate(cx + cw / 2, cy + chh / 2);
+                ctx.rotate(rot * Math.PI / 2);
+                const rw = (rot % 2 === 1) ? chh : cw;
+                const rh = (rot % 2 === 1) ? cw : chh;
+                // 旋转后仍走同一套填充模式：cover 与旧 max 逻辑等价，stretch 拉满旋转后的框。
+                const rfit = puzzleFit({ x: -rw / 2, y: -rh / 2, w: rw, h: rh }, srcPxW(imSrc), srcPxH(imSrc), fillMode, 100, 0, 0);
+                ctx.drawImage(imSrc, rfit.dx, rfit.dy, rfit.dw, rfit.dh);
+                ctx.restore();
+            }
         ctx.restore();
         // 格子画面字幕:叠印在该格图片上,宽度随格子自适应(门牌号 S<i>);
         // vAlign 可选 bottom/middle/top，direction='vertical' 时竖排
@@ -3610,8 +3950,42 @@ function renderPuzzle(app, compare, noSelection) {
     });
 
     if (layout === 'collage') drawCollageBorder(ctx, pk, Wn, Hn);
-    // 巨大渐变的 2026 盖在照片墙上方；只填笔画，字腔透出照片。
-    if (layout === 'flow') drawFlowYearGlyph(ctx, pk, Wn, Hn);
+    // 年度照片墙：实心/只描边照旧把渐变数字盖在照片上；镂空样式由孔内照片/透明接管。
+    if (layout === 'flow') {
+        if (fyStyle === 'photo' || fyStyle === 'thumb') {
+            // 孔缘纸色细边：沿 2026 实际轮廓描一圈，盖住照片与墙体的交界（edge=0 不画）
+            const edge = flowYearHoleEdgeOf(pk.flowYear);
+            if (edge > 0 && fyRectsPx.length) {
+                const segs = flowYearOutlineEdges(fyGeo);
+                if (segs.length) {
+                    ctx.save();
+                    ctx.strokeStyle = rgba(border);
+                    ctx.lineWidth = Math.max(0.5, edge * 2 * Math.min(Wn, Hn) / 1000);
+                    ctx.lineCap = 'butt';
+                    ctx.beginPath();
+                    for (const s of segs) {
+                        ctx.moveTo(s[0] * Wn, s[1] * Hn);
+                        ctx.lineTo(s[2] * Wn, s[3] * Hn);
+                    }
+                    ctx.stroke();
+                    ctx.restore();
+                }
+            }
+        } else if (fyStyle === 'clear') {
+            // 镂空·透明：把 2026 字形从成片里真正挖掉（alpha=0）。
+            // PNG/WebP 导出保留透明孔；JPG 导出由导出管线垫白底（孔变白）。
+            if (fyRectsPx.length) {
+                ctx.save();
+                ctx.beginPath();
+                addFyPath(ctx);
+                ctx.clip();
+                ctx.clearRect(0, 0, Wn, Hn);
+                ctx.restore();
+            }
+        } else {
+            drawFlowYearGlyph(ctx, pk, Wn, Hn);
+        }
+    }
 
     if (gcs) {
         for (const key in gcs) {
@@ -3811,6 +4185,12 @@ window.__buildPuzzleSlots = buildPuzzleSlots;
 window.__buildFlowRects = buildFlowRects;
 window.__flowYearGlyphRects = flowYearGlyphRects;
 window.__flowYearGeometry = flowYearGeometry;
+window.__flowYearStyle = flowYearStyle;
+window.__flowYearHoleTarget = flowYearHoleTarget;
+window.__flowYearThumbTarget = flowYearThumbTarget;
+window.__flowYearThumbCountOf = flowYearThumbCountOf;
+window.__flowYearThumbSlots = flowYearThumbSlots;
+window.__flowYearOutlineEdges = flowYearOutlineEdges;
 window.__flowFreeRectsOf = flowFreeRectsOf;
 window.__flowColsOf = flowColsOf;
 window.__flowStemLength = flowStemLength;

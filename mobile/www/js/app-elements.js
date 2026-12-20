@@ -1099,7 +1099,30 @@ window.App = Object.assign(window.App || {}, {
             if (!r.moved) { r.moved = true; this.pushGestureUndo(r); }
             const cv = this.dom.canvas;
             const ratio = Math.max(0.05, Math.min(20, d / r.d0));
+            // ratio 是相对按下起点的总倍率，每帧必须回到 orig 再乘一次。
+            // 直接在上一帧结果上继续 scaleLayer 会把比例复合累乘（拖 2 倍再动一下变 4 倍），
+            // 四角放大缩小就彻底失控。orig 在 beginResize 里已经存好，这里补上用起来。
+            if (r.orig) this.restoreElementGeometry(r.ref, r.orig);
             window.AiLayers.scaleLayer(r.ref, ratio, cv.width, cv.height);
+            // 机身图的「消失」兜底：四角手柄往框心方向拖时 ratio 会掉到 0.05，
+            // 机身被压到画布 2%（800px 画布上约 16px），肉眼等同于整台机身不见了。
+            // 这里按「视觉框」的最短边兜 44px：竖放机身 rotate=90 时 w/h 是交换过的，
+            // 必须按旋转后的可见宽高算，否则会把本来就竖着的正常机身误放大。
+            // 触底后只是停住不再变小，右侧「机身图大小」滑块仍可继续精确微调。
+            if (r.ref && /^(gear|cam[123])$/.test(String(r.ref.role || ''))) {
+                const cw = cv.width || 1, ch = cv.height || 1;
+                const rot = ((Number(r.ref.rotate) || 0) % 180 + 180) % 180;
+                const vw = rot === 90 ? Math.abs(Number(r.ref.h) || 0) * ch : Math.abs(Number(r.ref.w) || 0) * cw;
+                const vh = rot === 90 ? Math.abs(Number(r.ref.w) || 0) * cw : Math.abs(Number(r.ref.h) || 0) * ch;
+                const MIN_PX = 44;
+                const shortest = Math.min(vw, vh);
+                if (shortest < MIN_PX) {
+                    const k = Math.max(1, Math.min(20, MIN_PX / Math.max(1, shortest)));
+                    window.AiLayers.scaleLayer(r.ref, k, cw, ch);
+                }
+            }
+            // 机身与其屏幕里的照片槽联动：机身缩多少，小屏幕跟着对齐到机身洞
+            if (this.syncPresetLinkedLayers) this.syncPresetLinkedLayers();
             // 缩放不移动中心；只按当前包围盒刷新对齐参考线，给用户「贴上了」的反馈。
             const b = window.AiLayers.layerBounds(this.aiMeasureCtx(), r.ref, cv.width, cv.height);
             if (b) this.aiSnapGuides(b.x + b.w / 2, b.y + b.h / 2, r.ref, cv.width, cv.height);
@@ -1340,6 +1363,7 @@ window.App = Object.assign(window.App || {}, {
             if (mode !== 'rot' && window.AiLayers && window.AiLayers.scaleLayer) {
                 const cv = this.dom.canvas;
                 window.AiLayers.scaleLayer(e, dir > 0 ? 1.1 : 0.9, cv.width, cv.height);
+                if (this.syncPresetLinkedLayers) this.syncPresetLinkedLayers();
                 if (this._syncAiLayerEdit) this._syncAiLayerEdit();
             }
             this.saveCurrentTemplate();
@@ -1611,6 +1635,7 @@ window.App = Object.assign(window.App || {}, {
                 const snap = this.aiSnapGuides(x, y, e, cw, ch);
                 // setLayerCenter 自己会把像素换算成 0..1 比例，这里传的就是画布像素。
                 window.AiLayers.setLayerCenter(e, snap.x, snap.y, cw, ch);
+                if (this.syncPresetLinkedLayers) this.syncPresetLinkedLayers();
             }
             this.onElementDragMove();
             return;

@@ -1,4 +1,4 @@
-// 侧栏窄宽度布局回归：拼图 12 宫格按钮在最小宽度(260)下不得横向溢出。
+// 侧栏窄宽度布局回归：拼图布局按钮在最小宽度(260)下不得横向溢出；默认宽(280+)保持 4 列。
 // 之前是固定 4 列，260px 时溢出 52px、最后一列被卡片裁掉；现在按容器宽度退 3 列。
 // 用法：node tools/run-electron.js tools/test-inspector-fit.js
 'use strict';
@@ -112,7 +112,7 @@ async function main() {
     })()`);
     await sleep(1200);
 
-    console.log('侧栏窄宽度布局回归（拼图 12 宫格按钮）');
+    console.log('侧栏窄宽度布局回归（拼图布局按钮）');
     console.log('─'.repeat(72));
     let res = null;
     try {
@@ -122,14 +122,14 @@ async function main() {
     }
     if (res && res.rows) {
         const bad = res.rows.filter((r) => r.overflow > 0 || r.scroll > r.client + 1 || r.textClip > 0);
-        const narrow = res.rows.filter((r) => r.w <= 330);
-        const wide = res.rows.filter((r) => r.w >= 340);
+        const tiny = res.rows.filter((r) => r.w <= 270);
+        const rest = res.rows.filter((r) => r.w > 270);
         check(bad.length === 0, '260~440 全宽度不横向溢出、按钮内文字不被裁',
             bad.length ? JSON.stringify(bad) : `${res.rows.length} 个宽度全部通过`);
-        check(narrow.every((r) => r.cols === 3), '窄侧栏（≤330）退成 3 列',
-            narrow.map((r) => r.w + ':' + r.cols).join(' '));
-        check(wide.every((r) => r.cols === 4), '常规/加宽（≥340）仍是 4 列',
-            wide.map((r) => r.w + ':' + r.cols).join(' '));
+        check(tiny.every((r) => r.cols === 3), '极窄侧栏（≤270）退成 3 列',
+            tiny.map((r) => r.w + ':' + r.cols).join(' '));
+        check(rest.every((r) => r.cols === 4), '常规侧栏（≥280，含默认 307）保持 4 列：12 常规 3 行 + 2 宽按钮一行',
+            rest.map((r) => r.w + ':' + r.cols).join(' '));
     } else {
         check(false, '拼图布局按钮存在', JSON.stringify(res));
     }

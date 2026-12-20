@@ -19,7 +19,8 @@
     "星空": "sky-flow",
     "现代": "lotus-teaching",
     "影院": "river-night",
-    "奢华": "night-reflection"
+    "奢华": "night-reflection",
+    "器材": "track-sky"
   },
   "fallbackSample": "cosmo-flower",
   "coverMax": 560,

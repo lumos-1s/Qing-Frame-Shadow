@@ -8,7 +8,7 @@
  "group": "sony-a6100",
  "body": "sony-a6000",
  "category": "APS-C",
- "note": "占位：真 A6100 图到位前，暂用 A6000 黑色底图（assets/devices/sony-a6000.png）与同一套屏幕槽；换真图时换成自己的 image src，并把 body 改回 sony-a6100",
+ "note": "占位：真 A6100 图到位前，暂用 A6000 黑色底图（assets/devices/sony-a6000.webp）与同一套屏幕槽；换真图时换成自己的 image src，并把 body 改回 sony-a6100",
  "aliases": [
   "A6100",
   "ILCE-6100",
@@ -71,7 +71,7 @@
   },
   {
    "type": "image",
-   "src": "assets/devices/sony-a6000.png",
+   "src": "assets/devices/sony-a6000.webp",
    "x": 0.1,
    "y": 0.3537,
    "w": 0.8,

@@ -47,7 +47,8 @@ const DEFAULT_CONFIG = {
         '复古': 'autumn-street', '光影': 'sunset-skyline', '创意': 'blossom-blue', '质感': 'building-day',
         '邮票': 'yellow-flower', '胶片': 'leaf-autumn', '水印': 'sky-flow', '票根': 'avenue',
         '极简': 'cosmo-flower', '手作': 'lotus-boardwalk', '潮流': 'cat-orange', '星空': 'sky-flow',
-        '现代': 'lotus-teaching', '影院': 'river-night', '奢华': 'night-reflection'
+        '现代': 'lotus-teaching', '影院': 'river-night', '奢华': 'night-reflection',
+        '器材': 'track-sky'
     },
     fallbackSample: 'cosmo-flower',
     // 封面长边。卡片实际显示约 238×298 CSS px，DPR=2 时约 476×596 设备像素，

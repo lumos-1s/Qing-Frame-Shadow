@@ -2,8 +2,6 @@
  "templateName": "CANON EOS 70D",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "CANON",
- "model": "EOS 70D",
  "color": "black",
  "group": "canon-eos-70d",
  "body": "canon-eos-70d",
@@ -53,26 +51,26 @@
   },
   {
    "type": "photo",
-   "x": 0.2102,
-   "y": 0.4831,
-   "w": 0.3929,
-   "h": 0.17,
+   "x": 0.2177,
+   "y": 0.4839,
+   "w": 0.3748,
+   "h": 0.1704,
    "radius": 0.002,
    "fit": "cover"
   },
   {
    "type": "rect",
-   "x": 0.2102,
-   "y": 0.4831,
-   "w": 0.3929,
-   "h": 0.17,
+   "x": 0.2177,
+   "y": 0.4839,
+   "w": 0.3748,
+   "h": 0.1704,
    "radius": 0.002,
    "fill": "#000000",
    "fillOpacity": 0.06
   },
   {
    "type": "image",
-   "src": "assets/devices/canon-eos-70d.png",
+   "src": "assets/devices/canon-eos-70d.webp",
    "x": 0.1,
    "y": 0.2896,
    "w": 0.8,
@@ -107,5 +105,7 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "CANON",
+ "model": "EOS 70D"
 }

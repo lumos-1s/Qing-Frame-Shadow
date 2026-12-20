@@ -6,6 +6,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { app, BrowserWindow, ipcMain, nativeImage } = require('electron');
 const { PNG } = require('pngjs');
 
@@ -36,8 +37,20 @@ function decode(inFile, outFile) {
 
 function thumb(id) {
     // 侧栏缩略图用原件（屏幕没挖洞），没有原件才退回挖洞素材——与主进程 deviceThumbOf 同规则。
-    const origin = path.join(DEV, id + '-src.png');
-    const file = fs.existsSync(origin) ? origin : path.join(DEV, id + '.png');
+    // 内置素材已统一 WebP：原件是 <id>-src.webp，而 Electron nativeImage 解不了 WebP，
+    // 会读空后退回挖洞主素材，缩略图屏幕就变成透明、列表里露出灰底（A65/A68 踩过）。
+    // 这里先用 ffmpeg 把 webp 原件解码成临时 PNG，再交给 nativeImage 缩放。
+    let file = path.join(DEV, id + '-src.png');
+    if (!fs.existsSync(file)) {
+        const wp = path.join(DEV, id + '-src.webp');
+        if (fs.existsSync(wp)) {
+            const tmp = path.join(TMP, id + '-thumb-origin.png');
+            const r = spawnSync(process.env.FFMPEG || 'ffmpeg',
+                ['-y', '-loglevel', 'error', '-i', wp, '-pix_fmt', 'rgba', tmp], { encoding: 'utf8' });
+            if (r.status === 0 && fs.existsSync(tmp)) file = tmp;
+        }
+    }
+    if (!fs.existsSync(file)) file = path.join(DEV, id + '.png');
     const im = nativeImage.createFromPath(file);
     if (im.isEmpty()) throw new Error('读不到素材: ' + file);
     const out = im.resize({ width: 200 });

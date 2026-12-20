@@ -1,0 +1,116 @@
+{
+ "templateName": "CANON EOS M6",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "brand": "CANON",
+ "model": "EOS M6",
+ "color": "black",
+ "group": "canon-eos-m6",
+ "body": "canon-eos-m6",
+ "category": "APS-C",
+ "aliases": [
+  "EOS M6",
+  "EOSM6",
+  "CANON EOS M6",
+  "CANON EOSM6",
+  "EOS M6 黑",
+  "EOS M6 黑色",
+  "EOSM6 黑",
+  "CANON EOS M6 黑",
+  "CANON EOS M6 黑色",
+  "佳能 M6",
+  "佳能M6",
+  "佳能 M6 黑",
+  "佳能 M6 黑色",
+  "佳能M6 黑",
+  "佳能M6 黑色"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "CANON EOS M6",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2208,
+   "y": 0.4362,
+   "w": 0.4182,
+   "h": 0.1818,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2208,
+   "y": 0.4362,
+   "w": 0.4182,
+   "h": 0.1818,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/canon-eos-m6.webp",
+   "x": 0.1,
+   "y": 0.3388,
+   "w": 0.8,
+   "h": 0.3105
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.02,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ]
+}

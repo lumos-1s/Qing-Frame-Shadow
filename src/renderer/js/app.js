@@ -2081,7 +2081,7 @@ window.App = {
             // 默认签名：用户上次用过的 > 资料显示名 > 清框影（见 defaultSignatureText）
             userSignature: this.defaultSignatureText(),
             puzzle: {
-                enabled: 0, layout: 'single', layoutType: 0, gap: 6, slotFill: 'cover', bgMode: 0,
+                enabled: 0, layout: 'single', layoutType: 0, gap: 0, cornerRadius: 0, slotFill: 'cover', bgMode: 0,
                 canvasRatio: 'auto', borderColor: 'ffffff', offsetX: 0, offsetY: 0, zoom: 100,
                 // 底部字幕带高度：0 = 自动（两倍间距 / 底部字幕自身需要的高度，取大者）
                 capBand: 0,
@@ -2866,7 +2866,10 @@ window.App = {
         // 设计室是独立管线：整张版式由 board.frames 画，图层边框那 5 组（填充/描边/圆角/
         // 阴影/发光）在单图管线里才生效，留着只会让设计室页面多出一堆拖了没反应的滑块。
         const boardOn = typeof this.boardEnabled === 'function' && this.boardEnabled();
-        const showLayers = !frame && !card && !boardOn;
+        // 机型驱动预设（机身剪影角标/档案卡/进化轴/参数刻度尺）自带 presetParams：
+        // 这 5 组操作的是经典 layerList，对 aiLayers 预设无效；换成面板顶部的专属参数。
+        const hasPresetParams = !!(t.presetParams && Array.isArray(t.aiLayers) && t.aiLayers.length);
+        const showLayers = !frame && !card && !boardOn && !hasPresetParams;
         document.body.classList.toggle('board-mode', boardOn);
         if (boardOn && this._canvasSubTab !== 'basic' && typeof this.setCanvasSubTab === 'function') this.setCanvasSubTab('basic');
         const q = (sel) => Array.prototype.slice.call(document.querySelectorAll(sel));
@@ -2875,9 +2878,10 @@ window.App = {
         // 这里只说明原因和下一步（去风格墙换个图层边框预设），不在左侧素材库加筛选。
         const bps = document.getElementById('borderPresetState');
         if (bps) {
-            bps.hidden = showLayers;
+            // 有专属参数面板时整块空态说明也让位，不抢眼
+            bps.hidden = showLayers || hasPresetParams;
             bps.dataset.kind = boardOn ? 'board' : (frame ? 'frame' : (card ? 'card' : 'layer'));
-            if (!showLayers) {
+            if (!showLayers && !hasPresetParams) {
                 const name = t.templateName || '当前预设';
                 const title = document.getElementById('borderPresetTitle');
                 const text = document.getElementById('borderPresetText');
@@ -2907,7 +2911,9 @@ window.App = {
         // 相框风格自己排版照片、卡片/模糊底走 renderCardStyle，两条管线都不看这个字段：
         // 露出来只会是“勾了没反应”。这里按当前实际渲染管线隐藏，切回默认模板时自动恢复。
         const syncRow = document.getElementById('rowCanvasSync');
-        if (syncRow) syncRow.style.display = (frame || card || boardOn) ? 'none' : '';
+        if (syncRow) syncRow.style.display = (frame || card || boardOn || hasPresetParams) ? 'none' : '';
+        // 专属参数面板（与 5 个图层组互斥）：建 DOM / 回填 / 隐藏
+        if (typeof this.refreshPresetParams === 'function') this.refreshPresetParams();
         // 齿孔掩膜只在默认图层管线读 filmTearConfig;相框样式 / 卡片(模糊底)渲染不走该管线(整组隐藏)
         // 当前样式条:把"现在走哪条渲染管线"显性化,解释为何部分控件消失
         const ms = document.getElementById('modeStatus');
@@ -3049,6 +3055,12 @@ window.App = {
         // 这张图还没套过机型时，按照片 EXIF 自动认机型并套用（导入、切图都从这里过）。
         // 已有保存模板 / 已套过别的机型 / 撤销过的照片不会被它改动，见 autoApplyDeviceFromExif。
         if (this.autoApplyDeviceFromExif) this.autoApplyDeviceFromExif({ fresh: !saved });
+        // 机型驱动预设（机身剪影角标/档案卡/进化轴）走的是 presetParams 专属通道，
+        // 不是机型卡片，所以上面的 autoApplyDeviceFromExif 不会碰它们。这里补一次：
+        // 新图（无保存模板）按 EXIF 认机型填进机身图/机型名；已有模板/已选机型不覆盖。
+        if (!saved && this._ppAutoMatchDevice) this._ppAutoMatchDevice();
+        // 机身朝向随当前照片横竖自动同步：竖图 → 机身竖放（屏幕变竖），横图 → 机身横放。
+        if (this._ppSyncBodyOrient) this._ppSyncBodyOrient();
         // 机型高亮/版式按钮也跟着当前模板恢复：切回一张套过机型的图时不能丢「已套用」。
         if (this.syncDeviceState) this.syncDeviceState();
         this.selectedEls = [];
@@ -3118,6 +3130,36 @@ window.App = {
         }
     },
 
+    // 照片旋转 90° 后画幅跟着翻面（借鉴竞品 s8）：3:2↔2:3 / 4:3↔3:4 / 5:4↔4:5 / 16:9↔9:16。
+    // 只动「画布比例」这个模板属性，让转竖的照片继续填满竖画幅，不用再手动改一次下拉。
+    // 两个例外一律跳过：
+    //  1) 机型驱动预设（presetParams 里有 device item）——它们的画幅是构图的一部分，
+    //     经典卡固定 2:3、竖放版式框 portraitBox 也按 2:3 算，翻了会毁掉整套机身版式；
+    //  2) 2.35:1 / 1:1 / original 这类没有横竖对的比例，翻了反而添乱。
+    _flipRatioOnPhotoRotate() {
+        const t = this.template;
+        if (!t) return false;
+        const groups = (t.presetParams && t.presetParams.groups) || [];
+        const isDevicePreset = groups.some((g) => (g.items || []).some((it) => it && it.type === 'device'));
+        if (isDevicePreset) return false;
+        const cur = String(t.canvasRatio || '').trim();
+        const PAIRS = [['3:2', '2:3'], ['4:3', '3:4'], ['5:4', '4:5'], ['16:9', '9:16']];
+        let next = '';
+        for (const [a, b] of PAIRS) {
+            if (cur === a) { next = b; break; }
+            if (cur === b) { next = a; break; }
+        }
+        if (!next) return false;
+        t.canvasRatio = next;
+        // 下拉是「画布与照片」面板里的真实控件，同步显示值，免得界面停在旧比例。
+        const sel = typeof this.$ === 'function' ? this.$('cbCanvasRatio') : document.getElementById('cbCanvasRatio');
+        if (sel) {
+            const op = Array.from(sel.options || []).find((o) => o.value === next);
+            if (op) sel.value = next;
+        }
+        return true;
+    },
+
     // 主照片旋转 90°(顺时针):重新生成位图替换 image.el,渲染/导出/缩略图同步生效
     async rotateCurrentPhoto() {
         const im = this.image;
@@ -3136,6 +3178,7 @@ window.App = {
             const ok = await this._rawReload(im, edge);
             if (!ok) { this.setStatus('旋转失败'); return; }
             if (this.syncCropOriginalBtn) this.syncCropOriginalBtn();
+            this._flipRatioOnPhotoRotate();
             this.setStatus('照片已旋转 90°(再次右键可继续旋转)');
             return;
         }
@@ -3205,6 +3248,7 @@ window.App = {
         this.scheduleRender(true);
         if (this.scheduleDraft) this.scheduleDraft();
         if (this.syncCropOriginalBtn) this.syncCropOriginalBtn();
+        this._flipRatioOnPhotoRotate();
         this.setStatus('照片已旋转 90°(再次右键可继续旋转，Ctrl+Z 可撤销)');
     },
 
@@ -4425,6 +4469,11 @@ window.App = {
             const el = $(id);
             if (el) el.addEventListener('change', () => this.onSelectCustom(id));
         });
+        // 批量填充：一次改所有格子的裁图/拉伸方式，不经过单格回显
+        const allFill = $('cbAllSlotFill');
+        if (allFill) allFill.addEventListener('change', () => {
+            if (allFill.value !== 'mixed') this.applyFillToAllSlots(allFill.value);
+        });
         // 参数类型切到「仅参数 / 日期」时，底部文字只剩一行：
         // 行间距 / 品牌间距要立刻收起，不能等下一次 refreshUI 才更新。
         if ($('cbParamType')) {
@@ -4736,6 +4785,16 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         if ($('selWallPos')) $('selWallPos').addEventListener('change', (e) => this.setWallPos(e.target.value));
         if ($('slWallOpacity')) $('slWallOpacity').addEventListener('input', (e) => this.setWallOpacity(e.target.value));
         if ($('chkWallOutline')) $('chkWallOutline').addEventListener('change', (e) => this.setWallOutline(e.target.checked));
+        if ($('cbWallStyle')) $('cbWallStyle').addEventListener('change', (e) => this.setWallStyle(e.target.value));
+        if ($('cbWallStroke')) $('cbWallStroke').addEventListener('change', (e) => this.setWallStroke(e.target.value));
+        if ($('cbWallHoleCount')) $('cbWallHoleCount').addEventListener('change', (e) => {
+            // 同一个下拉两个档位：镂空·照片小图走 thumbCount，镂空·照片大图走 holeCount
+            const pk = this.tplPuzzle && this.tplPuzzle();
+            const st = pk && pk.flowYear && this.flowYearStyleOf ? this.flowYearStyleOf(pk.flowYear) : '';
+            if (st === 'thumb') this.setWallThumbCount(e.target.value);
+            else this.setWallHoleCount(e.target.value);
+        });
+        if ($('slWallHoleEdge')) $('slWallHoleEdge').addEventListener('input', (e) => this.setWallHoleEdge(e.target.value));
         if ($('chkWallColsPriority')) $('chkWallColsPriority').addEventListener('change', (e) => this.setWallColsMode(e.target.checked));
         if ($('cbCollageTemplate')) $('cbCollageTemplate').addEventListener('change', (e) => { this.onSettingCommit(); this.setCollageTemplate(e.target.value); });
         if ($('slCollageGap')) $('slCollageGap').addEventListener('input', (e) => this.setCollageGap(e.target.value));
@@ -4749,6 +4808,38 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         bindBtn('psbRotate', () => { if (this._activePuzzleSlot != null) this.rotatePuzzleSlot(this._activePuzzleSlot); });
         bindBtn('psbReset', () => { if (this._activePuzzleSlot != null) this.resetPuzzleSlot(this._activePuzzleSlot); });
         bindBtn('psbClear', () => { if (this._activePuzzleSlot != null) this.clearSlotImage(this._activePuzzleSlot); });
+        // 拼图布局标题的 ? 帮助气泡 + 「更多」下拉：点外面或点完菜单项自动收起
+        {
+            const hb = $('btnPuzzleHelp');
+            if (hb) hb.addEventListener('click', (e) => {
+                // 标题本身是可折叠开关：点 ? 只开帮助气泡，不能连带把整组折起来
+                e.stopPropagation();
+                const pop = $('puzzleHelpPop');
+                if (!pop) return;
+                pop.hidden = !pop.hidden;
+                hb.setAttribute('aria-expanded', pop.hidden ? 'false' : 'true');
+            });
+        }
+        {
+            const more = $('puzzleMore');
+            if (more) {
+                Array.prototype.forEach.call(more.querySelectorAll('.pz-more-menu button'), (b) => {
+                    b.addEventListener('click', () => { more.open = false; });
+                });
+            }
+        }
+        document.addEventListener('click', (e) => {
+            const pop = $('puzzleHelpPop');
+            const btn = $('btnPuzzleHelp');
+            if (pop && !pop.hidden && e.target !== btn
+                && !(pop.contains && pop.contains(e.target))
+                && !(btn && btn.contains && btn.contains(e.target))) {
+                pop.hidden = true;
+                if (btn) btn.setAttribute('aria-expanded', 'false');
+            }
+            const more = $('puzzleMore');
+            if (more && more.open && !(more.contains && more.contains(e.target))) more.open = false;
+        });
 
         // 元素管理
         if ($('slActiveIconOpacity')) $('slActiveIconOpacity').addEventListener('input', () => {
@@ -5015,6 +5106,7 @@ bindBtn('btnResetPuzzleAxes', () => this.resetPuzzleAxes());
         // 拼图布局 / 风格
         this.buildPuzzleLayoutBtns();
         this.buildPuzzleStyleBtns();
+        if (this.buildPuzzleBgSwatches) this.buildPuzzleBgSwatches();
 
         // 槽位下拉:切换前先把当前编辑的字幕写入旧槽位,再加载新槽位
         if ($('cbPuzzleGapPick')) $('cbPuzzleGapPick').addEventListener('change', () => this.onPuzzleSlotChange());

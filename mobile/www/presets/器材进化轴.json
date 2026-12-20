@@ -1,0 +1,748 @@
+{
+  "templateName": "器材进化轴",
+  "templateTag": "器材",
+  "canvasRatio": "2:3",
+  "presetParams": {
+    "id": "gear-lineup",
+    "groups": [
+      {
+        "title": "机型与照片",
+        "items": [
+          {
+            "k": "device1",
+            "label": "机身机型一",
+            "type": "device",
+            "def": "nikon-d3000",
+            "bind": {
+              "gear": "cam1",
+              "name": "name1",
+              "nameField": "model",
+              "screen": "cam1Screen"
+            }
+          },
+          {
+            "k": "device2",
+            "label": "机身机型二",
+            "type": "device",
+            "def": "nikon-d3200",
+            "bind": {
+              "gear": "cam2",
+              "name": "name2",
+              "nameField": "model",
+              "screen": "cam2Screen"
+            }
+          },
+          {
+            "k": "device3",
+            "label": "机身机型三",
+            "type": "device",
+            "def": "nikon-d3400",
+            "bind": {
+              "gear": "cam3",
+              "name": "name3",
+              "nameField": "model",
+              "screen": "cam3Screen"
+            }
+          },
+          {
+            "k": "photoFit",
+            "label": "照片适配",
+            "type": "select",
+            "def": "auto",
+            "options": [
+              {
+                "v": "auto",
+                "label": "自动（横竖自适应）"
+              },
+              {
+                "v": "contain",
+                "label": "完整显示"
+              },
+              {
+                "v": "cover",
+                "label": "铺满裁切"
+              }
+            ],
+            "bind": {
+              "role": "photo",
+              "op": "fit"
+            }
+          },
+          {
+            "k": "photoZoom",
+            "label": "照片缩放",
+            "type": "range",
+            "min": 100,
+            "max": 250,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "photo",
+              "op": "zoom"
+            }
+          },
+          {
+            "k": "photoX",
+            "label": "照片左右",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "offsetX"
+            }
+          },
+          {
+            "k": "photoY",
+            "label": "照片上下",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "offsetY"
+            }
+          },
+          {
+            "k": "bgColor",
+            "label": "背景颜色",
+            "type": "color",
+            "def": "#F7F4EC",
+            "bind": {
+              "role": "paper",
+              "op": "fill"
+            }
+          },
+          {
+            "k": "camRotate",
+            "label": "机身旋转",
+            "type": "rotate",
+            "def": 0,
+            "steps": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "bind": {
+              "role": [
+                "cam1",
+                "cam2",
+                "cam3"
+              ],
+              "op": "rotate"
+            }
+          }
+        ]
+      },
+      {
+        "title": "机身屏幕图",
+        "items": [
+          {
+            "k": "screenFit",
+            "label": "屏幕适配",
+            "type": "select",
+            "def": "contain",
+            "options": [
+              {
+                "v": "contain",
+                "label": "原图完整（不裁不虚化）"
+              },
+              {
+                "v": "cover",
+                "label": "铺满裁切"
+              },
+              {
+                "v": "smart",
+                "label": "智能（比例接近铺满·否则完整）"
+              }
+            ],
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "fit"
+            }
+          },
+          {
+            "k": "screenZoom",
+            "label": "屏幕图缩放",
+            "type": "range",
+            "min": 60,
+            "max": 250,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "zoom"
+            }
+          },
+          {
+            "k": "screenX",
+            "label": "屏幕图左右",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "offsetX"
+            }
+          },
+          {
+            "k": "screenY",
+            "label": "屏幕图上下",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "offsetY"
+            }
+          },
+          {
+            "k": "screenSlotSize",
+            "label": "屏幕槽大小",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "slotScale"
+            }
+          },
+          {
+            "k": "screenSlotX",
+            "label": "屏幕槽左右",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "slotX",
+              "k": 0.0005
+            }
+          },
+          {
+            "k": "screenSlotY",
+            "label": "屏幕槽上下",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "slotY",
+              "k": 0.0005
+            }
+          },
+          {
+            "k": "screenRot",
+            "label": "屏幕图角度",
+            "type": "rotate",
+            "steps": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "def": 0,
+            "bind": {
+              "role": [
+                "cam1Screen",
+                "cam2Screen",
+                "cam3Screen"
+              ],
+              "op": "photoRot"
+            }
+          }
+        ]
+      },
+      {
+        "title": "内容文字",
+        "items": [
+          {
+            "k": "titleText",
+            "label": "标题文字",
+            "type": "text",
+            "def": "NIKON DX · 进化时间轴",
+            "bind": {
+              "role": "title",
+              "op": "text"
+            }
+          },
+          {
+            "k": "name1",
+            "label": "机型一",
+            "type": "text",
+            "def": "D3000",
+            "bind": {
+              "role": "name1",
+              "op": "text"
+            }
+          },
+          {
+            "k": "name2",
+            "label": "机型二",
+            "type": "text",
+            "def": "D3200",
+            "bind": {
+              "role": "name2",
+              "op": "text"
+            }
+          },
+          {
+            "k": "name3",
+            "label": "机型三",
+            "type": "text",
+            "def": "D3400",
+            "bind": {
+              "role": "name3",
+              "op": "text"
+            }
+          },
+          {
+            "k": "year1",
+            "label": "年份一",
+            "type": "text",
+            "def": "2009",
+            "bind": {
+              "role": "year1",
+              "op": "text"
+            }
+          },
+          {
+            "k": "year2",
+            "label": "年份二",
+            "type": "text",
+            "def": "2012",
+            "bind": {
+              "role": "year2",
+              "op": "text"
+            }
+          },
+          {
+            "k": "year3",
+            "label": "年份三",
+            "type": "text",
+            "def": "2016",
+            "bind": {
+              "role": "year3",
+              "op": "text"
+            }
+          }
+        ]
+      },
+      {
+        "title": "版式与外观",
+        "items": [
+          {
+            "k": "photoRadius",
+            "label": "照片圆角",
+            "type": "range",
+            "min": 0,
+            "max": 100,
+            "step": 2,
+            "def": 24,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "radius",
+              "k": 0.0005
+            }
+          },
+          {
+            "k": "titleSize",
+            "label": "标题字号",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "title",
+              "op": "fontScale"
+            }
+          },
+          {
+            "k": "camSize",
+            "label": "机身图大小",
+            "type": "range",
+            "min": 60,
+            "max": 140,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": [
+                "cam1",
+                "cam2",
+                "cam3"
+              ],
+              "op": "scale"
+            }
+          },
+          {
+            "k": "camX",
+            "label": "机身图左右",
+            "type": "range",
+            "min": -30,
+            "max": 30,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": [
+                "cam1",
+                "cam2",
+                "cam3"
+              ],
+              "op": "moveX",
+              "k": 0.001
+            }
+          },
+          {
+            "k": "camY",
+            "label": "机身图上下",
+            "type": "range",
+            "min": -30,
+            "max": 30,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": [
+                "cam1",
+                "cam2",
+                "cam3"
+              ],
+              "op": "moveY",
+              "k": 0.001
+            }
+          },
+          {
+            "k": "labelSize",
+            "label": "名称与年份字号",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": [
+                "name1",
+                "name2",
+                "name3",
+                "year1",
+                "year2",
+                "year3"
+              ],
+              "op": "fontScale"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "aiLayers": [
+    {
+      "type": "rect",
+      "role": "paper",
+      "x": 0,
+      "y": 0,
+      "w": 1,
+      "h": 1,
+      "fill": "#F7F4EC"
+    },
+    {
+      "type": "photo",
+      "role": "photo",
+      "x": 0.22,
+      "y": 0.055,
+      "w": 0.56,
+      "h": 0.56,
+      "radius": 0.012,
+      "fit": "auto"
+    },
+    {
+      "type": "text",
+      "role": "title",
+      "x": 0.5,
+      "y": 0.665,
+      "text": "NIKON DX · 进化时间轴",
+      "size": 0.02,
+      "color": "#202523",
+      "align": "center",
+      "weight": 600,
+      "letterSpacing": 0.14,
+      "maxW": 0.86,
+      "maxLines": 1,
+      "brandStyle": true
+    },
+    {
+      "type": "photo",
+      "role": "cam1Screen",
+      "x": 0.11561,
+      "y": 0.75154,
+      "w": 0.12683,
+      "h": 0.06128,
+      "fit": "contain",
+      "radius": 0.0015,
+      "link": {
+        "role": "cam1",
+        "u": 0.1305,
+        "v": 0.4349,
+        "uw": 0.5014,
+        "vh": 0.4714
+      }
+    },
+    {
+      "type": "image",
+      "role": "cam1",
+      "src": "devices/nikon-d3000.webp",
+      "x": 0.0826,
+      "y": 0.695,
+      "w": 0.25295,
+      "h": 0.13,
+      "portraitBox": {
+        "x": 0.12328,
+        "y": 0.6808,
+        "w": 0.1716,
+        "h": 0.1484
+      }
+    },
+    {
+      "type": "photo",
+      "role": "cam2Screen",
+      "x": 0.40403,
+      "y": 0.7512,
+      "w": 0.13023,
+      "h": 0.06254,
+      "fit": "contain",
+      "radius": 0.0015,
+      "link": {
+        "role": "cam2",
+        "u": 0.1317,
+        "v": 0.4323,
+        "uw": 0.4976,
+        "vh": 0.4811
+      }
+    },
+    {
+      "type": "image",
+      "role": "cam2",
+      "src": "devices/nikon-d3200.webp",
+      "x": 0.36956,
+      "y": 0.695,
+      "w": 0.26172,
+      "h": 0.13,
+      "portraitBox": {
+        "x": 0.41462,
+        "y": 0.67823,
+        "w": 0.1716,
+        "h": 0.15354
+      }
+    },
+    {
+      "type": "photo",
+      "role": "cam3Screen",
+      "x": 0.70411,
+      "y": 0.75271,
+      "w": 0.1283,
+      "h": 0.0589,
+      "fit": "contain",
+      "radius": 0.0015,
+      "link": {
+        "role": "cam3",
+        "u": 0.154,
+        "v": 0.4439,
+        "uw": 0.5089,
+        "vh": 0.4531
+      }
+    },
+    {
+      "type": "image",
+      "role": "cam3",
+      "src": "devices/nikon-d3400.webp",
+      "x": 0.66528,
+      "y": 0.695,
+      "w": 0.25212,
+      "h": 0.13,
+      "portraitBox": {
+        "x": 0.70554,
+        "y": 0.68105,
+        "w": 0.1716,
+        "h": 0.14791
+      }
+    },
+    {
+      "type": "text",
+      "role": "name1",
+      "x": 0.20908,
+      "y": 0.852,
+      "text": "D3000",
+      "size": 0.0145,
+      "color": "#4A524C",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.12,
+      "maxW": 0.28,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "name2",
+      "x": 0.50042,
+      "y": 0.852,
+      "text": "D3200",
+      "size": 0.0145,
+      "color": "#4A524C",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.12,
+      "maxW": 0.28,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "name3",
+      "x": 0.79134,
+      "y": 0.852,
+      "text": "D3400",
+      "size": 0.0145,
+      "color": "#4A524C",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.12,
+      "maxW": 0.28,
+      "maxLines": 1
+    },
+    {
+      "type": "rect",
+      "role": "axis",
+      "x": 0.09,
+      "y": 0.878,
+      "w": 0.82,
+      "h": 0.0016,
+      "fill": "#D6D0C2"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.20738,
+      "y": 0.871,
+      "w": 0.0034,
+      "h": 0.016,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.49872,
+      "y": 0.871,
+      "w": 0.0034,
+      "h": 0.016,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "rect",
+      "role": "tick",
+      "x": 0.78964,
+      "y": 0.871,
+      "w": 0.0034,
+      "h": 0.016,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "text",
+      "role": "year1",
+      "x": 0.20908,
+      "y": 0.915,
+      "text": "2009",
+      "size": 0.0125,
+      "color": "#8C9289",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.08,
+      "maxW": 0.16,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "year2",
+      "x": 0.50042,
+      "y": 0.915,
+      "text": "2012",
+      "size": 0.0125,
+      "color": "#8C9289",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.08,
+      "maxW": 0.16,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "year3",
+      "x": 0.79134,
+      "y": 0.915,
+      "text": "2016",
+      "size": 0.0125,
+      "color": "#8C9289",
+      "align": "center",
+      "weight": 500,
+      "letterSpacing": 0.08,
+      "maxW": 0.16,
+      "maxLines": 1
+    }
+  ]
+}

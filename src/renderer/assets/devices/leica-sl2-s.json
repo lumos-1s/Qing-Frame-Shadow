@@ -1,0 +1,112 @@
+{
+ "templateName": "LEICA SL2-S",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "color": "black",
+ "group": "leica-sl2-s",
+ "body": "leica-sl2-s",
+ "category": "全画幅",
+ "aliases": [
+  "SL2-S",
+  "LEICA SL2-S",
+  "SL2S",
+  "SL2 S",
+  "Leica SL2-S",
+  "Leica SL2S",
+  "LEICA SL2S",
+  "徕卡 SL2-S",
+  "徕卡SL2-S",
+  "徕卡 SL2S",
+  "徕卡SL2S"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "LEICA SL2-S",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2716,
+   "y": 0.4867,
+   "w": 0.3485,
+   "h": 0.1466,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2716,
+   "y": 0.4867,
+   "w": 0.3485,
+   "h": 0.1466,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/leica-sl2-s.webp",
+   "x": 0.1,
+   "y": 0.3191,
+   "w": 0.8,
+   "h": 0.3498
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.02,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ],
+ "brand": "LEICA",
+ "model": "SL2-S"
+}

@@ -940,7 +940,7 @@ window.App = Object.assign(window.App || {}, {
         const recent = this.getRecent();
         // 分组大标题的显示顺序:不在这里的 tag 会被排到最末尾(99 位),所以新加预设分类时必须登记。
         // 「光影 / 水印」是优先入口,固定置顶;其余保持原有顺序。
-        const DEFAULT_ORDER = ['光影', '水印', '票根', '邮票', '个性', '潮流', '高级感', '艺术', '极简', '胶片', '质感', '手作', '复古', '杂志', '氛围', '工作室'];
+        const DEFAULT_ORDER = ['光影', '水印', '票根', '邮票', '个性', '潮流', '高级感', '艺术', '极简', '器材', '胶片', '质感', '手作', '复古', '杂志', '氛围', '工作室'];
         // 分组可拖拽排序:用户自定义顺序存 localStorage,未收录的新分类按默认顺序补尾
         let order = this._loadGroupOrder();
         if (!order || !order.length) order = DEFAULT_ORDER.slice();
@@ -1409,6 +1409,12 @@ window.App = Object.assign(window.App || {}, {
         if (typeof this._onTemplateChanged === 'function') this._onTemplateChanged();
         this.saveCurrentTemplate();
         this.refreshUI();
+        // 机型驱动预设：套用后按当前照片 EXIF 自动把机身图 / 机型名填进去。
+        // 这是设计蓝图里的 deviceBind（P2 落地）：只在预设自带 device 控件时生效，
+        // 已有手动选择的机型不会被覆盖；命中歧义也不填（套错比不套更糟）。
+        if (typeof this._ppAutoMatchDevice === 'function') this._ppAutoMatchDevice();
+        // 套用后按当前照片横竖摆正机身：竖图 → 机身竖放，横图 → 机身横放。
+        if (typeof this._ppSyncBodyOrient === 'function') this._ppSyncBodyOrient();
         // 换模板必须重新适配;苹果信息卡的"只变高不 fit"豁免不能把换模板也吃掉
         this._forceFitNext = true;
         this.scheduleRender(true);

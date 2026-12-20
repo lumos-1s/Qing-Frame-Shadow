@@ -2262,10 +2262,10 @@ html.dark .sig-chip { background: var(--surface-2); }
 .btn-row.btn-3 .mini-btn { flex: 1; }
 .btn-row.btn-12 { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-1-5); }
 .btn-row.btn-12 .mini-btn { flex: none; }
-/* 拼图布局 12 个按钮:4 列时每列至少要 ~68px(4 字标签 + 内边距),
-   侧栏一拖窄就放不下 —— 260px 时实测溢出 52px,最后一列被卡片裁掉。
-   按容器宽度退成 3 列并收窄内边距/字号,保证永远不溢出。 */
-@container inspector (max-width: 330px) {
+/* 拼图布局 14 个按钮：默认面板宽 307px 也排 4 列 —— 12 个常规版式正好 3 行，
+   照片墙 / 拼贴墙两个宽按钮（.pz-layout-wide 各占 2 列）单独收在最后一行。
+   只有侧栏被拖到 ≤270px 才退成 3 列并收窄内边距/字号，保证永远不溢出。 */
+@container inspector (max-width: 270px) {
     .btn-row.btn-12 { grid-template-columns: repeat(3, 1fr); }
     .btn-row.btn-12 .mini-btn { padding-left: calc(8px * var(--font-scale)); padding-right: calc(8px * var(--font-scale)); font-size: var(--fs-11); }
 }
@@ -2273,9 +2273,11 @@ html.dark .sig-chip { background: var(--surface-2); }
 /* 拼图布局按钮：小示意图 + 名称。12 个纯文字按钮太难扫，图标能让人一眼选版式。 */
 .btn-row.btn-12 .mini-btn.pz-layout-btn {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: calc(4px * var(--font-scale)); padding: calc(6px * var(--font-scale)) calc(3px * var(--font-scale));
-    min-height: calc(58px * var(--font-scale)); line-height: 1.15; white-space: normal;
+    gap: calc(3px * var(--font-scale)); padding: calc(4px * var(--font-scale)) calc(3px * var(--font-scale));
+    min-height: calc(50px * var(--font-scale)); line-height: 1.15; white-space: normal;
 }
+/* 照片墙 / 拼贴墙是多图版式：4 列里各占 2 列单独一行，长标签「拼贴墙（不规则）」也放得下 */
+.btn-row.btn-12 .mini-btn.pz-layout-wide { grid-column: span 2; }
 .pz-layout-ico {
     display: grid; width: 30px; height: 22px; padding: 2px; gap: 1px;
     grid-template-columns: repeat(12, 1fr); grid-template-rows: repeat(12, 1fr);
@@ -2298,11 +2300,62 @@ html.dark .sig-chip { background: var(--surface-2); }
 .param-row.is-disabled input[type="range"] { cursor: not-allowed; }
 /* 拼图风格：一键设定间距/圆角/底色/比例，不碰每格照片与字幕 */
 .pz-style-label {
-    font-size: var(--fs-10); color: var(--text-3);
+    display: flex; align-items: center; gap: 6px;
+    font-size: var(--fs-12); color: var(--text-2);
     padding: calc(7px * var(--font-scale)) calc(2px * var(--font-scale)) calc(3px * var(--font-scale));
 }
+/* 手动改过间距/圆角/底色/比例后四个风格都不匹配：给一句轻提示，不再只是「全部不高亮」 */
+.pz-style-custom { font-size: var(--fs-10); color: var(--text-3); }
+
+/* 拼图面板可读性：标签 12→13、提示 11→12；单位贴近数字（0% / 100%），不再像「0 %」 */
+#panel-puzzle .param-row > label { font-size: var(--fs-13); }
+#panel-puzzle .pz-hint, #panel-puzzle .pz-slot-empty, #panel-puzzle .pz-help-pop { font-size: var(--fs-12); }
+#panel-puzzle .param-row .pval-unit { margin-left: calc(-1 * var(--sp-1-5)); }
+/* 底色：hex 读数 + 常用色板（复用机型面板的 .canvas-swatch 圆角方块） */
+.pz-hex { flex: 0 0 auto; font-size: var(--fs-11); color: var(--text-3); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.pz-bg-swatches { flex: 1; padding: 0; flex-wrap: wrap; }
 #puzzleStyles .mini-btn { padding-left: calc(2px * var(--font-scale)); padding-right: calc(2px * var(--font-scale)); font-size: var(--fs-10); }
 #puzzleStyles .mini-btn.active { border-color: var(--primary); color: var(--primary-text); background: var(--primary-soft); }
+
+/* 拼图布局标题右侧的 ?：长提示默认收起，点开才显示，不再常驻占两行 */
+.pz-help-btn {
+    margin-left: auto; width: 20px; height: 20px; flex: 0 0 20px;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); border-radius: 50%;
+    background: transparent; color: var(--text-3);
+    font: inherit; font-size: var(--fs-10); font-weight: 700; line-height: 1;
+    cursor: pointer; padding: 0; transition: color .15s, border-color .15s;
+}
+.pz-help-btn:hover, .pz-help-btn[aria-expanded="true"] { color: var(--primary-text); border-color: var(--primary); }
+.pz-help-pop {
+    margin: 0 calc(2px * var(--font-scale)) var(--sp-1-5);
+    padding: calc(6px * var(--font-scale)) calc(8px * var(--font-scale));
+    border: 1px solid var(--border); border-radius: 8px;
+    background: var(--surface-alt); color: var(--text-2);
+    font-size: var(--fs-11); line-height: 1.55;
+}
+
+/* 「一键铺满」旁的「更多」下拉：补满空位 / 重置图片变换 / 恢复分隔线 收进来，省两行高度 */
+.pz-more { position: relative; flex: 0 1 48%; min-width: 0; }
+.pz-more > summary {
+    list-style: none; width: 100%; display: flex; align-items: center; justify-content: center;
+    cursor: pointer; user-select: none;
+}
+.pz-more > summary::-webkit-details-marker { display: none; }
+.pz-more[open] > summary { border-color: var(--primary); color: var(--primary-text); }
+.pz-more-menu {
+    position: absolute; top: calc(100% + 4px); right: 0; left: 0; z-index: 30;
+    display: flex; flex-direction: column; gap: 4px; padding: 6px;
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    background: var(--surface); box-shadow: 0 10px 26px rgba(0, 0, 0, .38);
+}
+.btn-row .pz-more-menu .mini-btn { flex: 0 0 auto; width: 100%; justify-content: center; }
+
+/* 当前格子：没选中格子时只留一行引导；选中后偏移/缩放/裁剪才出现 */
+.pz-slot-empty {
+    padding: calc(2px * var(--font-scale)) calc(2px * var(--font-scale)) calc(var(--sp-1) * var(--density));
+    font-size: var(--fs-11); color: var(--text-3); line-height: 1.55;
+}
 
 .pool-title { font-size: var(--fs-11); color: var(--text-2); padding: var(--sp-2) calc(2px * var(--font-scale)) var(--sp-1); display: flex; align-items: center; gap: var(--sp-1-5); }
 .pool-title .cnt { font-size: var(--fs-10); color: var(--text-3); }
@@ -3660,10 +3713,13 @@ body.platform-darwin .titlebar-controls { display: none; }
    不再浮在画布上，也不占画布高度。id / 按钮保持原样，脚本照旧更新显隐与标题。 */
 .puzzle-slot-bar {
     display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
-    margin: 0 0 var(--sp-2); padding: 7px 8px;
+    margin: 0 2px var(--sp-2); padding: 7px 8px;
     border: 1px solid var(--border); border-radius: 9px;
     background: var(--surface-alt); color: var(--text-2);
+    /* 滚动时吸在右栏顶部：翻到下面的分组也看得到当前选中哪一格，随手替换/旋转/复位/清空 */
+    position: sticky; top: 0; z-index: 25;
 }
+.puzzle-slot-bar.is-stuck { box-shadow: 0 8px 18px -10px rgba(0, 0, 0, .5); }
 .puzzle-slot-bar[hidden] { display: none; }
 .psb-title {
     flex: 1 1 100%; min-width: 0;
@@ -6088,3 +6144,37 @@ body.board-mode #grpBoardMode .pz-hint { padding-top: var(--sp-1-5); }
     .side-text-panel #rowAvatarShow > .chk-hint,
     .side-text-panel #rowElTextShadowOffset > .chk-hint { flex: 1 0 100%; order: 9; padding-right: 0; }
 }
+
+/* ── 机型驱动预设 · 专属参数面板（app-preset-params.js 动态生成） ──
+   与经典图层组（.ctl-grp-layers）互斥；行/滑块/输入框复用 .param-row / .ctl-rng / .ctl-tx，
+   这里只补头卡与容器的层级，不再造一套控件。 */
+.pp-root { padding: 0 0 4px; }
+.pp-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px calc(2px * var(--font-scale)) 10px;
+    border-bottom: 1px solid var(--border);
+}
+.pp-kicker {
+    font-size: var(--fs-10); letter-spacing: .14em; color: var(--text-3);
+    text-transform: uppercase; line-height: 1.4;
+}
+.pp-head-title { font-size: var(--fs-13); font-weight: 700; color: var(--text); line-height: 1.5; }
+.pp-reset { flex: 0 0 auto; }
+.pp-group .pg-title { padding-top: calc(10px * var(--font-scale) * var(--density)); }
+.pp-root .param-row input[type="text"].ctl-tx { min-width: 0; width: 100%; }
+/* 机型驱动预设 · 新控件：机型下拉 / 背景色 / 照片适配 / 机身旋转 */
+.param-row.pp-device > label, .param-row.pp-color > label,
+.param-row.pp-select > label, .param-row.pp-rotate > label { flex: 0 0 66px; }
+.param-row.pp-device > select.ctl-sel, .param-row.pp-select > select.ctl-sel { flex: 1; min-width: 0; }
+.param-row.pp-device > .pp-dev-rot {
+    flex: 0 0 auto; min-width: 52px; padding: 4px 6px; font-size: var(--fs-11);
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.pp-color-wrap { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.pp-color-wrap input[type="color"].ctl-cl {
+    flex: 0 0 auto; width: 30px; height: 22px; padding: 1px; border-radius: 6px; cursor: pointer;
+}
+.pp-color-hex { font-size: var(--fs-11); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pp-rot-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.pp-rot-chips .pp-rot-btn { min-width: 34px; padding: 3px 6px; font-size: var(--fs-11); }
+.pp-rot-chips .pp-rot-btn.on { background: var(--primary-soft); color: var(--primary-text); border-color: var(--primary); }

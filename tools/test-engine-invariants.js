@@ -37,7 +37,7 @@ const ENGINE_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer',
 let Engine;
 try {
     Engine = new Function('window', 'document', ENGINE_SRC + `
-;return { parseColor, rgba, grainTile, GRAIN_TILE_CACHE, GRAIN_TILE_ORDER, GRAIN_TILE_MAX, clamp, contrastChoice, stripExifSrc };`
+;return { parseColor, rgba, grainTile, GRAIN_TILE_CACHE, GRAIN_TILE_ORDER, GRAIN_TILE_MAX, clamp, contrastChoice, stripExifSrc, puzzleFit };`
     )(windowStub, documentStub);
 } catch (e) {
     console.error('加载 engine.js 失败(可能需要补 DOM 桩):', e && e.message);
@@ -486,6 +486,56 @@ console.log('─'.repeat(72));
     ok(e.brand === 'NIKON', '⑪ 手动值两端空白被裁掉');
     const f = Engine.stripExifSrc(null, { exif: {} });
     ok(f.brand === '' && f.model === '' && f.shutter === '', '⑪ 两边都没数据:全空串(参数条不画)');
+}
+
+/* ⑫ 拼图填充方式:cover 裁图 / contain 完整 / stretch 拉伸(不保比例铺满) */
+{
+    const fit = Engine.puzzleFit;
+    const r = { x: 0, y: 0, w: 400, h: 200 };
+    const iw = 100, ih = 100; // 1:1 的图塞进 2:1 的格,三种模式结果必须两两不同
+
+    // cover:保持 1:1,按大边铺满 → dw=dh=400(高度溢出被裁)
+    const cover = fit(r, iw, ih, 'cover', 100, 0, 0);
+    ok(cover.dw === 400 && cover.dh === 400 && cover.dw / cover.dh === 1,
+        '⑫ 裁图 cover:保持原比例、短边铺满后另一边溢出', `dw=${cover.dw} dh=${cover.dh}`);
+    ok(cover.dx === 0 && cover.dy === -100,
+        '⑫ 裁图 cover:溢出居中(上下各裁一半)');
+
+    // contain:保持 1:1,按小边完整 → dw=dh=200(左右留白)
+    const contain = fit(r, iw, ih, 'contain', 100, 0, 0);
+    ok(contain.dw === 200 && contain.dh === 200 && contain.dw / contain.dh === 1,
+        '⑫ 完整显示 contain:保持原比例、完整放进框内', `dw=${contain.dw} dh=${contain.dh}`);
+    ok(contain.dx === 100 && contain.dy === 0,
+        '⑫ 完整显示 contain:留白居中');
+
+    // stretch:无视 1:1,直接拉成格子的 2:1 → dw=400,dh=200(变形)
+    const stretch = fit(r, iw, ih, 'stretch', 100, 0, 0);
+    ok(stretch.dw === 400 && stretch.dh === 200 && Math.abs(stretch.dw / stretch.dh - 2) < 1e-9,
+        '⑫ 拉伸 stretch:铺满格子且不保留原比例(1:1→2:1)', `dw=${stretch.dw} dh=${stretch.dh}`);
+    ok(stretch.dx === 0 && stretch.dy === 0,
+        '⑫ 拉伸 stretch:zoom=100 时正好铺满、无偏移');
+    ok(stretch.dw !== cover.dw || stretch.dh !== cover.dh,
+        '⑫ 拉伸与裁图结果确实不同(不是同义词)');
+
+    // 拉伸 + 缩放:缩放作用在铺满后的尺寸上
+    const zoomed = fit(r, iw, ih, 'stretch', 50, 0, 0);
+    ok(zoomed.dw === 200 && zoomed.dh === 100 && zoomed.dx === 100 && zoomed.dy === 50,
+        '⑫ 拉伸 stretch:缩放按铺满尺寸计算且居中', `dw=${zoomed.dw} dh=${zoomed.dh} dx=${zoomed.dx} dy=${zoomed.dy}`);
+
+    // 拉伸 + 偏移:放大后余量按 off 百分比取景
+    const off = fit(r, iw, ih, 'stretch', 200, 25, 0);
+    ok(off.dw === 800 && off.dh === 400 && off.dx === -300,
+        '⑫ 拉伸 stretch:放大后偏移按余量百分比计算', `dx=${off.dx}`);
+
+    // 竖图拉伸:原图 1:2 也一律拉成格子的 2:1
+    const tall = fit(r, 100, 200, 'stretch', 100, 0, 0);
+    ok(tall.dw === 400 && tall.dh === 200,
+        '⑫ 拉伸 stretch:竖图也强行拉成横向格子', `dw=${tall.dw} dh=${tall.dh}`);
+
+    // 退化输入:mode 缺省/unknown 回落 cover,与旧行为一致
+    const fallback = fit(r, iw, ih, undefined, 100, 0, 0);
+    ok(fallback.dw === cover.dw && fallback.dh === cover.dh,
+        '⑫ 未指定模式回落 cover(旧草稿兼容)');
 }
 
 console.log('─'.repeat(72));

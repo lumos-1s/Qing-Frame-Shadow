@@ -28,13 +28,14 @@ const CHECK = process.argv.includes('--check');
 
 const Layouts = require(path.join(ROOT, 'src', 'shared', 'device-layouts.js'));
 const Schema = require(path.join(ROOT, 'src', 'shared', 'device-schema.js'));
+const { imageSizeOfBuffer } = require(path.join(ROOT, 'src', 'main', 'image-size.js'));
 
 const md5 = (buf) => crypto.createHash('md5').update(buf).digest('hex');
 
-function pngSize(buf) {
-    if (!buf || buf.length < 24) return null;
-    if (buf.toString('ascii', 1, 4) !== 'PNG') return null;
-    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+// 只读文件头取宽高（PNG / WebP 等）
+function imageDimOf(buf) {
+    const d = imageSizeOfBuffer(buf);
+    return d && d.width > 0 && d.height > 0 ? { w: d.width, h: d.height } : null;
 }
 
 // ffmpeg 的 libwebp 编码器；-quality 88 在保留挖洞边缘的同时把 5MB PNG 压到几十 KB。
@@ -66,6 +67,7 @@ if (!fs.existsSync(SRC)) {
 
 const devices = [];
 const used = new Set();
+const sourceOf = new Map();   // 插件端素材名 → 源文件绝对路径
 
 for (const file of fs.readdirSync(SRC).filter((f) => /\.json$/i.test(f)).sort()) {
     const id = file.replace(/\.json$/i, '');
@@ -90,10 +92,11 @@ for (const file of fs.readdirSync(SRC).filter((f) => /\.json$/i.test(f)).sort())
     if (!assetFile) continue;
     const assetPath = path.join(SRC, assetFile);
     const buf = fs.readFileSync(assetPath);
-    const size = pngSize(buf);
+    const size = imageDimOf(buf);
     if (!size || !(size.w > 0) || !(size.h > 0)) continue;
 
     const assetName = assetFile.replace(/\.[^.]+$/, '') + '.webp';
+    sourceOf.set(assetName, assetPath);
     const assetRel = 'devices/' + assetName;
     const thumbRel = 'devices/thumbs/' + id + '.webp';
     used.add(assetName);
@@ -146,13 +149,13 @@ fs.mkdirSync(THUMB_DIR, { recursive: true });
 let converted = 0;
 const done = new Set();
 for (const d of devices) {
-    const assetName = path.basename(d.asset, '.webp') + '.png';
-    const from = path.join(SRC, assetName);
+    const to = path.join(OUT_DIR, path.basename(d.asset));
+    const from = sourceOf.get(path.basename(d.asset)) || to.replace(/\.webp$/i, '.png');
     if (!fs.existsSync(from)) continue;
-    const to = path.join(OUT_DIR, assetName.replace(/\.png$/i, '.webp'));
     if (!done.has(to)) {
         done.add(to);
         if (!fs.existsSync(to) || fs.statSync(to).mtimeMs < fs.statSync(from).mtimeMs) {
+            // 源可能是 .webp（桌面素材）也可能是旧 .png；统一按插件端口径 q88 重新编码
             toWebp(from, to, 0, 88);
             converted++;
         }

@@ -307,13 +307,16 @@ function checkAll() {
     const warnings = [];
     const md5Of = (p) => (fs.existsSync(p) ? md5(p) : '');
 
-    // 1) 手机端逐文件镜像
+    // 1) 手机端逐文件镜像（机身素材路径由 assets/devices/ 改写成 devices/，与 sync-mobile-engine 同口径）
     const srcSet = new Set(names);
     for (const f of names) {
         const a = path.join(PRESET_DIR, f);
         const b = path.join(MOBILE_PRESET_DIR, f);
         if (!fs.existsSync(b)) errors.push(`手机缺预设文件：${f}`);
-        else if (md5(a) !== md5(b)) errors.push(`手机预设内容不同步：${f}`);
+        else {
+            const want = fs.readFileSync(a, 'utf8').replace(/("src"\s*:\s*")assets\/devices\//g, '$1devices/');
+            if (fs.readFileSync(b, 'utf8') !== want) errors.push(`手机预设内容不同步：${f}`);
+        }
     }
     if (fs.existsSync(MOBILE_PRESET_DIR)) {
         for (const f of fs.readdirSync(MOBILE_PRESET_DIR).filter((n) => n.endsWith('.json'))) {
@@ -321,17 +324,51 @@ function checkAll() {
         }
     }
     // 2) 两端 bundle 必须都能从真源重建出来；插件端排除照片墙预设
+    //    机身素材跨端路径改写与 sync-mobile-engine / sync-plugin-presets 保持一致。
     const bundleOf = (list) => `window.QF_PRESETS = ${JSON.stringify(list)};\n`;
     const toEntry = (n) => {
         const p = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, n), 'utf8'));
         p._fileName = n.replace(/\.json$/, '');
         return p;
     };
-    const expected = bundleOf(names.map(toEntry));
+    const adaptMobile = (p) => {
+        for (const key of ['aiLayers', 'layers']) {
+            const arr = p && p[key];
+            if (!Array.isArray(arr)) continue;
+            for (const l of arr) {
+                if (!l || l.type !== 'image' || typeof l.src !== 'string') continue;
+                l.src = l.src.replace(/^assets\/devices\//, 'devices/');
+            }
+        }
+        return p;
+    };
+    const adaptPlugin = (p) => {
+        for (const key of ['aiLayers', 'layers']) {
+            const arr = p && p[key];
+            if (!Array.isArray(arr)) continue;
+            for (const l of arr) {
+                if (!l || l.type !== 'image' || typeof l.src !== 'string') continue;
+                const m = /^assets\/devices\/(.+)\.(png|jpe?g|webp)$/i.exec(l.src);
+                if (!m) continue;
+                if (fs.existsSync(path.join(PLUGIN_DIR, 'devices', m[1] + '.webp'))) {
+                    l.src = 'devices/' + m[1] + '.webp';
+                }
+            }
+        }
+        return p;
+    };
+    const entryFor = (n, adapt) => {
+        const p = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, n), 'utf8'));
+        if (adapt) adapt(p);
+        p._fileName = n.replace(/\.json$/, '');
+        return p;
+    };
+    const expectedMobile = bundleOf(names.map((n) => entryFor(n, adaptMobile)));
     const expectedPlugin = bundleOf(names.filter((n) =>
-        isPluginVisible(JSON.parse(fs.readFileSync(path.join(PRESET_DIR, n), 'utf8')))).map(toEntry));
+        isPluginVisible(JSON.parse(fs.readFileSync(path.join(PRESET_DIR, n), 'utf8'))))
+        .map((n) => entryFor(n, adaptPlugin)));
     for (const [label, file, want] of [
-        ['手机', MOBILE_BUNDLE, expected],
+        ['手机', MOBILE_BUNDLE, expectedMobile],
         ['插件', PLUGIN_BUNDLE, expectedPlugin]
     ]) {
         const cur = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';

@@ -50,6 +50,21 @@ check(S.deviceBgBlurScale(fresh) === 0.5 && fresh.deviceBgBlur === 50, 'A 新刻
 S.setDeviceBgBlur(fresh, 35);
 check(fresh.deviceBgBlur === 35 && fresh.deviceBgBlurV === 2, 'A 写入新值直接落新刻度');
 
+// 背景亮度：默认 100%，0-200 夹取，缺省字段不影响旧工程
+check(S.DEVICE_BG_BRIGHT_DEFAULT === 100 && S.deviceBgBrightOf(null) === 100
+    && S.deviceBgBrightOf({}) === 100 && S.deviceBgBrightOf({ deviceBgBright: 'oops' }) === 100,
+    'A 背景亮度默认 100%、缺省/脏值回落 100');
+check(S.deviceBgBrightScale({ deviceBgBright: 0 }) === 0
+    && S.deviceBgBrightScale({ deviceBgBright: 150 }) === 1.5
+    && S.deviceBgBrightScale({ deviceBgBright: 999 }) === 2
+    && S.deviceBgBrightScale({ deviceBgBright: -20 }) === 0,
+    'A 背景亮度倍率 0..2 夹取');
+const brightFresh = {};
+S.setDeviceBgBright(brightFresh, 140);
+check(brightFresh.deviceBgBright === 140 && S.setDeviceBgBright(brightFresh, null) === 100
+    && brightFresh.deviceBgBright === undefined,
+    'A 写入/清空背景亮度字段', JSON.stringify(brightFresh));
+
 // ── B. 图层倍率只作用在 role:'bg' ───────────────────────────
 const A = require(path.join(ROOT, 'src/renderer/js/app-ai-layers.js'));
 const bg = { type: 'photo', x: 0, y: 0, w: 1, h: 1, blur: 0.02, role: 'bg' };
@@ -60,10 +75,41 @@ check(Math.abs(A.photoSlot(bg, 1.5).blur - 0.03) < 1e-9, 'B 倍率 1.5 = 1.5 倍
 check(Math.abs(A.photoSlot(bg, 0.5).blur - 0.01) < 1e-9, 'B 倍率 0.5 = 半倍');
 check(A.photoSlot(fore, 2).blur === 0.02, 'B 前景照片不受影响');
 check(A.photoSlot(bg, undefined).blur === 0.02, 'B 未声明倍率时不会出现 NaN');
+check(A.photoSlot(bg, 1, 0.5).bright === 0.5 && A.photoSlot(bg, 1).bright === 1,
+    'B 背景亮度只作用在 role:bg 且有默认值 1');
+check(A.photoSlot(fore, 1, 0.5).bright === 1, 'B 前景照片不接受背景亮度倍率');
+
+// 滤镜串：默认只 blur（逐像素不变），非默认才追加 brightness
+function filterCtx() {
+    const calls = [];
+    const ctx = {
+        filter: 'none', globalAlpha: 1, calls,
+        save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
+        translate() {}, rotate() {},
+        drawImage() { calls.push(String(ctx.filter)); }
+    };
+    return ctx;
+}
+const fImg = { naturalWidth: 1000, naturalHeight: 1000 };
+const bgBase = { type: 'photo', x: 0, y: 0, w: 1, h: 1, blur: 0.02, role: 'bg' };
+const cf1 = filterCtx();
+A.drawPhoto(cf1, fImg, 1000, 1000, A.photoSlot(bgBase, 1));
+check(cf1.calls[0] === 'blur(20px)', 'B 默认亮度滤镜串与旧版一致', cf1.calls[0]);
+const cf2 = filterCtx();
+A.drawPhoto(cf2, fImg, 1000, 1000, A.photoSlot(bgBase, 1, 0.5));
+check(cf2.calls[0] === 'blur(20px) brightness(0.5)', 'B 调暗背景追加 brightness(0.5)', cf2.calls[0]);
+const cf3 = filterCtx();
+A.drawPhoto(cf3, fImg, 1000, 1000, A.photoSlot({ x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, 1, 0.5));
+check(cf3.calls[0] === 'none', 'B 非背景槽即使传亮度也不加滤镜', cf3.calls[0]);
+const cf4 = filterCtx();
+A.drawPhoto(cf4, fImg, 1000, 1000, A.photoSlot(bgBase, 1, 2));
+check(cf4.calls[0] === 'blur(20px) brightness(2)', 'B 调亮背景追加 brightness(2)', cf4.calls[0]);
 
 const engine = read('src/renderer/js/engine.js');
-check(/deviceBgBlurScale\(template\)/.test(engine) && /photoSlot\(pl, bgBlurScale\)/.test(engine),
-    'C 桌面/手机引擎把换算倍率交给背景照片槽');
+check(/deviceBgBlurScale\(template\)/.test(engine) && /deviceBgBrightScale\(template\)/.test(engine)
+    && /photoSlot\(pl, bgBlurScale, bgBrightScale\)/.test(engine)
+    && /drawDeviceCanvasBlurBg\(ctx, img, canvasW, canvasH, bgBlurScale, bgBrightScale\)/.test(engine),
+    'C 桌面/手机引擎把模糊与亮度倍率交给背景照片槽');
 
 // ── C. 桌面面板：回显 / 写入 / 经典版隐藏 ────────────────────
 const panelSrc = read('src/renderer/js/app-device-panel.js');
@@ -76,7 +122,8 @@ check(typeof App.setDeviceBgBlur === 'function' && typeof App.syncDeviceBgBlur =
     'C 面板提供滑块读写函数');
 
 const els = {};
-for (const id of ['rowDeviceBgBlur', 'dfBgBlur', 'lblDeviceBgBlur']) els[id] = { hidden: false, value: '' };
+for (const id of ['rowDeviceBgBlur', 'dfBgBlur', 'lblDeviceBgBlur',
+    'rowDeviceBgBright', 'dfBgBright', 'lblDeviceBgBright']) els[id] = { hidden: false, value: '' };
 els.btnDeviceBgBlurToggle = { hidden: true, textContent: '', _attrs: {}, setAttribute(k, v) { this._attrs[k] = v; } };
 const labels = {};
 let rendered = 0, saved = false;
@@ -92,9 +139,10 @@ ctx.saveCurrentTemplate = () => { saved = true; };
 
 ctx.syncDeviceBgBlur();
 check(els.rowDeviceBgBlur.hidden === false && els.dfBgBlur.value === '100' && labels.lblDeviceBgBlur === '100%'
-    && els.btnDeviceBgBlurToggle.hidden === false && els.btnDeviceBgBlurToggle.textContent === '已开启',
+    && els.btnDeviceBgBlurToggle.hidden === false && els.btnDeviceBgBlurToggle.textContent === '已开启'
+    && els.rowDeviceBgBright.hidden === false && els.dfBgBright.value === '100' && labels.lblDeviceBgBright === '100%',
     'C 拼图版首次打开显示 100%、开关常驻且默认开启',
-    `${els.dfBgBlur.value} / ${els.btnDeviceBgBlurToggle.hidden} / ${els.btnDeviceBgBlurToggle.textContent}`);
+    `${els.dfBgBlur.value} / ${els.dfBgBright.value} / ${els.btnDeviceBgBlurToggle.hidden} / ${els.btnDeviceBgBlurToggle.textContent}`);
 ctx.setDeviceBgBlur(50);
 check(ctx.template.deviceBgBlur === 50 && ctx.template.deviceBgBlurV === 2
     && labels.lblDeviceBgBlur === '50%' && rendered === 1,
@@ -106,9 +154,20 @@ check(ctx.template.deviceBgBlur === 100 && labels.lblDeviceBgBlur === '100%' && 
     'C 拖到 100% 写入模板并触发重绘');
 ctx.setDeviceBgBlur(37);
 check(ctx.template.deviceBgBlur === 35, 'C 吸附到 5% 档位', String(ctx.template.deviceBgBlur));
+const rBeforeBright = rendered;
+ctx.setDeviceBgBright(150);
+check(ctx.template.deviceBgBright === 150 && labels.lblDeviceBgBright === '150%' && rendered === rBeforeBright + 1,
+    'C 拖亮度到 150% 写入模板并重绘', JSON.stringify({ v: ctx.template.deviceBgBright, r: rendered }));
+ctx.syncDeviceBgBlur();
+check(els.dfBgBright.value === '150' && labels.lblDeviceBgBright === '150%', 'C 重开面板回显背景亮度');
+ctx.setDeviceBgBright(223);
+check(ctx.template.deviceBgBright === 200, 'C 背景亮度上限 200%', String(ctx.template.deviceBgBright));
+ctx.setDeviceBgBright(-12);
+check(ctx.template.deviceBgBright === 0, 'C 背景下限 0%', String(ctx.template.deviceBgBright));
 check(/deviceBgBlur: typeof prevT\.deviceBgBlur/.test(panelSrc) && /migrateDeviceBgBlur\(prevT\)/.test(panelSrc)
+    && /deviceBgBright: typeof prevT\.deviceBgBright/.test(panelSrc)
     && /deviceBgOn: typeof prevT\.deviceBgOn/.test(panelSrc),
-    'C 换版式时继承模糊值与经典版开关（旧刻度先迁移）');
+    'C 换版式时继承模糊值/亮度与经典版开关（旧刻度先迁移）');
 
 // 拼图版设了画布底纸：虚化底让位给底纸，模糊滑块收起
 ctx.template = {
@@ -167,6 +226,17 @@ check(ctx.template.deviceBgOn === true && ctx.template.deviceBgBlur === 60
     'C 经典版拖滑块自动开启并清除画布底纸', JSON.stringify({
         on: ctx.template.deviceBgOn, v: ctx.template.deviceBgBlur, mode: ctx.template.canvasBg.mode
     }));
+ctx.template.canvasBg = { mode: 'texture', texture: 'x', opacity: 100, scale: 100 };
+ctx.template.canvasColor = '#ffffff';
+ctx._canvasColor = '#ffffff';
+ctx.template.deviceBgOn = false;
+ctx.template.deviceBgMode = 'paper';
+ctx.setDeviceBgBright(130);
+check(ctx.template.deviceBgOn === true && ctx.template.deviceBgMode === 'blur'
+    && ctx.template.deviceBgBright === 130 && ctx.template.canvasBg.mode === 'solid'
+    && ctx.template.canvasColor === '' && labels.lblDeviceBgBright === '130%',
+    'C 经典版拖亮度自动开启背景模糊并清除画布底纸',
+    JSON.stringify({ on: ctx.template.deviceBgOn, v: ctx.template.deviceBgBright }));
 
 // 非机型模板：整行收起
 ctx.template = { layers: [{ type: 'photo', x: 0, y: 0, w: 0.4, h: 0.2 }] };
@@ -179,15 +249,28 @@ check(/id="rowDeviceBgBlur"/.test(html) && /id="dfBgBlur"/.test(html)
     && /id="btnDeviceBgBlurToggle"/.test(html)
     && /min="0" max="100" step="5" value="100"/.test(html)
     && !/aria-pressed="false"\s+hidden/.test(html), 'D 桌面面板有 0-100 / 默认 100 的滑块与常驻开关');
+check(/id="rowDeviceBgBright"/.test(html) && /id="dfBgBright"/.test(html)
+    && /min="0" max="200" step="5" value="100"/.test(html)
+    && /id="lblDeviceBgBright"/.test(html),
+    'D 桌面面板有 0-200 / 默认 100 的背景亮度滑块');
 const mobile = read('mobile/www/js/mobile.js');
 check(/id="deviceBgBlur"/.test(mobile) && /data-reset="100"/.test(mobile)
     && /setDeviceBgBlur\(state\.template, v\)/.test(mobile) && /renderPreviewSoon\(\)/.test(mobile),
     'D 手机面板有同名滑块、双击复位与实时预览');
-check(/deviceBgBlurOf\(t\)/.test(mobile) && /deviceBgPhotoLayer\(state\.template\)/.test(mobile)
+check(/id="deviceBgBright"/.test(mobile) && /min="0" max="200" step="5" value="\$\{bright\}"/.test(mobile)
+    && /setDeviceBgBright\(state\.template, v\)/.test(mobile) && /outDeviceBgBright/.test(mobile)
+    && /typeof prevT\.deviceBgBright === 'number'/.test(mobile),
+    'D 手机面板有背景亮度滑块、写入与换版式继承');
+check(/deviceBgBlurOf\(t\)/.test(mobile) && /deviceBgBrightOf\(t\)/.test(mobile)
+    && /deviceBgPhotoLayer\(state\.template\)/.test(mobile)
     && /migrateDeviceBgBlur\(prevT\)/.test(mobile) && /id="btnDeviceBgOn"/.test(mobile)
     && /next\.deviceBgOn = nextLayout !== 'classic'/.test(mobile)
     && !/classic \? `<div class="device-chip-row">/.test(mobile),
     'D 手机面板回显同一默认值、开关三个版式常驻，换版式先迁移旧刻度');
+const pluginPanel = read('ps-plugin/js/device-panel.js');
+check(/id="deviceBgBright"/.test(pluginPanel) && /function setBright\(v\)/.test(pluginPanel)
+    && /setDeviceBgBright\(tpl, v\)/.test(pluginPanel) && /typeof prev\.deviceBgBright === 'number'/.test(pluginPanel),
+    'D 插件面板有背景亮度控件、写入与换版式继承');
 check(read('mobile/www/js/device-schema.js') === read('src/shared/device-schema.js')
     && read('mobile/www/js/engine.js') === read('src/renderer/js/engine.js'),
     'D 手机端 schema / 引擎与桌面端同步');
@@ -196,7 +279,7 @@ check(read('mobile/www/js/device-schema.js') === read('src/shared/device-schema.
 check(/const classicBgOn = isClassicCard && template\.deviceBgOn === true && !canvasPaperOn && !skipPaper/.test(engine),
     'E 经典版背景模糊由开关触发，且让位给画布底纸');
 check(/const bgLayer = \{ type: 'photo', x: 0, y: 0, w: 1, h: 1, fit: 'cover', zoom: 1, blur: 0\.03, role: 'bg' \}/.test(engine)
-    && /photoSlot\(bgLayer, bgBlurScale\)/.test(engine) && /globalAlpha = 0\.72/.test(engine),
+    && /photoSlot\(bgLayer, bgBlurScale, bgBrightScale\)/.test(engine) && /globalAlpha = 0\.72/.test(engine),
     'E 经典版整张画布铺虚化照片 + 半透明纸纱保住深色字');
 check(/const skipBase = \(canvasBgActive\(template\) \|\| classicBgOn\) && !skipPaper/.test(engine),
     'E 经典版开背景模糊时首层米色纸 rect 让位');
@@ -204,7 +287,7 @@ check(/const canvasPaperOn = !skipPaper && canvasBgActive\(template\)/.test(engi
     && /const mergeBgOff = !isClassicCard && template\.deviceBgOn === false/.test(engine)
     && /const skipBgPhotos = isDeviceCard && \(canvasPaperOn \|\| mergeBgOff\)/.test(engine)
     && /const skipBg = skipBgPhotos && pl && String\(pl\.role \|\| ''\)\.toLowerCase\(\) === 'bg'/.test(engine)
-    && /if \(pl !== skip && !skipBg\) window\.AiLayers\.drawPhoto/.test(engine),
+    && /if \(pl !== skip && !skipBg\) \{[\s\S]{0,260}window\.AiLayers\.drawPhoto\(ctx, img, drawW, drawH, pslot\)/.test(engine),
     'E 拼图版设画布底纸时跳过虚化底照片层（绘制与图层过滤两处都跳过）');
 const panelAll = read('src/renderer/js/app-device-panel.js');
 // 面板重排后改成「照片虚化 / 底纸」二选一：两栏互斥，分组本身随机型卡露出。

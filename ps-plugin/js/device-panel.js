@@ -341,6 +341,7 @@
                 next.deviceBgBlur = prev.deviceBgBlur;
                 next.deviceBgBlurV = (Sb && Sb.DEVICE_BG_BLUR_VERSION) || 2;
             }
+            if (typeof prev.deviceBgBright === 'number') next.deviceBgBright = prev.deviceBgBright;
             next.deviceBgOn = typeof prev.deviceBgOn === 'boolean'
                 ? prev.deviceBgOn : (layoutOf(prev) !== 'classic');
             const from = photoLayersOf(prev)[0], to = photoLayersOf(next)[0];
@@ -442,6 +443,13 @@
         else tpl.deviceBgBlur = Math.max(0, Math.min(100, Number(v) || 0));
         fire(tpl);
     }
+    function setBright(v) {
+        if (!isDevice(tpl)) return;
+        const Sb = S();
+        if (Sb && typeof Sb.setDeviceBgBright === 'function') Sb.setDeviceBgBright(tpl, v);
+        else tpl.deviceBgBright = Math.max(0, Math.min(200, Number(v) || 0));
+        fire(tpl);
+    }
     // 与桌面端「画布底纸」同一口径：改 canvasColor / canvasBg，交给引擎在图层之下铺底。
     // 底纸和照片虚化二选一，设纸色会关掉背景模糊。
     function setPaper(v) {
@@ -502,6 +510,8 @@
         const Sb = S(), Lb = L();
         const blur = tpl && Sb && typeof Sb.deviceBgBlurOf === 'function'
             ? Sb.deviceBgBlurOf(tpl) : 100;
+        const bright = tpl && Sb && typeof Sb.deviceBgBrightOf === 'function'
+            ? Sb.deviceBgBrightOf(tpl) : 100;
         const which = layoutOf(tpl);
         const classic = which === 'classic';
         const style = stackStyleOf(tpl);
@@ -531,6 +541,9 @@
             <div class="ctl-row"><label>强度</label>
                 <input id="deviceBgBlur" type="range" min="0" max="100" step="5" value="${blur}">
                 <output id="outDeviceBgBlur">${blur}%</output></div>
+            <div class="ctl-row"><label>亮度</label>
+                <input id="deviceBgBright" type="range" min="0" max="200" step="5" value="${bright}">
+                <output id="outDeviceBgBright">${bright}%</output></div>
             <div class="ctl-row"><label>纸色</label><input id="devicePaper" type="color" value="${esc(paper)}">
                 <button type="button" id="btnDevicePaperReset" class="chip">默认</button></div>
             ${photoList.length ? `<p class="device-label">取景</p>
@@ -703,6 +716,12 @@
             const out = box.querySelector('#outDeviceBgBlur');
             if (out) out.textContent = blur.value + '%';
             setBlur(Number(blur.value));
+        });
+        const brightInput = box.querySelector('#deviceBgBright');
+        if (brightInput) brightInput.addEventListener('input', () => {
+            const out = box.querySelector('#outDeviceBgBright');
+            if (out) out.textContent = brightInput.value + '%';
+            setBright(Number(brightInput.value));
         });
         const paper = box.querySelector('#devicePaper');
         if (paper) paper.addEventListener('change', () => setPaper(paper.value));

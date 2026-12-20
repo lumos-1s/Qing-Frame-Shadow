@@ -2,12 +2,9 @@
  "templateName": "FUJIFILM X-T5",
  "templateTag": "机型",
  "canvasRatio": "2:3",
- "brand": "FUJIFILM",
- "model": "X-T5",
  "color": "black",
  "group": "fujifilm-x-t5",
  "body": "fujifilm-x-t5",
- "category": "APS-C",
  "aliases": [
   "X-T5",
   "FUJIFILM X-T5",
@@ -71,7 +68,7 @@
   },
   {
    "type": "image",
-   "src": "assets/devices/fujifilm-x-t5.png",
+   "src": "assets/devices/fujifilm-x-t5.webp",
    "x": 0.1,
    "y": 0.3159,
    "w": 0.8,
@@ -106,5 +103,8 @@
    "bind": "exif.date",
    "place": "杭州"
   }
- ]
+ ],
+ "brand": "FUJIFILM",
+ "model": "X-T5",
+ "category": "APS-C"
 }

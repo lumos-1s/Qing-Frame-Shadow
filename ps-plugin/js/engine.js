@@ -2587,10 +2587,17 @@ function clampPuzzleAxes(layoutType, axes) {
 }
 
 // 槽内图片适配:cover/contain + 槽位缩放/偏移
+// 槽内图片适配:cover(裁图)/contain(完整)/stretch(拉伸) + 槽位缩放/偏移
+// stretch 无视图片原始宽高比，直接把图拉到格子尺寸（可能变形），不裁不留白。
 function puzzleFit(r, iw, ih, mode, zoomPct, offX, offY) {
     const z = (zoomPct == null ? 100 : zoomPct) / 100;
-    const s = mode === 'contain' ? Math.min(r.w / iw, r.h / ih) : Math.max(r.w / iw, r.h / ih);
-    const dw = iw * s * z, dh = ih * s * z;
+    let dw, dh;
+    if (mode === 'stretch') {
+        dw = r.w * z; dh = r.h * z;
+    } else {
+        const s = mode === 'contain' ? Math.min(r.w / iw, r.h / ih) : Math.max(r.w / iw, r.h / ih);
+        dw = iw * s * z; dh = ih * s * z;
+    }
     const dx = r.x + (r.w - dw) / 2 + (offX || 0) / 100 * (r.w - dw);
     const dy = r.y + (r.h - dh) / 2 + (offY || 0) / 100 * (r.h - dh);
     return { dx, dy, dw, dh };
@@ -3141,10 +3148,9 @@ function renderPuzzle(app, compare, noSelection) {
             ctx.rotate(rot * Math.PI / 2);
             const rw = (rot % 2 === 1) ? chh : cw;
             const rh = (rot % 2 === 1) ? cw : chh;
-            const rscale = Math.max(rw / srcPxW(imSrc), rh / srcPxH(imSrc));
-            const rdw = srcPxW(imSrc) * rscale;
-            const rdh = srcPxH(imSrc) * rscale;
-            ctx.drawImage(imSrc, -rdw / 2, -rdh / 2, rdw, rdh);
+            // 旋转后仍走同一套填充模式：cover 与旧 max 逻辑等价，stretch 拉满旋转后的框。
+            const rfit = puzzleFit({ x: -rw / 2, y: -rh / 2, w: rw, h: rh }, srcPxW(imSrc), srcPxH(imSrc), fillMode, 100, 0, 0);
+            ctx.drawImage(imSrc, rfit.dx, rfit.dy, rfit.dw, rfit.dh);
             ctx.restore();
         }
         ctx.restore();

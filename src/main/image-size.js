@@ -112,4 +112,9 @@ function imageSize(filePath) {
     }
 }
 
-module.exports = { imageSize };
+function imageSizeOfBuffer(buf) {
+    if (!Buffer.isBuffer(buf) || !buf.length) return null;
+    return parse(buf);
+}
+
+module.exports = { imageSize, imageSizeOfBuffer };

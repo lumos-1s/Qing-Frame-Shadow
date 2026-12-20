@@ -261,6 +261,8 @@ window.App = Object.assign(window.App || {}, {
         // 相机背景模糊：只改模板上的 deviceBgBlur（0-100），渲染时换算成背景层的模糊倍率
         const bgBlur = this.$('dfBgBlur');
         if (bgBlur) bgBlur.addEventListener('input', () => this.setDeviceBgBlur(Number(bgBlur.value)));
+        const bgBright = this.$('dfBgBright');
+        if (bgBright) bgBright.addEventListener('input', () => this.setDeviceBgBright(Number(bgBright.value)));
         const bgTgl = this.$('btnDeviceBgBlurToggle');
         if (bgTgl) bgTgl.addEventListener('click', () => {
             const cur = this._deviceBgOn() && !this._deviceCanvasPaperActive();
@@ -273,6 +275,15 @@ window.App = Object.assign(window.App || {}, {
                 this.setDeviceFocus('y', 0);
                 this.setDeviceFocus('zoom', 100);
                 this.syncDeviceFocus();
+            });
+        }
+        // 机身旋转：机身连同屏幕里的照片一起转（照片始终卡在屏幕洞里）
+        const bodySpin = this.$('deviceBodySpin');
+        if (bodySpin) {
+            bodySpin.addEventListener('click', (e) => {
+                const b = e.target && e.target.closest ? e.target.closest('[data-body-spin-dir]') : null;
+                if (!b) return;
+                this.rotateDeviceBody(Number(b.dataset.bodySpinDir) || 1);
             });
         }
         // 两侧照片各自旋转：0 = 上区屏幕 / 左栏屏幕，1 = 下区照片 / 右栏照片
@@ -311,10 +322,18 @@ window.App = Object.assign(window.App || {}, {
     async refreshDevices(force) {
         const api = window.qingframe;
         if (!api || !api.listDevices) return;
+        const firstLoad = !this._deviceList;
         if (!this._deviceList || force) {
             try { this._deviceList = await api.listDevices(); } catch (_) { this._deviceList = { builtin: [], user: [] }; }
         }
         this.syncDeviceState();
+        // 机型库首次到位（或手动刷新）：机型驱动预设的专属参数面板要重建机型下拉，
+        // 并对当前照片补一次 EXIF 自动匹配。_ppAutoMatchDevice 内部保证不覆盖已选机型。
+        if ((firstLoad || force) && typeof this._ppAutoMatchDevice === 'function') {
+            if (this.refreshPresetParams) this.refreshPresetParams();
+            this._ppAutoMatchDevice();
+            if (this._ppSyncBodyOrient) this._ppSyncBodyOrient();
+        }
     },
 
     // 模板是唯一事实来源：切图/撤销/套普通预设后，高亮、版式按钮、取景滑块都要跟着模板走。
@@ -1265,6 +1284,7 @@ window.App = Object.assign(window.App || {}, {
             canvasBg: prevT.canvasBg ? JSON.parse(JSON.stringify(prevT.canvasBg)) : null,
             // 背景模糊是这台卡片的观感：换版式要带着走，换机型才回到默认 100
             deviceBgBlur: typeof prevT.deviceBgBlur === 'number' ? prevT.deviceBgBlur : null,
+            deviceBgBright: typeof prevT.deviceBgBright === 'number' ? prevT.deviceBgBright : null,
             // 经典版开关也随版式带着走；老工程拼图版没写这个字段时按「开着」继承（它本来就有虚化底）
             deviceBgOn: typeof prevT.deviceBgOn === 'boolean'
                 ? prevT.deviceBgOn
@@ -1358,6 +1378,8 @@ window.App = Object.assign(window.App || {}, {
             delete t.deviceBgBlur;
             delete t.deviceBgBlurV;
         }
+        if (carried.deviceBgBright != null) t.deviceBgBright = carried.deviceBgBright;
+        else delete t.deviceBgBright;
         if (typeof carried.deviceBgOn === 'boolean') t.deviceBgOn = carried.deviceBgOn;
         if (carried.deviceBgMode === 'paper' || carried.deviceBgMode === 'blur') t.deviceBgMode = carried.deviceBgMode;
         const f = carried.framing;
@@ -1404,9 +1426,12 @@ window.App = Object.assign(window.App || {}, {
         if (dev) { collect(dev.template); collect(dev.stackTemplate); collect(dev.stackTemplateAside); collect(dev.sideTemplate); }
         // 模板拿不到（刚删掉、列表里已经没了）才退回按命名猜。
         if (!srcs.size) {
-            srcs.add('assets/devices/' + id + '.png');
-            srcs.add('assets/devices/' + id + '-stack.png');
-            srcs.add('assets/devices/' + id + '-body.png');
+            // 内置素材已改存 .webp（重框过的机型可能仍是 .png）；兜底时两种都清
+            for (const ext of ['.webp', '.png']) {
+                srcs.add('assets/devices/' + id + ext);
+                srcs.add('assets/devices/' + id + '-stack' + ext);
+                srcs.add('assets/devices/' + id + '-body' + ext);
+            }
         }
         for (const s of srcs) A.forgetImage(s);
         return true;
@@ -1427,7 +1452,8 @@ window.App = Object.assign(window.App || {}, {
                 if (Array.isArray(layers)) {
                     for (const l of layers) {
                         if (!l || l.type !== 'image' || !l.src) continue;
-                        if (String(l.src).indexOf(id + '.png') >= 0) l.src = newSrc;
+                        const s = String(l.src);
+                        if (s.indexOf(id + '.png') >= 0 || s.indexOf(id + '.webp') >= 0) l.src = newSrc;
                     }
                 }
             }
@@ -2122,15 +2148,78 @@ window.App = Object.assign(window.App || {}, {
         if (next) l.photoRot = next; else delete l.photoRot;
         if (this.scheduleRender) this.scheduleRender(true);
         this.syncDeviceSpin();
-        clearTimeout(this._dsSaveTimer);
-        this._dsSaveTimer = setTimeout(() => {
-            if (this.saveCurrentTemplate) this.saveCurrentTemplate();
-        }, 400);
+        // 立即落盘：旧实现 400ms 防抖，转完马上切图时定时器会落到新图上，
+        // 刚转的角度随旧图模板一起丢掉。
+        if (this.saveCurrentTemplate) this.saveCurrentTemplate();
+        return true;
+    },
+
+    // 机身旋转：机身连同屏幕里的照片一起转（照片始终卡在屏幕洞里）。
+    // 机身层是唯一的 image 层；屏幕照片层是它的屏幕槽（第一张非 bg 照片）。
+    // 机身绕自身中心 rotate ±90；屏幕槽绕「机身中心」做刚体旋转——位置偏移按画布
+    // 宽高比换算到像素空间转，槽 w/h 交换，照片内容 rotate 同步 +step，这样照片
+    // 既跟着机身换到新朝向、又始终贴在洞里，不会像「照片各自旋转」那样留在原地。
+    rotateDeviceBody(dir) {
+        const t = this.template;
+        const layers = t && (t.layers || t.aiLayers);
+        if (!Array.isArray(layers) || !window.AiLayers) return false;
+        const body = layers.find((l) => l && l.type === 'image' && l.src);
+        if (!body) return false;
+        const screen = this._devicePhotoLayers()[0] || null;
+        const step = dir < 0 ? -90 : 90;
+        const norm = (d) => ((Math.round(Number(d) || 0) % 360) + 360) % 360;
+
+        // 机身绕自身中心转
+        const bodyRot = norm(norm(body.rotate) + step);
+        if (bodyRot) body.rotate = bodyRot; else delete body.rotate;
+
+        if (screen) {
+            const ratio = (window.AiLayers.parseCanvasRatio && window.AiLayers.parseCanvasRatio(t.canvasRatio)) || 1;
+            const bcx = (Number(body.x) || 0) + (Number(body.w) || 0) / 2;
+            const bcy = (Number(body.y) || 0) + (Number(body.h) || 0) / 2;
+            // 机身转 90 后视觉框 w/h 互换，中心不变；用旋转后的机身中心做旋转支点。
+            const scx = (Number(screen.x) || 0) + (Number(screen.w) || 0) / 2;
+            const scy = (Number(screen.y) || 0) + (Number(screen.h) || 0) / 2;
+            const dx = (scx - bcx) * ratio, dy = scy - bcy;
+            const rad = step * Math.PI / 180;
+            const cos = Math.cos(rad), sin = Math.sin(rad);
+            const ncx = bcx + (dx * cos - dy * sin) / ratio;
+            const ncy = bcy + (dx * sin + dy * cos);
+            // 槽 w/h 交换（转 90 的刚体结果），新中心反推左上角。
+            // 注意槽位是归一化坐标：x 按画布宽、y 按画布高换算，两者单位像素长度不同
+            // （2:3 画布上 1 单位 x=1200px、1 单位 y=1800px）。必须在像素空间交换再换回，
+            // 直接交换 w/h 会把屏幕洞压成极窄竖条，smart 判定成 contain → 照片缩成横条+上下黑。
+            const nw = (Number(screen.h) || 0) / ratio;
+            const nh = (Number(screen.w) || 0) * ratio;
+            screen.x = +(ncx - nw / 2).toFixed(5);
+            screen.y = +(ncy - nh / 2).toFixed(5);
+            screen.w = +nw.toFixed(5); screen.h = +nh.toFixed(5);
+            // 照片内容跟着机身转：rawProt 是用户单独转过的角，这里在其上叠加 step。
+            const photoRot = norm(norm(screen.photoRot) + step);
+            if (photoRot) screen.photoRot = photoRot; else delete screen.photoRot;
+        }
+
+        if (this.scheduleRender) this.scheduleRender(true);
+        this.syncDeviceSpin();
+        // 立即落盘，理由同 rotateDevicePhoto：防抖保存会错过快速切图。
+        if (this.saveCurrentTemplate) this.saveCurrentTemplate();
         return true;
     },
 
     // 旋转控件只在这张卡真有两张照片（上下拼 / 左右拼）时露面，标签跟着版式走
     syncDeviceSpin() {
+        // 机身旋转：机型卡片里有机身层就露面（经典 / 上下拼 / 左右拼都能转）
+        const bodyBox = this.$('deviceBodySpin');
+        const layers = this.template && (this.template.layers || this.template.aiLayers);
+        const body = Array.isArray(layers) ? layers.find((l) => l && l.type === 'image' && l.src) : null;
+        if (bodyBox) {
+            bodyBox.hidden = !this._isDeviceTemplate() || !body;
+            const bodyRot = body ? Math.round((((Number(body.rotate) || 0) % 360) + 360) % 360) : 0;
+            const val = this.$('dsBodyVal');
+            if (val) val.textContent = bodyRot + '°';
+            const row = bodyBox.querySelector('[data-body-spin]');
+            if (row) row.classList.toggle('on', bodyRot !== 0);
+        }
         const box = this.$('deviceSpin');
         if (!box) return;
         const list = this._devicePhotoLayers();
@@ -2382,7 +2471,10 @@ window.App = Object.assign(window.App || {}, {
                     : '开启 / 关闭背景模糊';
             }
         }
-        if (!onDev) return;
+        if (!onDev) {
+            if (this.syncDeviceBgBright) this.syncDeviceBgBright();
+            return;
+        }
         const S = window.QfsDeviceSchema;
         const v = S && typeof S.deviceBgBlurOf === 'function'
             ? S.deviceBgBlurOf(this.template) : 100;
@@ -2392,6 +2484,26 @@ window.App = Object.assign(window.App || {}, {
         if (this.updateLabel) this.updateLabel('lblDeviceBgBlur', text);
         else {
             const label = this.$('lblDeviceBgBlur');
+            if (label) label.textContent = text;
+        }
+        if (this.syncDeviceBgBright) this.syncDeviceBgBright();
+    },
+
+    syncDeviceBgBright() {
+        const row = this.$('rowDeviceBgBright');
+        if (!row) return;
+        const onDev = !!(this._isDeviceTemplate && this._isDeviceTemplate());
+        row.hidden = !onDev;
+        if (!onDev) return;
+        const S = window.QfsDeviceSchema;
+        const v = S && typeof S.deviceBgBrightOf === 'function'
+            ? S.deviceBgBrightOf(this.template) : 100;
+        const el = this.$('dfBgBright');
+        if (el) el.value = String(v);
+        const text = Math.round(v) + '%';
+        if (this.updateLabel) this.updateLabel('lblDeviceBgBright', text);
+        else {
+            const label = this.$('lblDeviceBgBright');
             if (label) label.textContent = text;
         }
     },
@@ -2450,6 +2562,34 @@ window.App = Object.assign(window.App || {}, {
         if (this.scheduleRender) this.scheduleRender(true);
         clearTimeout(this._dfBgBlurSaveTimer);
         this._dfBgBlurSaveTimer = setTimeout(() => {
+            if (this.saveCurrentTemplate) this.saveCurrentTemplate();
+        }, 400);
+    },
+
+    // 虚化背景亮度：0-200%，默认 100% 原样；拖滑块同样视为想开背景模糊，先清掉挡路的画布底纸。
+    setDeviceBgBright(v) {
+        const t = this.template;
+        if (!t || !(this._isDeviceTemplate && this._isDeviceTemplate())) return;
+        const classic = this._isClassicDeviceCard();
+        if (!classic && !this._deviceBgPhotoLayer()) return;
+        let n = Number(v);
+        if (!isFinite(n)) return;
+        n = Math.max(0, Math.min(200, Math.round(n / 5) * 5));
+        if (this._deviceCanvasPaperActive()) this._resetDeviceCanvasPaper();
+        t.deviceBgOn = true;
+        t.deviceBgMode = 'blur';
+        if (this.syncDeviceBgSeg) this.syncDeviceBgSeg();
+        const S = window.QfsDeviceSchema;
+        if (S && typeof S.setDeviceBgBright === 'function') S.setDeviceBgBright(this.template, n);
+        else this.template.deviceBgBright = n;
+        if (this.syncDeviceBgBright) this.syncDeviceBgBright();
+        else {
+            const label = this.$('lblDeviceBgBright');
+            if (label) label.textContent = n + '%';
+        }
+        if (this.scheduleRender) this.scheduleRender(true);
+        clearTimeout(this._dfBgBrightSaveTimer);
+        this._dfBgBrightSaveTimer = setTimeout(() => {
             if (this.saveCurrentTemplate) this.saveCurrentTemplate();
         }, 400);
     },

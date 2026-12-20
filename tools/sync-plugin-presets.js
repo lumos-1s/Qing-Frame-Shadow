@@ -48,6 +48,11 @@ const EXEMPT = {
         'flowRowsBest', 'tileFlowRect', 'flowBlockCropCost', 'flowGlyphCutXs',
         'flowSplitWideRects',
         'buildFlowRectsAroundGlyph',
+        // 年度照片墙镂空样式（photo/clear）的纯排版/描边辅助：插件端不做 flow 拼图
+        'flowYearStyleOf', 'flowYearStyle', 'flowYearStrokeOf', 'flowYearHoleCountOf',
+        'flowYearHoleEdgeOf', 'flowYearHoleTarget', 'flowYearHoleSlots', 'flowYearOutlineEdges',
+        'flowYearThumbCountOf', 'flowYearThumbTarget', 'flowYearThumbSlots',
+        'waterfallFlowRects',
         'drawCollageBorder', 'puzzleProxyEdgeOf', 'srcPxW', 'srcPxH', 'puzzleProxyOf',
         'sw2', 'sh2', 'prewarmPuzzleProxies', '_pzBlurTmpOf',
         // 桌面专属：自由画板（多照片框自由排版）管线，插件端不做画板
@@ -74,6 +79,24 @@ function report(msg) {
     else console.log('[sync-plugin-presets] ' + msg);
 }
 
+// 预设里的机身素材在桌面写成 assets/devices/<id>.webp；插件端素材由
+// build-plugin-devices.js 生成为 devices/<id>.webp。只改 image 层的 src，其它字段逐字保留。
+function rewriteDeviceAssetRefs(p) {
+    for (const key of ['aiLayers', 'layers']) {
+        const arr = p && p[key];
+        if (!Array.isArray(arr)) continue;
+        for (const l of arr) {
+            if (!l || l.type !== 'image' || typeof l.src !== 'string') continue;
+            const m = /^assets\/devices\/(.+)\.(png|jpe?g|webp)$/i.exec(l.src);
+            if (!m) continue;
+            if (fs.existsSync(path.join(ROOT, 'ps-plugin', 'devices', m[1] + '.webp'))) {
+                l.src = 'devices/' + m[1] + '.webp';
+            }
+        }
+    }
+    return p;
+}
+
 // 预设清单 → 单个 JS 字面量。_fileName 是插件侧回查与记住参数用的稳定键。
 function buildBundle() {
     const names = fs.readdirSync(PRESET_DIR).filter((n) => n.endsWith('.json')).sort();
@@ -81,6 +104,7 @@ function buildBundle() {
         const p = JSON.parse(fs.readFileSync(path.join(PRESET_DIR, n), 'utf8'));
         // 照片墙是桌面/手机专属：插件端没有多图选片，也不渲染 flow 布局。
         if (p && p.puzzle && p.puzzle.layout === 'flow') return null;
+        rewriteDeviceAssetRefs(p);
         p._fileName = n.replace(/\.json$/, '');
         return p;
     }).filter(Boolean);

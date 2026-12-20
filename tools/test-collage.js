@@ -37,7 +37,7 @@ const CHECK=`async()=>{
  A.setPuzzleLayout(6);if(A.flushRender)await A.flushRender();await wait(100);
  out.push(['backGrid',A.template.puzzle.layout,'grid4']);
  out.push(['gridCount',A.puzzleSlotCount('grid4'),4]);
- out.push(['oldGapKept',A.template.puzzle.gap,6]);
+ out.push(['oldGapKept',A.template.puzzle.gap,0]);
  return out;
 }`;
 app.whenReady().then(async()=>{

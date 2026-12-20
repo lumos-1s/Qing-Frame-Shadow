@@ -37,9 +37,9 @@ const matting = require(path.join(ROOT, 'tools', 'matting-core.js'));
 const layouts = require(path.join(ROOT, 'src', 'shared', 'device-layouts.js'));
 
 const BRANDS = {
-    nikon: 'NIKON', sony: 'SONY', canon: 'Canon', ricoh: 'RICOH', panasonic: 'PANASONIC',
-    lumix: 'PANASONIC', leica: 'Leica', fuji: 'FUJIFILM', fujifilm: 'FUJIFILM',
-    dji: 'DJI', hasselblad: 'Hasselblad', sigma: 'SIGMA', olympus: 'OM SYSTEM', om: 'OM SYSTEM'
+    nikon: 'NIKON', sony: 'SONY', canon: 'CANON', ricoh: 'RICOH', panasonic: 'PANASONIC',
+    lumix: 'PANASONIC', leica: 'LEICA', fuji: 'FUJIFILM', fujifilm: 'FUJIFILM',
+    dji: 'DJI', hasselblad: 'HASSELBLAD', sigma: 'SIGMA', olympus: 'OM SYSTEM', om: 'OM SYSTEM'
 };
 const r4 = (v) => Math.round(Number(v) * 10000) / 10000;
 
@@ -62,6 +62,10 @@ function parseArgs(argv) {
     return o;
 }
 
+function normBrand(value) {
+    const s = String(value || '').trim();
+    return BRANDS[s.toLowerCase()] || s;
+}
 function inferBrand(name) {
     const first = String(name).trim().split(/\s+/)[0].toLowerCase();
     return BRANDS[first] || String(name).trim().split(/\s+/)[0].toUpperCase();
@@ -445,7 +449,7 @@ function main() {
     const input = path.resolve(o._[0]);
     if (!fs.existsSync(input)) usage('图片不存在: ' + input);
     const name = o._[1];
-    const brand = o.brand || inferBrand(name);
+    const brand = normBrand(o.brand || inferBrand(name));
     const model = o.model || name.replace(/^\S+\s*/, '') || name;
     const cfg = {
         id: o.id || slug(brand, model),
@@ -463,7 +467,7 @@ function main() {
         const prevFile = path.join(DEV, cfg.id + '.json');
         if (!fs.existsSync(prevFile)) usage('--replace 需要已有条目: ' + cfg.id + '.json 不存在');
         const prev = JSON.parse(fs.readFileSync(prevFile, 'utf8'));
-        cfg.brand = prev.brand || cfg.brand;
+        cfg.brand = normBrand(prev.brand || cfg.brand);
         cfg.model = prev.model || cfg.model;
         // 兜底名「（我的）」不是真标题：去掉后缀再沿用，否则重做后卡片标题一直挂着占位后缀
         const prevTitle = String(prev.templateName || '').replace(/（我的）$/, '').trim();

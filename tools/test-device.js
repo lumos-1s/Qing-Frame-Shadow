@@ -52,56 +52,8 @@ var near = (a, b, tol, label) => {
 };
 var r4 = (v) => Math.round(Number(v) * 10000) / 10000;
 
-// ── PNG 解码：只支持 8-bit RGBA 非隔行（机型素材都是这个格式），用来找 Canon 的 alpha 洞 ──
-function decodePng(file) {
-    const buf = fs.readFileSync(file);
-    if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('not png: ' + file);
-    let off = 8, w = 0, h = 0, bd = 0, ct = 0, interlace = 0;
-    const idat = [];
-    while (off < buf.length) {
-        const len = buf.readUInt32BE(off);
-        const type = buf.toString('ascii', off + 4, off + 8);
-        const data = buf.subarray(off + 8, off + 8 + len);
-        if (type === 'IHDR') {
-            w = data.readUInt32BE(0);
-            h = data.readUInt32BE(4);
-            bd = data[8];
-            ct = data[9];
-            interlace = data[12];
-        } else if (type === 'IDAT') {
-            idat.push(data);
-        } else if (type === 'IEND') break;
-        off += 12 + len;
-    }
-    if (bd !== 8 || ct !== 6 || interlace !== 0) throw new Error('unsupported png layout: ' + file);
-    const raw = zlib.inflateSync(Buffer.concat(idat));
-    const bpp = 4, stride = w * bpp;
-    const out = Buffer.alloc(w * h * bpp);
-    let pos = 0;
-    for (let y = 0; y < h; y++) {
-        const f = raw[pos++];
-        const row = raw.subarray(pos, pos + stride);
-        pos += stride;
-        const cur = out.subarray(y * stride, (y + 1) * stride);
-        const prev = y ? out.subarray((y - 1) * stride, y * stride) : Buffer.alloc(stride);
-        for (let x = 0; x < stride; x++) {
-            const a = x >= bpp ? cur[x - bpp] : 0;
-            const b = prev[x];
-            const c = x >= bpp ? prev[x - bpp] : 0;
-            let v = row[x];
-            if (f === 1) v = (v + a) & 255;
-            else if (f === 2) v = (v + b) & 255;
-            else if (f === 3) v = (v + ((a + b) >> 1)) & 255;
-            else if (f === 4) {
-                const p = a + b - c;
-                const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-                v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
-            }
-            cur[x] = v;
-        }
-    }
-    return { w, h, data: out };
-}
+// ── 图片解码：PNG 纯 JS / WebP 走 ffmpeg，统一解成 8-bit RGBA（见 tools/lib/image-decode.js）──
+const { decodeImage: decodePng } = require('./lib/image-decode.js');
 
 // 透明像素里与画布四边连通的属于外部背景；剩下的透明区域就是机身内部的屏幕洞。
 function pngHoleBox(file) {
@@ -352,7 +304,7 @@ for (const sib of ['panasonic-s1m2e', 'panasonic-s1rm2']) {
     const pi = findLayer(doc, 'photo');
     const ii = findLayer(doc, 'image');
     check(pi >= 0 && ii >= 0, '② ' + sib + ' 有照片槽与机身层');
-    check(String(doc.layers[ii].src || '') === 'assets/devices/panasonic-s1m2.png',
+    check(String(doc.layers[ii].src || '') === 'assets/devices/panasonic-s1m2.webp',
         '② ' + sib + ' 复用 S1M2 机身素材', doc.layers[ii].src);
     const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
     const hole = pngHoleBox(asset);
@@ -963,8 +915,15 @@ try {
     // 空输入健壮性：返回结构完整而不是 undefined 炸裂
     check(JSON.stringify(norm(null, '')) === JSON.stringify({
         id: '', name: '', brand: '', model: '', category: '', color: '', group: '', body: '',
-        aliases: [], custom: false
+        aliases: [], preferNativeOrientation: false, custom: false
     }), '⑪ 空输入返回完整空结构', JSON.stringify(norm(null, '')));
+
+    // ③ preferNativeOrientation：默认 false，只认布尔 true 与字符串 "true"（老 JSON 兼容）
+    check(norm({ templateName: 'RC', preferNativeOrientation: true }, 'rc').preferNativeOrientation === true
+        && norm({ templateName: 'RC', preferNativeOrientation: 'true' }, 'rc').preferNativeOrientation === true
+        && norm({ templateName: 'RC', preferNativeOrientation: 1 }, 'rc').preferNativeOrientation === false
+        && norm({ templateName: 'RC' }, 'rc').preferNativeOrientation === false,
+        '⑪ preferNativeOrientation 默认false且只认true/"true"', JSON.stringify(norm({ templateName: 'RC', preferNativeOrientation: true }, 'rc').preferNativeOrientation));
 
     // UMD：浏览器环境（无 module）也要挂出全局，供渲染层复用
     const sandbox = {};
@@ -999,14 +958,14 @@ try {
     // 新增机型兜底：模型名不在规则里就会掉进「其他」，等于自动归类失效
     check(cat('NIKON Z 30', 'nikon-z30') === 'APS-C',
         '⑫ Z 30 归 APS-C', cat('NIKON Z 30', 'nikon-z30'));
-    check(fs.existsSync(path.join(DEVICES, 'nikon-z30.png')),
+    check(fs.existsSync(path.join(DEVICES, 'nikon-z30.webp')),
         '⑫ Z 30 素材已入库');
     // 松下 L 卡口全画幅：S 系列规则要能认出来，但尾部断言不能误吞 S120 / X-S10
     check(cat('LUMIX S5M2', 'panasonic-s5m2') === '全画幅',
         '⑫ LUMIX S5M2 归全画幅', cat('LUMIX S5M2', 'panasonic-s5m2'));
     check(cat('PANASONIC S120', 'panasonic-s120') !== '全画幅',
         '⑫ S120 不被 S 系列规则误吞', cat('PANASONIC S120', 'panasonic-s120'));
-    check(fs.existsSync(path.join(DEVICES, 'panasonic-s5m2.png')),
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s5m2.webp')),
         '⑫ S5M2 素材已入库');
     // S5M2X / S5IIX 带后缀：规则要认得出，又不能把 S5M2 的匹配吞掉
     check(cat('LUMIX S5M2X', 'panasonic-s5m2x') === '全画幅',
@@ -1015,12 +974,12 @@ try {
         '⑫ DC-S5M2X 归全画幅', cat('PANASONIC DC-S5M2X', 'panasonic-s5m2x'));
     check(cat('LUMIX S5IIX', 'panasonic-s5iix') === '全画幅',
         '⑫ LUMIX S5IIX 归全画幅', cat('LUMIX S5IIX', 'panasonic-s5iix'));
-    check(fs.existsSync(path.join(DEVICES, 'panasonic-s5m2x.png')),
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s5m2x.webp')),
         '⑫ S5M2X 素材已入库');
     // S1M2（也写作 S1 II / S12）：S1 + M2 后缀同样落全画幅
     check(cat('LUMIX S1M2', 'panasonic-s1m2') === '全画幅',
         '⑫ LUMIX S1M2 归全画幅', cat('LUMIX S1M2', 'panasonic-s1m2'));
-    check(fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.png')),
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.webp')),
         '⑫ S1M2 素材已入库');
     // S1M2 的同壳兄弟：S1M2E（DC-S1M2E / S1 II E）与 S1R II（DC-S1RM2 / S1R2）
     check(cat('LUMIX S1M2E', 'panasonic-s1m2e') === '全画幅' && cat('PANASONIC DC-S1M2ES', 'panasonic-s1m2e') === '全画幅',
@@ -1044,7 +1003,7 @@ try {
     check(cat('SONY RX10 IV', 'rx10m4') === '卡片' && cat('SONY RX1R II', 'rx1r2') === '全画幅' && cat('DSC-RX1RM2', 'rx1rm2') === '全画幅',
         '⑫ RX10 归卡片、RX1 归全画幅（差一个字符不能串）',
         [cat('SONY RX10 IV', 'rx10m4'), cat('SONY RX1R II', 'rx1r2'), cat('DSC-RX1RM2', 'rx1rm2')].join(' / '));
-    check(fs.existsSync(path.join(DEVICES, 'sony-rx100m7.png')),
+    check(fs.existsSync(path.join(DEVICES, 'sony-rx100m7.webp')),
         '⑫ RX100M7 素材已入库');
     check(cat('FUJIFILM GFX100 II', 'gfx100ii') === '中画幅',
         '⑫ GFX 归中画幅', cat('FUJIFILM GFX100 II', 'gfx100ii'));
@@ -1126,6 +1085,11 @@ try {
     ];
     const hit = (make, model) => schema.matchDeviceByExif(lib, { make, model });
     const id = (make, model) => { const h = hit(make, model); return h ? h.id : ''; };
+
+    // 品牌写法归一：Canon/CANON/佳能 必须收敛成同一个 chip，不能把佳能拆成两颗。
+    const mixedBrand = schema.normalizeDevice({ templateName: 'Canon EOS R5', brand: 'Canon', model: 'EOS R5' }, 'canon-eos-r5').brand;
+    check(mixedBrand === 'CANON', '⑭ 品牌大小写归一（Canon → CANON）', mixedBrand);
+    check(schema.canonicalBrand('佳能') === 'CANON', '⑭ 品牌中文名归一（佳能 → CANON）', schema.canonicalBrand('佳能'));
 
     check(id('SONY', 'ILCE-6400') === 'sony-a6400', '⑭ 索尼别名 ILCE-6400 → A6400', id('SONY', 'ILCE-6400'));
     check(id('Canon', 'Canon EOS R50') === 'canon-eos-r50', '⑭ 大小写/空格差异不影响命中');
@@ -1323,7 +1287,7 @@ try {
             const im = (t.layers || []).filter((l) => l && l.type === 'image')[0] || {};
             return String(im.src || '');
         });
-        check(srcs.every((s) => s === 'assets/devices/nikon-d7000.png'),
+        check(srcs.every((s) => s === 'assets/devices/nikon-d7000.webp'),
             '⑮ 三台共用同一份机身素材', srcs.join(' | '));
         // 屏幕槽必须逐字相同：槽和洞不同源，换型号就会露出黑边
         const slots = docs.map((t) => {
@@ -1362,7 +1326,7 @@ try {
         schema.inferCategory('NIKON D850'));
 
     // 素材：共享底图必须存在，而且屏幕是挖空的（否则换照片也看不到）
-    const bodyPng = path.join(ROOT, 'src', 'renderer', 'assets', 'devices', 'nikon-d7000.png');
+    const bodyPng = path.join(ROOT, 'src', 'renderer', 'assets', 'devices', 'nikon-d7000.webp');
     check(fs.existsSync(bodyPng), '⑮ 共享机身素材已落盘');
     if (fs.existsSync(bodyPng)) {
         const hole = pngHoleBox(bodyPng);
@@ -1402,7 +1366,7 @@ try {
             const im = (t.layers || []).filter((l) => l && l.type === 'image')[0] || {};
             return String(im.src || '');
         });
-        check(srcs.every((s) => s === 'assets/devices/panasonic-s1m2.png'),
+        check(srcs.every((s) => s === 'assets/devices/panasonic-s1m2.webp'),
             '⑮ 三台共用同一份机身素材', srcs.join(' | '));
         const slots = docs.map((t) => {
             const p = (t.layers || []).filter((l) => l && l.type === 'photo')[0] || {};
@@ -1446,13 +1410,13 @@ try {
             '⑮ S120 / X-S10 仍不被误吞');
     }
     // 共享底图与原件还在（删除/体检按引用计数保护，不能因新增两台而丢）
-    check(fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.png'))
-        && fs.existsSync(path.join(DEVICES, 'panasonic-s1m2-src.png')),
+    check(fs.existsSync(path.join(DEVICES, 'panasonic-s1m2.webp'))
+        && fs.existsSync(path.join(DEVICES, 'panasonic-s1m2-src.webp')),
         '⑮ 共享底图与原件都在盘上');
     // 删一台同壳机不能把共享底图一起带走（device-files 的引用计数）
     const df = require(path.join(ROOT, 'src', 'main', 'device-files.js'));
     const plan = df.planDeviceDelete(DEVICES, 'panasonic-s1m2e');
-    check(plan.doomed.length === 0 && plan.kept.some((x) => x.base === 'panasonic-s1m2.png'
+    check(plan.doomed.length === 0 && plan.kept.some((x) => x.base === 'panasonic-s1m2.webp'
         && x.left.indexOf('panasonic-s1m2') >= 0 && x.left.indexOf('panasonic-s1rm2') >= 0),
         '⑮ 删 S1M2E 时共享底图保留给另外两台', JSON.stringify(plan.kept));
 }
@@ -1567,17 +1531,21 @@ try {
         const ii = findLayer(doc, 'image');
         if (ii < 0 || !doc.layers[ii].src) continue;
         const asset = path.join(ROOT, 'src/renderer', doc.layers[ii].src);
-        if (!/\.png$/i.test(asset) || !fs.existsSync(asset)) continue;
+        if (!/\.(png|webp)$/i.test(asset) || !fs.existsSync(asset)) continue;
         const a = decodePng(asset);
         const detected = pngHoleBox(asset);
         const hasHole = detected.bw > 0 && detected.bh > 0;
         if (hasHole) withHole++;
         // 同机身组（D7000/D7100/D7200）共用一张底图，原件也按底图命名，不按型号
-        const base = path.basename(asset, '.png');
-        const srcFile = path.join(DEVICES, base + '-src.png');
-        if (!fs.existsSync(srcFile)) {
+        const base = path.basename(asset).replace(/\.(png|webp)$/i, '');
+        let srcFile = '';
+        for (const ext of ['.png', '.webp']) {
+            const cand = path.join(DEVICES, base + '-src' + ext);
+            if (fs.existsSync(cand)) { srcFile = cand; break; }
+        }
+        if (!srcFile) {
             // 早期模板（fuji-xe4 / a6400 / a7s2）本来就没挖洞，素材自己就是原件
-            check(!hasHole, `⑰ ${id} 挖过洞就必须留原件`, hasHole ? '缺 ' + base + '-src.png' : '');
+            check(!hasHole, `⑰ ${id} 挖过洞就必须留原件`, hasHole ? '缺 ' + base + '-src.png/.webp' : '');
             continue;
         }
         withSrc++;
@@ -1617,10 +1585,10 @@ try {
     check(withHole > 0 && withSrc >= withHole, '⑰ 挖过洞的机型都配了原件', `洞 ${withHole} / 有原件 ${withSrc}`);
 
     // 链路：列表把地址发出去 → 重框优先载原件 → 保存把原件写回
-    check(mainSrc.indexOf("id + '-src.png'") >= 0, '⑰ 列表接口会带上原件地址');
+    check(mainSrc.indexOf("'-src.webp'") >= 0 && mainSrc.indexOf("'-src.png'") >= 0, '⑰ 列表接口会带上原件地址（兼容 webp/png）');
     check(/source,\s*\n\s*template/.test(mainSrc) || mainSrc.indexOf('            source,') >= 0,
         '⑰ list-devices 把原件地址发给渲染层');
-    check(mainSrc.indexOf("p.src") >= 0 && mainSrc.indexOf("'-src.png'") >= 0, '⑰ 保存机型会把原件落盘');
+    check(mainSrc.indexOf("p.src") >= 0 && mainSrc.indexOf("id + '-src.png'") >= 0, '⑰ 保存机型会把原件落盘');
     check(panelSrc.indexOf('img.src = src ||') >= 0, '⑰ 重框优先载入原件，取不到才退回素材');
     check(panelSrc.indexOf('src: srcCv.toDataURL') >= 0, '⑰ 每次保存都附一份没挖洞的原件');
     check(build.indexOf('_deviceSlotHollow(') >= 0, '⑰ 只有槽位真的挖空了才补洞');
@@ -1654,7 +1622,7 @@ try {
 
     check(panel.indexOf('_forgetDeviceBitmap(') >= 0, '⑱ 保存机型后清素材位图');
     check(panel.indexOf('this._forgetDeviceBitmap(res.id)') >= 0, '⑱ 清缓存发生在重新套用之前');
-    check(panel.indexOf("id + '.png'") >= 0 && panel.indexOf("'-stack.png'") >= 0,
+    check(panel.indexOf("id + '.webp'") >= 0 && panel.indexOf("'-stack' + ext") >= 0,
         '⑱ 清的是这台机器的素材（含上下拼变体）');
 
     check(/const isDeviceCard = !!\(template\.device/.test(engSrc), '⑱ 渲染时能认出机型卡');
@@ -1699,7 +1667,7 @@ try {
             const im = (t.layers || []).filter((l) => l && l.type === 'image')[0] || {};
             return String(im.src || '');
         });
-        check(srcs.every((s) => s === 'assets/devices/sony-a6400-2.png'),
+        check(srcs.every((s) => s === 'assets/devices/sony-a6400-2.webp'),
             '⑲ 三台共用同一张背面素材', srcs.join(' | '));
         const slots = docs.map((t) => {
             const p = (t.layers || []).filter((l) => l && l.type === 'photo')[0] || {};
@@ -1732,11 +1700,11 @@ try {
                 '⑲ ' + md + ' 不误命中（背面结构不同，未入库）');
         }
     }
-    check(fs.existsSync(path.join(DEVICES, 'sony-a6400-2.png'))
-        && fs.existsSync(path.join(DEVICES, 'sony-a6400-2-src.png')), '⑲ 共享底图与原件都在盘上');
+    check(fs.existsSync(path.join(DEVICES, 'sony-a6400-2.webp'))
+        && fs.existsSync(path.join(DEVICES, 'sony-a6400-2-src.webp')), '⑲ 共享底图与原件都在盘上');
     const df2 = require(path.join(ROOT, 'src', 'main', 'device-files.js'));
     const plan2 = df2.planDeviceDelete(DEVICES, 'sony-a6300');
-    check(plan2.doomed.length === 0 && plan2.kept.some((x) => x.base === 'sony-a6400-2.png'
+    check(plan2.doomed.length === 0 && plan2.kept.some((x) => x.base === 'sony-a6400-2.webp'
         && x.left.indexOf('sony-a6400-2') >= 0 && x.left.indexOf('sony-a6500') >= 0),
         '⑲ 删 A6300 时共享底图保留给另外两台', JSON.stringify(plan2.kept));
 }
@@ -1762,7 +1730,7 @@ try {
         const imgs = docs.map((t) => (t.layers || []).filter((l) => l && l.type === 'image')[0] || {});
         const phs = docs.map((t) => (t.layers || []).filter((l) => l && l.type === 'photo')[0] || {});
 
-        check(imgs[0].src === 'assets/devices/sony-a6000.png' && imgs[1].src === 'assets/devices/sony-a6000-silver.png',
+        check(imgs[0].src === 'assets/devices/sony-a6000.webp' && imgs[1].src === 'assets/devices/sony-a6000-silver.webp',
             '⑳ 一黑一银各用自己的底图，不共用', imgs.map((i) => i.src).join(' | '));
         check(infos.every((d, i) => d.body === ids[i] && d.group === 'sony-a6000'),
             '⑳ 归同一机身组、但各有独立 body（不折叠成一台）', infos.map((d) => d.group + '/' + d.body).join(','));
@@ -1771,8 +1739,8 @@ try {
         check(infos.every((d) => d.category === 'APS-C'), '⑳ 都归 APS-C', infos.map((d) => d.category).join(','));
 
         for (let i = 0; i < ids.length; i++) {
-            const pngFile = path.join(DEVICES, ids[i] + '.png');
-            check(fs.existsSync(pngFile) && fs.existsSync(path.join(DEVICES, ids[i] + '-src.png')),
+            const pngFile = path.join(DEVICES, ids[i] + '.webp');
+            check(fs.existsSync(pngFile) && fs.existsSync(path.join(DEVICES, ids[i] + '-src.webp')),
                 '⑳ ' + ids[i] + ' 底图与原件都在盘上');
             const png = decodePng(pngFile);
             // 素材要撑得住 2400 宽导出（image 层占 0.8 → 1920px），否则上机必糊
@@ -1826,7 +1794,7 @@ try {
             const phImg = (phDoc.layers || []).filter((l) => l && l.type === 'image')[0] || {};
             const phSlot = (phDoc.layers || []).filter((l) => l && l.type === 'photo')[0] || {};
             const phTitle = (phDoc.layers || []).filter((l) => l && l.type === 'text').map((l) => String(l.text || '')).join(' ');
-            check(phImg.src === 'assets/devices/sony-a6000.png' && imgs[0] && phImg.src === imgs[0].src,
+            check(phImg.src === 'assets/devices/sony-a6000.webp' && imgs[0] && phImg.src === imgs[0].src,
                 '⑳ A6100 占位共用 A6000 黑色底图', String(phImg.src));
             check(JSON.stringify([phImg.x, phImg.y, phImg.w, phImg.h]) === JSON.stringify([imgs[0].x, imgs[0].y, imgs[0].w, imgs[0].h])
                 && ['x', 'y', 'w', 'h'].every((k) => phSlot[k] === phs[0][k]),
@@ -1848,11 +1816,11 @@ try {
                 const got = schema.matchDeviceByExif(all3, { make: 'SONY', model: md });
                 check(got && ids.indexOf(got.id) >= 0 && !got.ambiguous, '⑳ 三台同在时 EXIF ' + md + ' 仍落 A6000 组内不歧义', JSON.stringify(got));
             }
-            // 删 A6100 占位时不能把共用的 sony-a6000.png 带走
+            // 删 A6100 占位时不能把共用的 sony-a6000.webp 带走
             const df = require('../src/main/device-files.js');
             const plan = df.planDeviceDelete(DEVICES, 'sony-a6100');
-            const keptBase = plan.kept.some((x) => x.base === 'sony-a6000.png' && x.left.indexOf('sony-a6000') >= 0);
-            check(keptBase && plan.doomed.length === 0, '⑳ 删 A6100 占位时保留共用的 sony-a6000.png', JSON.stringify(plan.kept));
+            const keptBase = plan.kept.some((x) => x.base === 'sony-a6000.webp' && x.left.indexOf('sony-a6000') >= 0);
+            check(keptBase && plan.doomed.length === 0, '⑳ 删 A6100 占位时保留共用的 sony-a6000.webp', JSON.stringify(plan.kept));
         }
     }
 }
@@ -1956,6 +1924,15 @@ try {
     check(/\.device-exif-rec\s*\{[^}]*flex:\s*0 0 auto/.test(css) && /@container sidebar \(max-width: 250px\)/.test(css)
         && html.indexOf('<span>自动套用</span>') >= 0,
         '㉒ EXIF 推荐卡不被压缩裁切，窄侧栏下工具行文案完整不截断');
+}
+
+// ── ㉓ 机型素材统一 WebP（q95；缩略图 -thumb.png 保留 PNG）──
+// 避免以后新入库 PNG 忘转，让安装包悄悄涨回去；新素材用 npm run devices:webp 转换。
+{
+    const stray = fs.readdirSync(DEVICES).filter((f) => /\.png$/i.test(f) && !/-thumb\.png$/i.test(f));
+    check(stray.length === 0, '㉓ 机型素材均已转 WebP（-thumb.png 除外）', stray.slice(0, 6).join(', '));
+    const webps = fs.readdirSync(DEVICES).filter((f) => /\.webp$/i.test(f));
+    check(webps.length >= 2, '㉓ WebP 素材在库', String(webps.length));
 }
 
 console.log('─'.repeat(72));

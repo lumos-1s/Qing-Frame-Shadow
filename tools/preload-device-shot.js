@@ -7,7 +7,7 @@ const THUMB = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
 
 const device = (id, brand, model, extra) => Object.assign({
     id, brand, model, name: brand + ' ' + model,
-    asset: 'assets/devices/' + id + '.png',
+    asset: 'assets/devices/' + id + '.webp',
     thumb: THUMB,
     custom: false
 }, extra || {});

@@ -24,10 +24,11 @@ const near = (a, b, tol, label) => {
 };
 const r4 = (v) => Math.round(Number(v) * 10000) / 10000;
 
-function pngSize(p) {
+const { imageSize } = require(path.join(ROOT, 'src', 'main', 'image-size.js'));
+function imageDim(p) {
     try {
-        const b = fs.readFileSync(p);
-        return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+        const d = imageSize(p);
+        return d && d.width > 0 && d.height > 0 ? { w: d.width, h: d.height } : null;
     } catch (_) { return null; }
 }
 
@@ -41,7 +42,7 @@ for (const f of fs.readdirSync(DEVICES).filter((n) => /\.json$/i.test(n))) {
     if (!Array.isArray(t.layers) || !t.layers.some((l) => l && l.type === 'photo')) continue;
     const img = t.layers.find((l) => l && l.type === 'image');
     const asset = img && img.src ? path.basename(img.src) : '';
-    const size = asset ? pngSize(path.join(DEVICES, asset)) : null;
+    const size = asset ? imageDim(path.join(DEVICES, asset)) : null;
     devices.push({ id, template: t, size, name: id, brand: '', model: '' });
 }
 check(devices.length >= 5, '库里有多台可编译的经典机型', String(devices.length));
@@ -770,8 +771,9 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
                 '⑲ 完整显示的背景先铺同图延展再叠整图');
             const cvCover = makeCtx();
             A.drawPhoto(cvCover, { naturalWidth: 3000, naturalHeight: 2000 }, 1000, 1500, A.photoSlot(autoSlot));
-            check(cvCover.calls.filter((c) => c[0] === 'drawImage').length === 1,
-                '⑲ 裁切铺满的背景只画一层');
+            // fit:auto 横图进竖槽：现在由 autoPhotoBox 撑宽并完整显示，先垫同图虚化底再叠主图 → 2 层
+            check(cvCover.calls.filter((c) => c[0] === 'drawImage').length === 2,
+                '⑲ 横图进竖槽的 auto 背景：先垫底再叠完整主图（2 层）');
 
             // ⑳ 上下拼：上半背景与下半前景同一张照片、同一几何、都铺满不留白
             const basis = L.STACK_BASIS;
@@ -852,6 +854,26 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
     // 异形机传宽安全区时不被误收
     const od = L.classicBodyFrame(1212 / 1267, { width: 0.4, centerY: 0.5, topLimit: 0.09, bottomLimit: 0.89 });
     near(od.w, 0.4, 1e-4, '⑰ 异形机宽安全区下占宽不动');
+}
+
+// ⑲ 三处编译点的屏幕洞用 smart + lcd：竖图/旋转图完整显示且不裁（用户截图「竖图被裁成一条」）
+{
+    const d = devices.find((x) => x.template && x.size);
+    if (d) {
+        const variants = [
+            ['上下拼', L.buildStackTemplate(d.template, d.size, d)],
+            ['上下拼旁注', L.buildStackAsideTemplate(d.template, d.size, d)],
+            ['左右拼', L.buildSideTemplate(d.template, d.size, d)]
+        ];
+        for (const [name, t] of variants) {
+            // 屏幕洞 = 非 bg 的 photo 层（右栏前景在 side 里是 contain，取 fit=smart 的那个）
+            const screen = (t && Array.isArray(t.layers) ? t.layers : [])
+                .find((l) => l && l.type === 'photo' && l.fit === 'smart');
+            check(!!screen && screen.fit === 'smart' && screen.lcd === true,
+                `⑲ ${name} 屏幕洞 fit=smart 且带 lcd 黑底标记`,
+                screen ? `fit=${screen.fit} lcd=${screen.lcd}` : '未找到 smart 屏幕洞');
+        }
+    }
 }
 
 console.log('\n' + (fails.length ? `FAILED ${fails.length} 项` : '全部通过'));

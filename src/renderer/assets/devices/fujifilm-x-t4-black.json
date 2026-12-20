@@ -1,0 +1,105 @@
+{
+ "templateName": "FUJIFILM X-T4 黑",
+ "templateTag": "机型",
+ "canvasRatio": "2:3",
+ "color": "black",
+ "group": "fujifilm-x-t4-black",
+ "body": "fujifilm-x-t4-black",
+ "aliases": [
+  "X-T4 黑",
+  "X-T4黑",
+  "FUJIFILM X-T4 黑",
+  "FUJIFILM X-T4黑"
+ ],
+ "layers": [
+  {
+   "type": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "fill": "#F7F4EC"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.2,
+   "text": "FUJIFILM X-T4 黑",
+   "size": 0.019,
+   "color": "#202523",
+   "align": "center",
+   "weight": 600,
+   "letterSpacing": 0.2,
+   "maxW": 0.88,
+   "maxLines": 1
+  },
+  {
+   "type": "line",
+   "x1": 0.22,
+   "y1": 0.228,
+   "x2": 0.78,
+   "y2": 0.228,
+   "color": "#D6D0C2",
+   "width": 1
+  },
+  {
+   "type": "photo",
+   "x": 0.2146,
+   "y": 0.4703,
+   "w": 0.3675,
+   "h": 0.1603,
+   "radius": 0.002,
+   "fit": "cover"
+  },
+  {
+   "type": "rect",
+   "x": 0.2146,
+   "y": 0.4703,
+   "w": 0.3675,
+   "h": 0.1603,
+   "radius": 0.002,
+   "fill": "#000000",
+   "fillOpacity": 0.06
+  },
+  {
+   "type": "image",
+   "src": "assets/devices/fujifilm-x-t4-black.webp",
+   "x": 0.1,
+   "y": 0.3213,
+   "w": 0.8,
+   "h": 0.3454
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.783,
+   "text": "f/4 · 1/160 s · ISO 200",
+   "size": 0.015,
+   "color": "#4A524C",
+   "align": "center",
+   "weight": 500,
+   "letterSpacing": 0.02,
+   "maxW": 0.8,
+   "maxLines": 1,
+   "bind": "exif.spec"
+  },
+  {
+   "type": "text",
+   "x": 0.5,
+   "y": 0.811,
+   "text": "2026.12 · 杭州",
+   "size": 0.011,
+   "color": "#8C9289",
+   "align": "center",
+   "weight": 400,
+   "letterSpacing": 0.02,
+   "maxW": 0.6,
+   "maxLines": 1,
+   "bind": "exif.date",
+   "place": "杭州"
+  }
+ ],
+ "brand": "FUJIFILM",
+ "model": "X-T4 黑",
+ "category": "APS-C"
+}

@@ -22,6 +22,7 @@ const check = (ok, label, extra) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const schema = require(path.join(ROOT, 'src', 'shared', 'device-schema.js'));
+const { imageSize } = require(path.join(ROOT, 'src', 'main', 'image-size.js'));
 const L = require(path.join(ROOT, 'src', 'shared', 'device-layouts.js'));
 
 function loadDevices() {
@@ -33,11 +34,12 @@ function loadDevices() {
         if (String(tpl.variant || '').toLowerCase() === 'stack') continue;
         const d = schema.normalizeDevice(tpl, id, {});
         const imgLayer = tpl.layers.find((l) => l.type === 'image');
-        const p = imgLayer ? path.join(ROOT, 'src', 'renderer', imgLayer.src) : path.join(DEV, id + '.png');
+        const p = imgLayer ? path.join(ROOT, 'src', 'renderer', imgLayer.src) : path.join(DEV, id + '.webp');
         if (!fs.existsSync(p)) continue;
-        const b = fs.readFileSync(p);
-        const size = { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
-        builtin.push(Object.assign({}, d, { template: tpl, thumb: 'assets/devices/' + id + '.png', size }));
+        const dim = imageSize(p);
+        if (!dim) continue;
+        const size = { w: dim.width, h: dim.height };
+        builtin.push(Object.assign({}, d, { template: tpl, thumb: 'assets/devices/' + id + '.webp', size }));
     }
     L.attachLayouts(builtin, []);
     return { builtin, user: [], hiddenCount: 0 };

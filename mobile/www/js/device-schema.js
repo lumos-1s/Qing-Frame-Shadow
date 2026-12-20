@@ -140,6 +140,21 @@
         return '';
     }
 
+    // 品牌别名统一成词表里的规范写法：Canon / CANON / 佳能 → CANON，避免机型库里同一品牌
+    // 因大小写不同被拆成两颗筛选 chip。不在词表里的品牌（如 GoPro）原样保留。
+    function canonicalBrand(value) {
+        const s = str(value);
+        if (!s) return '';
+        const up = s.toUpperCase();
+        for (const entry of BRANDS) {
+            if (entry.brand.toUpperCase() === up) return entry.brand;
+            for (const w of entry.words) {
+                if (String(w).toUpperCase() === up) return entry.brand;
+            }
+        }
+        return s;
+    }
+
     // 返回 { brand, model }。认不出品牌时 brand 为空串，型号保留清理后的名字。
     function inferDeviceMeta(name, id) {
         const raw = cleanName(name, id);
@@ -227,7 +242,7 @@
         return {
             id: key,
             name,
-            brand: str(t.brand) || meta.brand,
+            brand: canonicalBrand(str(t.brand) || meta.brand),
             model: declaredModel && declaredModel !== FALLBACK_NAME ? declaredModel : meta.model,
             category: str(t.category) || inferCategory(name, key),
             color: str(t.color),
@@ -237,6 +252,9 @@
             // 缺省等于 id，表示「这台外观独一无二」。
             body: str(t.body) || key,
             aliases: normalizeAliases(t.aliases),
+            // 天生该竖着的机型（遥控器 / 手机 / Osmo Pocket 等）：不随照片横竖转向。
+            // 默认 false——绝大多数相机保持"竖图机身竖、横图机身横"的现有行为。
+            preferNativeOrientation: t.preferNativeOrientation === true || /^true$/i.test(str(t.preferNativeOrientation)),
             custom: !!(opts && opts.custom)
         };
     }
@@ -348,11 +366,33 @@
         return n;
     }
 
+    // ── 机型卡「背景亮度」滑块 ──
+    // 只作用于 role:'bg' 的虚化底片（含经典版整张虚化底），不影响屏幕里的主照片。
+    // 0-200%：100 = 原样（默认），0 = 全黑，200 = 两倍亮。缺省字段保持 100，旧工程不变。
+    const DEVICE_BG_BRIGHT_DEFAULT = 100;
+    function deviceBgBrightClamp(v) {
+        const n = Number(v);
+        if (v == null || v === '' || !isFinite(n)) return DEVICE_BG_BRIGHT_DEFAULT;
+        return Math.max(0, Math.min(200, n));
+    }
+    function deviceBgBrightOf(t) {
+        return deviceBgBrightClamp(t && t.deviceBgBright);
+    }
+    function deviceBgBrightScale(t) { return deviceBgBrightOf(t) / 100; }
+    function setDeviceBgBright(t, v) {
+        if (!t || typeof t !== 'object') return DEVICE_BG_BRIGHT_DEFAULT;
+        const n = deviceBgBrightClamp(v);
+        if (v == null || v === '' || !isFinite(Number(v))) delete t.deviceBgBright;
+        else t.deviceBgBright = n;
+        return n;
+    }
+
     return {
-        inferDeviceMeta, cleanName, findBrand, guessBrand, tidyModel,
+        inferDeviceMeta, cleanName, findBrand, guessBrand, canonicalBrand, tidyModel,
         inferCategory, normalizeAliases, normalizeDevice, mergeDeviceMeta,
         matchDeviceByExif, BRANDS, MODEL_HINTS, CATEGORIES, CATEGORY_HINTS, FALLBACK_NAME,
-        DEVICE_BG_BLUR_DEFAULT, DEVICE_BG_BLUR_VERSION,
-        migrateDeviceBgBlur, deviceBgBlurOf, deviceBgBlurScale, setDeviceBgBlur
+        DEVICE_BG_BLUR_DEFAULT, DEVICE_BG_BLUR_VERSION, DEVICE_BG_BRIGHT_DEFAULT,
+        migrateDeviceBgBlur, deviceBgBlurOf, deviceBgBlurScale, setDeviceBgBlur,
+        deviceBgBrightOf, deviceBgBrightScale, setDeviceBgBright
     };
 });

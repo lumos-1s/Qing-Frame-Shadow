@@ -164,7 +164,7 @@ window.App = Object.assign(window.App || {}, {
     // 拼图风格：只改间距/圆角/底色/比例，不动每格照片、平移缩放和字幕。
     puzzleStyles() {
         return [
-            ['clean', '极简白', { gap: 6, cornerRadius: 0, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff' }],
+            ['clean', '极简白', { gap: 0, cornerRadius: 0, bgMode: 0, canvasRatio: 'auto', borderColor: 'ffffff' }],
             ['ink', '细黑边', { gap: 12, cornerRadius: 0, bgMode: 0, canvasRatio: 'auto', borderColor: '16181a' }],
             ['blur', '模糊底', { gap: 8, cornerRadius: 3, bgMode: 1, canvasRatio: 'auto', borderColor: 'ffffff' }],
             ['mag', '圆角杂志', { gap: 16, cornerRadius: 7, bgMode: 0, canvasRatio: '4:3', borderColor: 'f2efe8' }],
@@ -201,6 +201,50 @@ window.App = Object.assign(window.App || {}, {
         this.setStatus(`已应用拼图风格「${hit[1]}」`);
     },
 
+    // 常用底色色板：白 / 米纸 / 浅灰 / 中灰 / 深灰 / 黑。点一下直接换底色（= 格子分隔线色）
+    PZ_BG_SWATCHES: ['#FFFFFF', '#F7F4EC', '#E5E7EB', '#9CA3AF', '#33383B', '#000000'],
+
+    buildPuzzleBgSwatches() {
+        const box = this.$ && this.$('puzzleBgSwatches');
+        if (!box) return;
+        box.textContent = '';
+        (this.PZ_BG_SWATCHES || []).forEach((hex) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'canvas-swatch';
+            b.dataset.pzBg = hex;
+            b.style.background = hex;
+            b.title = hex;
+            b.setAttribute('aria-label', '底色 ' + hex);
+            b.addEventListener('click', () => this.setPuzzleBorderColor(hex));
+            box.appendChild(b);
+        });
+        this._syncPuzzleBgSwatches();
+    },
+
+    _syncPuzzleBgSwatches() {
+        const pk = this.template && this.template.puzzle;
+        const hex = '#' + String((pk && pk.borderColor) || 'ffffff').replace('#', '').toUpperCase();
+        if (this.$ && this.$('lblPuzzleBorderHex')) this.$('lblPuzzleBorderHex').textContent = hex;
+        const box = this.$ && this.$('puzzleBgSwatches');
+        if (!box) return;
+        Array.prototype.forEach.call(box.children, (b) => {
+            b.classList.toggle('on', String(b.dataset.pzBg || '').toUpperCase() === hex);
+        });
+    },
+
+    setPuzzleBorderColor(hex) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk) return;
+        this.onSettingCommit();
+        pk.borderColor = String(hex || '#ffffff').replace('#', '').toLowerCase();
+        if (this.$ && this.$('cpPuzzleBorder')) this.$('cpPuzzleBorder').value = '#' + pk.borderColor;
+        this._syncPuzzleBgSwatches();
+        this.refreshPuzzleStyleHighlight();
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+    },
+
     // 画布左上角「退出拼图」：只在拼图页签且拼图真的启用时出现
     updatePuzzleExitEntry() {
         const btn = this.$('btnPuzzleExit');
@@ -223,7 +267,7 @@ window.App = Object.assign(window.App || {}, {
         const i = this._activePuzzleSlot;
         const show = !!(onPuzzleTab && pk && i != null && i >= 0 && i < this.puzzleSlotCount(pk.layout || 'single'));
         bar.hidden = !show;
-        if (!show) return;
+        if (!show) { bar.classList.remove('is-stuck'); return; }
         const sc = pk.slots[i] || {};
         const hasImg = sc.imageIndex != null || sc.imagePath != null;
         const nm = this.slotImageName ? this.slotImageName(i) : null;
@@ -237,6 +281,20 @@ window.App = Object.assign(window.App || {}, {
             const el = this.$(id);
             if (el) el.disabled = !hasImg;
         });
+        // 吸顶工具条：滚出原位后加一点阴影，提示它浮在内容上方（滚动监听只绑一次）
+        const scroller = bar.closest ? bar.closest('.insp-body') : null;
+        if (scroller && !this._slotBarScrollBound) {
+            this._slotBarScrollBound = true;
+            scroller.addEventListener('scroll', () => {
+                const b = this.$ && this.$('puzzleSlotBar');
+                if (!b) return;
+                if (b.hidden) { b.classList.remove('is-stuck'); return; }
+                const sr = scroller.getBoundingClientRect();
+                const br = b.getBoundingClientRect();
+                const padTop = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
+                b.classList.toggle('is-stuck', br.top <= sr.top + padTop + 2);
+            }, { passive: true });
+        }
     },
 
     // 照片索引 → 已放入的格子号（1 起）。胶片条角标和左侧照片库共用。
@@ -449,7 +507,8 @@ window.App = Object.assign(window.App || {}, {
         this.puzzleLayouts().forEach(([val, label]) => {
             const b = document.createElement('button');
             b.type = 'button';
-            b.className = 'mini-btn pz-layout-btn';
+            // 照片墙 / 拼贴墙是多图版式：在 4 列网格里各占 2 列、单独收在最后一行
+            b.className = 'mini-btn pz-layout-btn' + ((val === 'flow' || val === 'collage') ? ' pz-layout-wide' : '');
             b.dataset.val = val;
             b.title = label;
             b.setAttribute('aria-label', `拼图布局：${label}`);
@@ -653,8 +712,19 @@ window.App = Object.assign(window.App || {}, {
     defaultFlowYear() {
         return {
             text: String(new Date().getFullYear()), auto: 1, width: 0.9,
-            from: '#ff7898', to: '#ffc94f', pos: 'middle', opacity: 100, outline: 0
+            from: '#ff7898', to: '#ffc94f', pos: 'middle', opacity: 100, outline: 0,
+            // 年份样式：fill 实心渐变 / outline 只描边 / photo 镂空·照片大图 / thumb 镂空·照片小图 / clear 镂空·透明
+            style: 'fill', stroke: 0.16, holeCount: 8, thumbCount: 36, holeEdge: 2
         };
+    },
+
+    // 与引擎 flowYearStyleOf 同口径（旧模板没有 style 时按 outline 回落）
+    flowYearStyleOf(year) {
+        const y = year || {};
+        if (Number(y.enabled) === 0) return 'fill';
+        const s = String(y.style || '').toLowerCase();
+        if (s === 'fill' || s === 'outline' || s === 'photo' || s === 'thumb' || s === 'clear') return s;
+        return Number(y.outline) === 1 ? 'outline' : 'fill';
     },
 
     flowMinPhotosOf(pk) {
@@ -774,7 +844,90 @@ window.App = Object.assign(window.App || {}, {
         const pk = this.tplPuzzle && this.tplPuzzle();
         if (!pk || pk.layout !== 'flow') return;
         if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        // 旧接口（只描边开关）映射到新样式：勾选=只描边，取消=回实心渐变
         pk.flowYear.outline = on ? 1 : 0;
+        pk.flowYear.style = on ? 'outline' : 'fill';
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    // 年份样式：fill 实心渐变 / outline 只描边 / photo 镂空·照片大图 / thumb 镂空·照片小图 / clear 镂空·透明。
+    // 切到镂空时顺手把笔画加粗到 0.24（洞更大）；切回实心/描边时把自动加粗的收回 0.16。
+    setWallStyle(style) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const y = pk.flowYear;
+        const prev = this.flowYearStyleOf(y);
+        const s = ['fill', 'outline', 'photo', 'thumb', 'clear'].indexOf(style) >= 0 ? style : 'fill';
+        y.style = s;
+        y.outline = s === 'outline' ? 1 : 0;
+        const curStroke = Number(y.stroke);
+        const cut = (v) => v === 'photo' || v === 'thumb' || v === 'clear';
+        if (!isFinite(curStroke) || curStroke < 0.10 || curStroke > 0.34) {
+            y.stroke = cut(s) ? 0.24 : 0.16;
+        } else if (cut(s) && (prev === 'fill' || prev === 'outline') && Math.abs(curStroke - 0.16) < 1e-3) {
+            y.stroke = 0.24;
+        } else if ((s === 'fill' || s === 'outline') && cut(prev) && Math.abs(curStroke - 0.24) < 1e-3) {
+            y.stroke = 0.16;
+        }
+        this.rebuildFlowRects(pk);
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    // 笔画粗细：细 0.16 / 中 0.20 / 粗 0.24（数字/孔形状都会变，要重排 flowRects）
+    setWallStroke(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const n = Number(value);
+        const allowed = [0.16, 0.20, 0.24];
+        let best = 0.16, bd = Infinity;
+        for (const a of allowed) { const d = Math.abs(a - (isFinite(n) ? n : 0.16)); if (d < bd) { bd = d; best = a; } }
+        pk.flowYear.stroke = best;
+        this.rebuildFlowRects(pk);
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    // 孔内大图张数（4 / 6 / 8 / 12）：张数变化改变孔内槽位分配，要重排
+    setWallHoleCount(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const n = Math.round(Number(value));
+        pk.flowYear.holeCount = [4, 6, 8, 12].indexOf(n) >= 0 ? n : 8;
+        this.rebuildFlowRects(pk);
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    // 孔内小图张数（24 / 36 / 48 / 64）：张数越多每张越小；同样要重排孔内小格
+    setWallThumbCount(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const n = Math.round(Number(value));
+        pk.flowYear.thumbCount = [24, 36, 48, 64].indexOf(n) >= 0 ? n : 36;
+        this.rebuildFlowRects(pk);
+        this.saveCurrentTemplate();
+        this.scheduleRender(true);
+        if (this.refreshPuzzleUI) this.refreshPuzzleUI();
+    },
+
+    // 孔缘纸色细边宽度 0–4（只影响渲染，不动布局）
+    setWallHoleEdge(value) {
+        const pk = this.tplPuzzle && this.tplPuzzle();
+        if (!pk || pk.layout !== 'flow') return;
+        if (!pk.flowYear) pk.flowYear = this.defaultFlowYear();
+        const v = Math.max(0, Math.min(4, Math.round(Number(value) || 0)));
+        pk.flowYear.holeEdge = v;
+        this.updateLabel && this.updateLabel('lblWallHoleEdge', String(v));
         this.saveCurrentTemplate();
         this.scheduleRender(true);
     },
@@ -852,12 +1005,13 @@ window.App = Object.assign(window.App || {}, {
         const pk = this.template.puzzle || (this.template.puzzle = this.defaultTemplate().puzzle);
         const $ = this.$;
         pk.gap = $('slPuzzleGap') ? parseInt($('slPuzzleGap').value, 10) : pk.gap;
-        pk.cornerRadius = $('slPuzzleCorner') ? parseInt($('slPuzzleCorner').value, 10) : (pk.cornerRadius == null ? 3 : pk.cornerRadius);
+        pk.cornerRadius = $('slPuzzleCorner') ? parseInt($('slPuzzleCorner').value, 10) : (pk.cornerRadius == null ? 0 : pk.cornerRadius);
         // 字幕带高度：0 = 自动。与「格子间距」分开，想给标题留一条高带子不必加宽所有缝隙
         pk.capBand = $('slCapBand') ? parseInt($('slCapBand').value, 10) : (pk.capBand || 0);
         pk.bgMode = $('cbPuzzleBg') ? parseInt($('cbPuzzleBg').value, 10) : 0;
         pk.canvasRatio = $('cbPuzzleCanvas') ? $('cbPuzzleCanvas').value : 'auto';
         pk.borderColor = $('cpPuzzleBorder') ? $('cpPuzzleBorder').value.replace('#', '') : 'ffffff';
+        this._syncPuzzleBgSwatches();
         pk.slotFill = $('cbSlotFill') ? $('cbSlotFill').value : 'cover';
         this.ensurePuzzleSlotsCount(pk);
         // 选中槽位 per-slot 写回(整体偏移/缩放滑块 = 该槽配置)
@@ -885,6 +1039,9 @@ window.App = Object.assign(window.App || {}, {
             this._skipPuzzleCapture = false;
         }
         if ($('cbPuzzleGapPick')) this._puzzleSlot = $('cbPuzzleGapPick').value;
+        // 只有用户在「编辑对象」里明确选了字幕位置才展开字幕条编辑器；
+        // 在画布上选格子只是同步下拉值，不该顺手把 12 行的编辑器弹出来。
+        this._captionEditorOpen = this._puzzleSlot !== '';
         if (this._puzzleSlot === '') this._activePuzzleSlot = null;
         if (/^s\d+$/.test(this._puzzleSlot)) {
             const si = parseInt(this._puzzleSlot.substring(1), 10);
@@ -903,17 +1060,21 @@ window.App = Object.assign(window.App || {}, {
         const box = this.$ && this.$('puzzleStyles');
         const pk = this.template && this.template.puzzle;
         if (!box || !pk) return;
+        let anyOn = false;
         Array.prototype.forEach.call(box.querySelectorAll('button[data-val]'), (b) => {
             const hit = this.puzzleStyles().find(s => s[0] === b.dataset.val);
             const cfg = hit && hit[2];
-            const on = !!cfg && cfg.gap === (pk.gap != null ? pk.gap : 6)
-                && cfg.cornerRadius === (pk.cornerRadius != null ? pk.cornerRadius : 3)
+            const on = !!cfg && cfg.gap === (pk.gap != null ? pk.gap : 0)
+                && cfg.cornerRadius === (pk.cornerRadius != null ? pk.cornerRadius : 0)
                 && cfg.bgMode === (pk.bgMode || 0)
                 && cfg.canvasRatio === (pk.canvasRatio || 'auto')
                 && cfg.borderColor.toLowerCase() === (pk.borderColor || 'ffffff').toLowerCase();
             b.classList.toggle('active', on);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (on) anyOn = true;
         });
+        const custom = this.$ && this.$('puzzleStyleCustom');
+        if (custom) custom.hidden = anyOn;
     },
 
     refreshPuzzleUI() {
@@ -925,7 +1086,6 @@ window.App = Object.assign(window.App || {}, {
         this.ensurePuzzleSlotsCount(pk);
         this.reconcilePuzzleCaptions(pk);
         const n = this.puzzleSlotCount(pk.layout);
-        const layoutLabel = this.puzzleLayoutLabel(pk.layout || 'single');
         // 布局按钮高亮当前版式
         const layoutBox = $('puzzleLayouts');
         if (layoutBox) {
@@ -947,10 +1107,10 @@ window.App = Object.assign(window.App || {}, {
         if (rep) rep.disabled = !(pk.enabled && this.images && this.images.length);
         const fillEmpty = $('btnPuzzleFillEmpty');
         if (fillEmpty) fillEmpty.disabled = !(pk.enabled && this.images && this.images.length && emptySlots > 0);
-        if ($('slPuzzleGap')) $('slPuzzleGap').value = pk.gap != null ? pk.gap : 6;
-        this.updateLabel('lblPuzzleGap', pk.gap != null ? pk.gap : 6);
-        if ($('slPuzzleCorner')) $('slPuzzleCorner').value = pk.cornerRadius != null ? pk.cornerRadius : 3;
-        this.updateLabel('lblPuzzleCorner', (pk.cornerRadius != null ? pk.cornerRadius : 3) + '%');
+        if ($('slPuzzleGap')) $('slPuzzleGap').value = pk.gap != null ? pk.gap : 0;
+        this.updateLabel('lblPuzzleGap', pk.gap != null ? pk.gap : 0);
+        if ($('slPuzzleCorner')) $('slPuzzleCorner').value = pk.cornerRadius != null ? pk.cornerRadius : 0;
+        this.updateLabel('lblPuzzleCorner', (pk.cornerRadius != null ? pk.cornerRadius : 0) + '%');
         // 字幕带高度：0 = 自动（两倍间距 与「底部那条字幕自身需要的高度」取大者）
         const bandVal = pk.capBand != null ? pk.capBand : 0;
         if ($('slCapBand')) $('slCapBand').value = bandVal;
@@ -958,7 +1118,14 @@ window.App = Object.assign(window.App || {}, {
         if ($('cbPuzzleBg')) $('cbPuzzleBg').value = String(pk.bgMode || 0);
         if ($('cbPuzzleCanvas')) $('cbPuzzleCanvas').value = pk.canvasRatio || 'auto';
         if ($('cpPuzzleBorder')) $('cpPuzzleBorder').value = '#' + (pk.borderColor || 'ffffff');
+        this._syncPuzzleBgSwatches();
         if ($('cbSlotFill')) $('cbSlotFill').value = pk.slotFill || 'cover';
+        // 批量填充下拉：所有格子一致时回显该模式，否则显示「多种（逐格设置）」
+        if ($('cbAllSlotFill')) {
+            const modes = Object.keys(pk.slots || {}).map(k => pk.slots[k] && pk.slots[k].fillMode).filter(Boolean);
+            const unified = modes.length && modes.every(m => m === modes[0]) ? modes[0] : null;
+            $('cbAllSlotFill').value = unified || (modes.length ? 'mixed' : (pk.slotFill || 'cover'));
+        }
         // 字幕门牌下拉:列出全部分割间隙与全部格子;已绑定字幕的项带圆点标记
         const pick = $('cbPuzzleGapPick');
         if (pick) {
@@ -1028,22 +1195,13 @@ window.App = Object.assign(window.App || {}, {
                 const row = el.closest ? el.closest('.param-row') : null;
                 if (row) row.classList.toggle('is-disabled', !hasSlot);
             });
-            const lbl = $('lblPuzzleSlot');
-            if (lbl) {
-                if (!pk.enabled) lbl.textContent = '当前格子：未启用';
-                else if (hasSlot) {
-                    const ai = this._activePuzzleSlot;
-                    const nm = this.slotImageName(ai);
-                    lbl.textContent = `当前格子 ${ai + 1}/${n}${nm ? ` · ${nm}` : '（空）'} · ${layoutLabel}`;
-                    lbl.title = nm || '';
-                } else if (/^[vh]\d+$/.test(this._puzzleSlot || '')) {
-                    lbl.textContent = `当前项：${this._puzzleSlot.toUpperCase()} 间隙字幕 · ${layoutLabel}`;
-                    lbl.title = '';
-                } else {
-                    lbl.textContent = `未选中格子 · ${layoutLabel}`;
-                    lbl.title = '点画布上的格子，可单独调整图片偏移/缩放';
-                }
-            }
+            // 「当前格子」组：选中格子才露出 偏移 X/Y · 缩放 · 裁剪 四行；没选中只留一行引导。
+            // 选中信息与 替换/旋转/复位/清空 都在吸顶的 #puzzleSlotBar 里，不再另写一条状态条。
+            ['rowSlotOffsetX', 'rowSlotOffsetY', 'rowSlotZoom', 'rowSlotFill'].forEach(id => {
+                const row = $(id);
+                if (row) row.hidden = !hasSlot;
+            });
+            if ($('puzzleSlotEmpty')) $('puzzleSlotEmpty').hidden = hasSlot;
         }
         // 拼贴墙参数：只有 collage 布局才露出；旧网格/照片墙面板不受影响
         const collageBox = $('collageParamGroup');
@@ -1071,6 +1229,8 @@ window.App = Object.assign(window.App || {}, {
         // 年度照片墙参数：只有 flow 布局才露出，其他版式保持面板干净
         const wallBox = $('wallParamGroup');
         if (wallBox) wallBox.hidden = pk.layout !== 'flow';
+        const wallLayoutBox = $('wallLayoutGroup');
+        if (wallLayoutBox) wallLayoutBox.hidden = pk.layout !== 'flow';
         if (pk.layout === 'flow') {
             const year = pk.flowYear || (pk.flowYear = this.defaultFlowYear());
             if (year.auto === 1) year.text = String(new Date().getFullYear());
@@ -1099,7 +1259,45 @@ window.App = Object.assign(window.App || {}, {
                 $('slWallOpacity').value = String(v);
                 this.updateLabel('lblWallOpacity', v + '%');
             }
-            if ($('chkWallOutline')) $('chkWallOutline').checked = year.outline === 1;
+            const style = this.flowYearStyleOf(year);
+            const isCutout = style === 'photo' || style === 'thumb' || style === 'clear';
+            if ($('chkWallOutline')) $('chkWallOutline').checked = style === 'outline';
+            if ($('cbWallStyle')) $('cbWallStyle').value = style;
+            if ($('cbWallStroke')) {
+                const sk = Number(year.stroke);
+                const sv = isFinite(sk) ? (sk >= 0.22 ? '0.24' : (sk >= 0.18 ? '0.2' : '0.16'))
+                    : (isCutout ? '0.24' : '0.16');
+                $('cbWallStroke').value = sv;
+            }
+            // 孔内张数：大图档 4/6/8/12，小图档 24/36/48/64 —— 同一个下拉，按当前样式换档位
+            const isThumb = style === 'thumb';
+            const holeSel = $('cbWallHoleCount');
+            if (holeSel) {
+                const opts = isThumb ? [24, 36, 48, 64] : [4, 6, 8, 12];
+                const cur = isThumb
+                    ? ([24, 36, 48, 64].indexOf(Number(year.thumbCount)) >= 0 ? Number(year.thumbCount) : 36)
+                    : ([4, 6, 8, 12].indexOf(Number(year.holeCount)) >= 0 ? Number(year.holeCount) : 8);
+                const sig = opts.join(',');
+                if (holeSel.dataset.optSig !== sig) {
+                    holeSel.dataset.optSig = sig;
+                    holeSel.innerHTML = opts.map((n) => '<option value="' + n + '">' + n + ' 张</option>').join('');
+                }
+                holeSel.value = String(cur);
+                const lbl = $('lblWallHoleCount');
+                if (lbl) lbl.textContent = isThumb ? '孔内小图' : '孔内照片';
+            }
+            if ($('slWallHoleEdge')) {
+                const he = isFinite(Number(year.holeEdge)) ? Math.max(0, Math.min(4, Math.round(Number(year.holeEdge)))) : 2;
+                $('slWallHoleEdge').value = String(he);
+                this.updateLabel('lblWallHoleEdge', String(he));
+            }
+            // 镂空样式下：渐变颜色/不透明度不参与；孔内张数/孔缘细边只对「照片大图 / 照片小图」露出
+            const isHolePhoto = style === 'photo' || style === 'thumb';
+            const gradOn = style === 'fill' || style === 'outline';
+            if ($('rowWallGrad')) $('rowWallGrad').style.display = gradOn ? '' : 'none';
+            if ($('rowWallOpacity')) $('rowWallOpacity').style.display = gradOn ? '' : 'none';
+            if ($('rowWallHoleCount')) $('rowWallHoleCount').hidden = !isHolePhoto;
+            if ($('rowWallHoleEdge')) $('rowWallHoleEdge').hidden = !isHolePhoto;
             if ($('chkWallColsPriority')) $('chkWallColsPriority').checked = pk.colsMode === 'custom';
             const info = this.flowActualCols(pk);
             const actual = info.count;
@@ -1116,10 +1314,23 @@ window.App = Object.assign(window.App || {}, {
             }
             if ($('wallHint')) {
                 const min = this.flowMinPhotosOf(pk);
-                const outline = year.outline === 1;
-                $('wallHint').textContent = outline
-                    ? `至少导入 ${min} 张；当前 ${(this.images || []).length} 张，实际铺 ${actual || 0} 张（整幅铺底，数字只描边），每张只出现一次。`
-                    : `至少导入 ${min} 张；当前 ${(this.images || []).length} 张，实际铺 ${actual || 0} 张，数字先占位、照片在数字四周与字腔内排布，每张只出现一次。`;
+                const total = this.images ? this.images.length : 0;
+                const used = actual || 0;
+                let hint;
+                if (style === 'photo') {
+                    const holeN = window.__flowYearHoleTarget ? window.__flowYearHoleTarget(pk, used) : 0;
+                    hint = `至少导入 ${min} 张；当前 ${total} 张，铺 ${used} 张：孔内 ${holeN} 张大图（完整优先、比例不匹配才裁）· 墙外 ${Math.max(0, used - holeN)} 张（绕开数字），每张只出现一次。`;
+                } else if (style === 'thumb') {
+                    const holeN = window.__flowYearThumbTarget ? window.__flowYearThumbTarget(pk, used) : 0;
+                    hint = `至少导入 ${min} 张；当前 ${total} 张，铺 ${used} 张：孔内 ${holeN} 张小图（零缝隙铺满 2026 笔画、尽量完整，比例不合才轻裁）· 墙外 ${Math.max(0, used - holeN)} 张（绕开数字），每张只出现一次。`;
+                } else if (style === 'clear') {
+                    hint = `至少导入 ${min} 张；当前 ${total} 张，铺 ${used} 张（墙外绕开数字，每张只出现一次）。年份孔内透明：PNG / WebP 保留透明，JPG 导出时垫白。`;
+                } else if (style === 'outline') {
+                    hint = `至少导入 ${min} 张；当前 ${total} 张，实际铺 ${used} 张（整幅铺底，数字只描边），每张只出现一次。`;
+                } else {
+                    hint = `至少导入 ${min} 张；当前 ${total} 张，实际铺 ${used} 张，数字先占位、照片在数字四周与字腔内排布，每张只出现一次。`;
+                }
+                $('wallHint').textContent = hint;
             }
         }
         this.loadCaptionFromModel();
@@ -1256,7 +1467,9 @@ window.App = Object.assign(window.App || {}, {
     },
 
     renderCaptionEditorVisibility() {
-        this.toggleCaptionEditor(this._editingGap != null);
+        // 展开条件：用户在「编辑对象」里选过字幕位置（_captionEditorOpen）且当前有编辑目标。
+        // 选中格子 / 刷新面板只更新内容，不再自动展开。
+        this.toggleCaptionEditor(!!this._captionEditorOpen && this._editingGap != null);
     },
 
     // 样式刷：把当前这条字幕的排版（字号/字体/颜色/对齐/竖排/背景条/行距）
@@ -1338,6 +1551,24 @@ window.App = Object.assign(window.App || {}, {
     },
 
     // 全部重置:所有格子的缩放/位置/旋转
+    // 一次把所有格子的填充方式设为同一种(裁图/拉伸/完整显示),不必逐格设置
+    applyFillToAllSlots(mode) {
+        if (mode !== 'cover' && mode !== 'stretch' && mode !== 'contain') return;
+        const pk = this.tplPuzzle();
+        if (!pk) return;
+        this.onSettingCommit();
+        pk.slotFill = mode;
+        Object.keys(pk.slots || {}).forEach(k => {
+            const sc = pk.slots[k];
+            if (sc) sc.fillMode = mode;
+        });
+        if (this.$('cbSlotFill')) this.$('cbSlotFill').value = mode;
+        this.saveCurrentTemplate();
+        this.refreshPuzzleUI();
+        this.scheduleRender(true);
+        this.setStatus('已将所有格子设为' + (mode === 'cover' ? '裁图' : mode === 'stretch' ? '拉伸' : '完整显示'));
+    },
+
     resetAllSlots() {
         const pk = this.tplPuzzle();
         if (!pk) return;
@@ -1530,6 +1761,7 @@ window.App = Object.assign(window.App || {}, {
         this.saveCurrentTemplate();
         this.buildThumbnails();
         this.refreshPuzzleUI();
+        this._captionEditorOpen = false;
         this.toggleCaptionEditor(false);
         if (this.updatePuzzleSideMode) this.updatePuzzleSideMode('canvas');
         if (this.updatePuzzleExitEntry) this.updatePuzzleExitEntry();
@@ -1716,7 +1948,7 @@ window.App = Object.assign(window.App || {}, {
         const r = this.slotRectPx(pk, i);
         if (!r) return { x: 0, y: 0 };
         const sc = pk.slots[i] || (pk.slots[i] = {});
-        const gap = (this.template && this.template.puzzle && this.template.puzzle.gap != null) ? this.template.puzzle.gap : 6;
+        const gap = (this.template && this.template.puzzle && this.template.puzzle.gap != null) ? this.template.puzzle.gap : 0;
         const W = this.dom.canvas.width, H = this.dom.canvas.height;
         const gapPx = Math.max(0, gap * (Math.min(W, H) / 1000) * 0.5);
         const cw = Math.max(1, r.w - gapPx * 2), chh = Math.max(1, r.h - gapPx * 2);

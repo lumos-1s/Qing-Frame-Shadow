@@ -5,7 +5,7 @@
  * - 桌面端 list-devices 由主进程读 JSON、补版式、生成缩略图；手机没有主进程。
  * - 版式（经典 / 上下拼 / 上下拼·左机右文 / 左右拼）是纯几何，直接复用
  *   src/shared/device-layouts.js，在这里编译好塞进 device-bundle.js。
- * - 机身 PNG 一并复制到 mobile/www/devices/，模板里的 src 改成手机相对路径。
+ * - 机身素材（.webp，旧素材兼容 .png）一并复制到 mobile/www/devices/，模板里的 src 改成手机相对路径。
  *
  * 用法：
  *   node tools/build-mobile-devices.js           生成
@@ -23,14 +23,14 @@ const CHECK = process.argv.includes('--check');
 
 const Layouts = require(path.join(ROOT, 'src', 'shared', 'device-layouts.js'));
 const Schema = require(path.join(ROOT, 'src', 'shared', 'device-schema.js'));
+const { imageSizeOfBuffer } = require(path.join(ROOT, 'src', 'main', 'image-size.js'));
 
 const md5 = (buf) => crypto.createHash('md5').update(buf).digest('hex');
 
-// PNG IHDR：宽高在固定偏移，不必把整张图解进内存。
-function pngSize(buf) {
-    if (!buf || buf.length < 24) return null;
-    if (buf.toString('ascii', 1, 4) !== 'PNG') return null;
-    return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+// 只读文件头取宽高（PNG / WebP 等），不必把整张图解进内存。
+function imageDimOf(buf) {
+    const d = imageSizeOfBuffer(buf);
+    return d && d.width > 0 && d.height > 0 ? { w: d.width, h: d.height } : null;
 }
 
 function rewriteLayers(layers, rel) {
@@ -70,7 +70,7 @@ for (const file of files) {
     const assetPath = path.join(SRC, assetFile);
     if (!fs.existsSync(assetPath)) continue;
     const buf = fs.readFileSync(assetPath);
-    const size = pngSize(buf);
+    const size = imageDimOf(buf);
     if (!size || !(size.w > 0) || !(size.h > 0)) continue;
     assets.set(assetFile, assetPath);
     used.add(assetFile);
@@ -120,12 +120,27 @@ if (CHECK) {
             bad++;
         }
     }
+    if (fs.existsSync(OUT_DIR)) {
+        for (const f of fs.readdirSync(OUT_DIR)) {
+            if (!assets.has(f)) {
+                console.error(`[mobile-devices] 手机端有多余的过期素材: devices/${f}`);
+                bad++;
+            }
+        }
+    }
     if (bad) process.exit(1);
     console.log(`[mobile-devices] 校验通过：${devices.length} 台机型 / ${assets.size} 张素材`);
     process.exit(0);
 }
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
+// 目录里不再被引用的旧素材（例如 PNG 改成 WebP 后的旧 devices/*.png）直接删掉
+for (const f of fs.readdirSync(OUT_DIR)) {
+    if (!assets.has(f)) {
+        fs.unlinkSync(path.join(OUT_DIR, f));
+        console.log(`[mobile-devices] 删除过期素材 devices/${f}`);
+    }
+}
 for (const [name, from] of assets) {
     const to = path.join(OUT_DIR, name);
     const src = fs.readFileSync(from);

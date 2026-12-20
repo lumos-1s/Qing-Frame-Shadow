@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('qingframe', {
     },
     listPresets: () => ipcRenderer.invoke('list-presets'),
     loadPreset: (name) => ipcRenderer.invoke('load-preset', name),
+    listDevices: () => ipcRenderer.invoke('list-devices'),
     saveImage: () => ipcRenderer.invoke('save-image-base64'),
     saveImagesBatch: () => ipcRenderer.invoke('save-images-batch'),
     pickExportLocation: (payload) => ipcRenderer.invoke('pick-export-location', payload),

@@ -96,7 +96,9 @@ function deleteDeviceFiles(dir, safe) {
     for (const entry of plan.doomed) {
         try { fs.unlinkSync(path.join(dir, entry.base)); removed.push(entry.base); } catch (_) { /* 已不在 */ }
         const stem = entry.base.replace(/\.[^.]+$/, '');
-        try { fs.unlinkSync(path.join(dir, stem + '-src.png')); removed.push(stem + '-src.png'); } catch (_) { /* 没有原件 */ }
+        for (const srcName of [stem + '-src.png', stem + '-src.webp']) {
+            try { fs.unlinkSync(path.join(dir, srcName)); removed.push(srcName); } catch (_) { /* 没有原件 */ }
+        }
         try { fs.unlinkSync(path.join(dir, stem + '-thumb.png')); removed.push(stem + '-thumb.png'); } catch (_) { /* 没生成过缩略图 */ }
     }
     return { ok: true, removed, victims: plan.victims, keptAssets: plan.kept.map((x) => x.base) };

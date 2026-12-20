@@ -8,7 +8,7 @@
 mobile/
 ├─ www/                   # 手机 Web 页面（Capacitor webDir）
 │  ├─ js/                 # 由 tools/sync-mobile-engine.js 同步，禁止手改
-│  ├─ presets/            # 由同步脚本复制的 91 个预设 JSON
+│  ├─ presets/            # 由同步脚本复制的 96 个预设 JSON
 │  ├─ css/mobile.css      # 手机专用样式
 │  └─ index.html
 ├─ android/               # Capacitor Android 工程（生成物已按 Capacitor 规则忽略）

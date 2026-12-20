@@ -337,6 +337,191 @@ app.whenReady().then(async () => {
     check(shortPhotos.toastShown && /至少需要 8 张/.test(shortPhotos.toast),
         '照片不足用浮层 toast 说明门槛', shortPhotos.toast);
 
+    // 镂空·照片大图 / 镂空·透明：孔内少量大图（默认 8 张）+ 字形裁切 + 零缝隙 + 透明孔
+    let cutout;
+    try { cutout = await exec(`(async () => {
+        const A = window.App;
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const p = JSON.parse(JSON.stringify(A.presets.find(x => x.templateName === '年度照片墙').puzzle));
+        const mk = (n) => Array.from({ length: n }, () => ({ w: 1.5, h: 1 }));
+        const cfg = (extra) => Object.assign({}, p, {
+            flowCount: 12,
+            flowYear: Object.assign({}, p.flowYear, { text: '2026', auto: 0, style: 'photo', stroke: 0.24, holeCount: 8, holeEdge: 2 }, extra || {})
+        });
+        const analyze = (c, n) => {
+            const cc = Object.assign({}, c, { flowCount: n });
+            const rects = window.__buildFlowRects(cc, mk(n));
+            const holes = rects.filter(r => typeof r[4] === 'string' && r[4].indexOf('yh') === 0);
+            const last = holes.length > 0 && rects.slice(rects.length - holes.length).every(r => typeof r[4] === 'string' && r[4].indexOf('yh') === 0);
+            const g = window.__flowYearGeometry(cc);
+            let inside = 0, badBand = 0;
+            holes.forEach(r => {
+                const m = /^yh(\\d+)_/.exec(r[4]);
+                const b = m ? g.boxes[Number(m[1])] : null;
+                if (b && r[0] >= b[0] - 1e-4 && r[0] + r[2] <= b[0] + b[2] + 1e-4 && r[1] >= b[1] - 1e-4 && r[1] + r[3] <= b[1] + b[3] + 1e-4) inside++;
+            });
+            const byD = {};
+            holes.forEach(r => { const d = /^yh(\\d+)_/.exec(r[4])[1]; (byD[d] = byD[d] || []).push(r); });
+            Object.keys(byD).forEach(d => {
+                const arr = byD[d].sort((a, b) => a[1] - b[1]);
+                const b = g.boxes[Number(d)];
+                if (!b) { badBand++; return; }
+                if (Math.abs(arr[0][1] - b[1]) > 1e-4 || Math.abs(arr[arr.length - 1][1] + arr[arr.length - 1][3] - (b[1] + b[3])) > 1e-4) badBand++;
+                for (let i = 1; i < arr.length; i++) if (Math.abs(arr[i][1] - (arr[i - 1][1] + arr[i - 1][3])) > 1e-4) badBand++;
+            });
+            return { n: rects.length, holeN: holes.length, inside, badBand, last, wall: rects.length - holes.length };
+        };
+        const A72 = analyze(cfg({}), 72);
+        const A8 = analyze(cfg({}), 8);
+        const A12 = analyze(cfg({ holeCount: 12 }), 20);
+        const A4 = analyze(cfg({ holeCount: 4 }), 20);
+        const legacy = window.__buildFlowRects(Object.assign({}, p, { flowYear: Object.assign({}, p.flowYear, { outline: 1 }) }), mk(12));
+        const legacyHoles = legacy.filter(r => typeof r[4] === 'string').length;
+        const clearRects = window.__buildFlowRects(Object.assign({}, p, { flowCount: 12, flowYear: Object.assign({}, p.flowYear, { style: 'clear', stroke: 0.24 }) }), mk(12));
+        const clearHoles = clearRects.filter(r => typeof r[4] === 'string').length;
+
+        const mkImg = async (w, h, col) => {
+            const c = document.createElement('canvas'); c.width = w; c.height = h;
+            const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, w, h);
+            const im = new Image();
+            await new Promise(r => { im.onload = r; im.src = c.toDataURL('image/png'); });
+            return { el: im, name: 'c.png', w: w, h: h, exif: {} };
+        };
+        const keepImgs = A.images, keepTpl = A.template, keepImage = A.image, keepIdx = A.currentIdx;
+        A.images = [];
+        for (let i = 0; i < 12; i++) A.images.push(await mkImg(90, 60, i < 4 ? '#3366ff' : '#ee2222'));
+        const run = (style) => {
+            const tpl = { puzzle: JSON.parse(JSON.stringify(cfg({ style: style }))) };
+            tpl.puzzle.slots = {};
+            A.template = tpl; A.image = A.images[0]; A.currentIdx = 0;
+            A.rebuildFlowRects(tpl.puzzle);
+            const n = tpl.puzzle.flowRects.length;
+            for (let i = 0; i < n; i++) tpl.puzzle.slots[i] = { imageIndex: i, zoom: 100, offsetX: 0, offsetY: 0 };
+            window.__renderPuzzle(A, false, true);
+            const cv = A.dom.canvas, g2 = cv.getContext('2d');
+            const at = (nx, ny) => { const d = g2.getImageData(Math.round(nx * cv.width), Math.round(ny * cv.height), 1, 1).data; return [d[0], d[1], d[2], d[3]]; };
+            const g = window.__flowYearGeometry(tpl.puzzle);
+            const box = g.boxes[0];
+            const ty = g.dh * 0.24;
+            const u = (g.dh - ty * 3) / 2;
+            return {
+                n: n,
+                bar: at(box[0] + box[2] / 2, box[1] + ty / 2),
+                notch: at(box[0] + box[2] * 0.3, box[1] + ty + u / 2),
+                outside: at(0.5, 0.08),
+                cvw: cv.width, cvh: cv.height
+            };
+        };
+        const rPhoto = run('photo');
+        const rClear = run('clear');
+        A.images = keepImgs; A.template = keepTpl; A.image = keepImage; A.currentIdx = keepIdx;
+        return { A72: A72, A8: A8, A12: A12, A4: A4, legacyHoles: legacyHoles, legacyLen: legacy.length, clearHoles: clearHoles, rPhoto: rPhoto, rClear: rClear };
+    })()`);
+    } catch (e) { console.log('CUTOUT_ERROR', e && (e.stack || e.message) || String(e)); app.exit(1); return; }
+    check(cutout.A72.n === 72 && cutout.A72.holeN === 8 && cutout.A72.wall === 64,
+        '镂空照片：孔内 8 张大图 + 墙外 64 张，总数不变', JSON.stringify(cutout.A72));
+    check(cutout.A72.inside === 8 && cutout.A72.badBand === 0 && cutout.A72.last,
+        '镂空照片：孔内槽位都在字框内、每个数字上下两段无缝、排在最后绘制',
+        JSON.stringify(cutout.A72));
+    check(cutout.A8.holeN === 4 && cutout.A8.wall === 4, '照片少时先保墙外（8 张 → 孔内 4 张）', JSON.stringify(cutout.A8));
+    check(cutout.A12.holeN === 12 && cutout.A12.badBand === 0, '孔内 12 张档：每数字三段无缝合满字框', JSON.stringify(cutout.A12));
+    check(cutout.A4.holeN === 4 && cutout.A4.badBand === 0, '孔内 4 张档：每数字一段整框', JSON.stringify(cutout.A4));
+    check(cutout.legacyHoles === 0 && cutout.legacyLen === 12, '只描边 / 实心旧样式不产生孔槽（保持原逻辑）', JSON.stringify({ holes: cutout.legacyHoles, n: cutout.legacyLen }));
+    check(cutout.clearHoles === 0, '镂空透明不占照片槽位（墙外照常铺）', String(cutout.clearHoles));
+    const pBar = cutout.rPhoto.bar, pNotch = cutout.rPhoto.notch, pOut = cutout.rPhoto.outside;
+    check(pBar[0] > 180 && pBar[1] < 90 && pBar[3] === 255,
+        '镂空照片：2026 笔画内显示孔内照片（红）', JSON.stringify(pBar));
+    check(pNotch[2] > 180 && pNotch[0] < 120 && pNotch[3] === 255,
+        '镂空照片：2 的缺口仍显示墙外照片（蓝），只有字形内才换孔内图', JSON.stringify(pNotch));
+    check(pOut[3] === 255, '镂空照片：数字外是不透明墙外画面', JSON.stringify(pOut));
+    const cBar = cutout.rClear.bar, cNotch = cutout.rClear.notch, cOut = cutout.rClear.outside;
+    check(cBar[3] === 0, '镂空透明：2026 笔画内 alpha=0（可垫视频）', JSON.stringify(cBar));
+    check(cNotch[3] === 255 && cOut[3] === 255, '镂空透明：字腔缺口与数字外保持不透明', JSON.stringify({ notch: cNotch, out: cOut }));
+
+    // 镂空·照片小图（thumb）：孔内多张完整小图铺满 2026 笔画、零缝隙、按比例配块
+    let thumb;
+    try {
+        thumb = await exec(`(async () => {
+            const A = window.App;
+            const p = JSON.parse(JSON.stringify(A.presets.find(x => x.templateName === '年度照片墙').puzzle));
+            const R = 16 / 9;
+            const mixed = Array.from({ length: 72 }, (_, i) => (i % 3 === 0 ? { w: 2, h: 3 } : (i % 3 === 1 ? { w: 3, h: 2 } : { w: 1, h: 1 })));
+            const cfg = (extra) => Object.assign({}, p, {
+                flowCount: 72,
+                flowYear: Object.assign({}, p.flowYear, { text: '2026', auto: 0, style: 'thumb', stroke: 0.24, thumbCount: 36, holeEdge: 2 }, extra || {})
+            });
+            const analyze = (c, items) => {
+                const cc = Object.assign({}, c, { flowCount: items.length });
+                const rects = window.__buildFlowRects(cc, items);
+                const holes = rects.filter(r => typeof r[4] === 'string' && r[4].indexOf('yh') === 0);
+                const last = holes.length > 0 && rects.slice(rects.length - holes.length).every(r => typeof r[4] === 'string' && r[4].indexOf('yh') === 0);
+                const g = window.__flowYearGeometry(cc);
+                const holeArea = holes.reduce((s, r) => s + r[2] * r[3], 0);
+                const glyphArea = g.rects.reduce((s, r) => s + r[2] * r[3], 0);
+                const inside = holes.filter(h => g.rects.some(r => h[0] >= r[0] - 1e-5 && h[0] + h[2] <= r[0] + r[2] + 1e-5 && h[1] >= r[1] - 1e-5 && h[1] + h[3] <= r[1] + r[3] + 1e-5)).length;
+                let overlap = 0;
+                for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) {
+                    const a = holes[i], b = holes[j];
+                    if (a[0] < b[0] + b[2] - 1e-5 && a[0] + a[2] > b[0] + 1e-5 && a[1] < b[1] + b[3] - 1e-5 && a[1] + a[3] > b[1] + 1e-5) overlap++;
+                }
+                // 槽位顺序 = 孔内照片顺序（池子最后 holeN 张）
+                const devs = holes.map((h, i) => {
+                    const it = items[items.length - holes.length + i];
+                    return ((h[2] * R) / h[3]) / (it.w / it.h);
+                });
+                const good = devs.filter(d => d >= 0.8 && d <= 1.25).length;
+                const tagOk = holes.every(h => String(h[4]).indexOf('yhT') === 0);
+                return { n: rects.length, holeN: holes.length, wall: rects.length - holes.length, last, inside, overlap, tagOk,
+                         areaFill: +(holeArea / glyphArea).toFixed(4),
+                         devAvg: +(devs.reduce((s, v) => s + v, 0) / devs.length).toFixed(3),
+                         goodRatio: +(good / devs.length).toFixed(2) };
+            };
+            const r36 = analyze(cfg({}), mixed);
+            const r24 = analyze(cfg({ thumbCount: 24 }), mixed);
+            const r48 = analyze(cfg({ thumbCount: 48 }), mixed);
+            const r10 = analyze(cfg({}), mixed.slice(0, 10));
+            // 像素：墙外蓝、孔内红（孔内照片 = 池子最后 holeN 张）
+            const mkImg = async (w, h, col) => {
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, w, h);
+                const im = new Image();
+                await new Promise(r => { im.onload = r; im.src = c.toDataURL('image/png'); });
+                return { el: im, name: 'c.png', w: w, h: h, exif: {} };
+            };
+            const keepImgs = A.images, keepTpl = A.template, keepImage = A.image, keepIdx = A.currentIdx;
+            A.images = [];
+            for (let i = 0; i < 72; i++) A.images.push(await mkImg(90, 60, i < 36 ? '#3366ff' : '#ee2222'));
+            const tpl = { puzzle: JSON.parse(JSON.stringify(cfg({}))) };
+            tpl.puzzle.slots = {};
+            A.template = tpl; A.image = A.images[0]; A.currentIdx = 0;
+            A.rebuildFlowRects(tpl.puzzle);
+            const n = tpl.puzzle.flowRects.length;
+            for (let i = 0; i < n; i++) tpl.puzzle.slots[i] = { imageIndex: i, zoom: 100, offsetX: 0, offsetY: 0 };
+            window.__renderPuzzle(A, false, true);
+            const cv = A.dom.canvas, g2 = cv.getContext('2d');
+            const at = (nx, ny) => { const d = g2.getImageData(Math.round(nx * cv.width), Math.round(ny * cv.height), 1, 1).data; return [d[0], d[1], d[2], d[3]]; };
+            const g = window.__flowYearGeometry(tpl.puzzle);
+            const box = g.boxes[0];
+            const ty = g.dh * 0.24;
+            const u = (g.dh - ty * 3) / 2;
+            const pix = { bar: at(box[0] + box[2] / 2, box[1] + ty / 2), notch: at(box[0] + box[2] * 0.3, box[1] + ty + u / 2), outside: at(0.5, 0.08) };
+            A.images = keepImgs; A.template = keepTpl; A.image = keepImage; A.currentIdx = keepIdx;
+            return { r36, r24, r48, r10, pix };
+        })()`);
+    } catch (e) { console.log('THUMB_ERROR', e && (e.stack || e.message) || String(e)); app.exit(1); return; }
+    const t36 = thumb.r36;
+    check(t36.n === 72 && t36.holeN === 36 && t36.wall === 36, '镂空小图：孔内 36 张小图 + 墙外 36 张，总数不变', JSON.stringify(t36));
+    check(t36.last && t36.tagOk, '镂空小图：孔内小图槽位排在最后绘制（压住字形）且带小图标记', JSON.stringify({ last: t36.last, tagOk: t36.tagOk }));
+    check(t36.inside === 36 && t36.overlap === 0, '镂空小图：每张小图都落在 2026 笔画内、互不重叠', JSON.stringify(t36));
+    check(t36.areaFill >= 0.999 && t36.areaFill <= 1.001, '镂空小图：笔画区域被小图铺满（图片之间零缝隙）', String(t36.areaFill));
+    check(t36.goodRatio >= 0.5 && t36.devAvg <= 1.6, '镂空小图：横竖图按比例配块，过半小图宽高比偏差 ≤25%', JSON.stringify({ avg: t36.devAvg, good: t36.goodRatio }));
+    check(thumb.r48.holeN === 48 && thumb.r48.wall === 24 && thumb.r48.areaFill >= 0.999 && thumb.r48.overlap === 0, '小图 48 张档：孔内 48 + 墙外 24，零缝隙铺满', JSON.stringify(thumb.r48));
+    check(thumb.r24.holeN === 24 && thumb.r24.wall === 48 && thumb.r24.areaFill >= 0.999, '小图 24 张档：孔内 24 + 墙外 48，零缝隙铺满', JSON.stringify(thumb.r24));
+    check(thumb.r10.holeN === 6 && thumb.r10.wall === 4 && thumb.r10.inside === 6, '小图照片少时先保墙外（10 张 → 孔内 6 张）', JSON.stringify(thumb.r10));
+    check(thumb.pix.bar[0] > 180 && thumb.pix.bar[1] < 90 && thumb.pix.bar[3] === 255, '镂空小图：2026 笔画内显示孔内小图（红）', JSON.stringify(thumb.pix.bar));
+    check(thumb.pix.notch[2] > 180 && thumb.pix.notch[0] < 120, '镂空小图：2 的缺口仍显示墙外照片（蓝）', JSON.stringify(thumb.pix.notch));
+    check(thumb.pix.outside[2] > 180, '镂空小图：数字外是不透明墙外画面', JSON.stringify(thumb.pix.outside));
+
     console.log('─'.repeat(72));
     if (failures.length) {
         console.log(`失败 ${failures.length} 项：${failures.join(' / ')}`);

@@ -5690,6 +5690,7 @@
                 ${(() => {
                     const S = window.QfsDeviceSchema;
                     const v = S && typeof S.deviceBgBlurOf === 'function' ? S.deviceBgBlurOf(t) : 100;
+                    const bright = S && typeof S.deviceBgBrightOf === 'function' ? S.deviceBgBrightOf(t) : 100;
                     const classic = layout === 'classic';
                     const paperOn = !!String(t.canvasColor || '').trim()
                         || !!(t.canvasBg && (t.canvasBg.mode === 'texture' || t.canvasBg.mode === 'image'));
@@ -5697,7 +5698,8 @@
                     return `<p class="device-label">相机背景模糊</p>
                 <div class="device-chip-row"><button type="button" class="chip${on ? ' active' : ''}" id="btnDeviceBgOn" data-device-bg-toggle aria-pressed="${on ? 'true' : 'false'}">${on ? '已开启' : '已关闭'}</button></div>
                 <div class="ctl-row"><input type="range" id="deviceBgBlur" data-reset="100" min="0" max="100" step="5" value="${v}" aria-label="相机背景模糊"><output id="outDeviceBgBlur">${v}%</output></div>
-                <p class="panel-note">100% = 预设原样（最糊，默认），往下拖逐渐清晰至 0% 全清。与画布底纸二选一：有底纸时背景模糊失效，开启背景模糊会清除底纸。</p>`;
+                <div class="ctl-row"><input type="range" id="deviceBgBright" data-reset="100" min="0" max="200" step="5" value="${bright}" aria-label="虚化背景亮度"><output id="outDeviceBgBright">${bright}%</output></div>
+                <p class="panel-note">模糊：100% = 预设原样（最糊，默认），0% 全清；亮度：100% = 原样，0% 全黑，200% 两倍亮（只影响虚化背景）。与画布底纸二选一：有底纸时背景模糊失效，开启背景模糊会清除底纸。</p>`;
                 })()}
                 ${layout !== 'classic' ? `<p class="device-label">文案行</p>
                 <div class="device-chip-row">${((window.QfsDeviceLayouts && window.QfsDeviceLayouts.ROW_KEYS) || [])
@@ -5790,6 +5792,7 @@
                 next.deviceBgBlur = prevT.deviceBgBlur;
                 next.deviceBgBlurV = (blurS && blurS.DEVICE_BG_BLUR_VERSION) || 2;
             }
+            if (typeof prevT.deviceBgBright === 'number') next.deviceBgBright = prevT.deviceBgBright;
             // 经典版开关随版式带着走；老工程拼图版没写这个字段时按「开着」继承
             next.deviceBgOn = typeof prevT.deviceBgOn === 'boolean'
                 ? prevT.deviceBgOn : deviceLayoutOf(prevT) !== 'classic';
@@ -6473,6 +6476,26 @@
             const tg = document.getElementById('btnDeviceBgOn');
             if (tg) { tg.textContent = '已开启'; tg.classList.add('active'); tg.setAttribute('aria-pressed', 'true'); }
             const out = document.getElementById('outDeviceBgBlur');
+            if (out) out.textContent = v + '%';
+            renderPreviewSoon();
+            scheduleDraftSave();
+        });
+        const devBgBright = document.getElementById('deviceBgBright');
+        if (devBgBright) devBgBright.addEventListener('input', () => {
+            const n = Number(devBgBright.value);
+            if (!isFinite(n) || !state.template) return;
+            const classic = deviceLayoutOf(state.template) === 'classic';
+            if (!classic && !deviceBgPhotoLayer(state.template)) return;
+            const v = Math.max(0, Math.min(200, Math.round(n / 5) * 5));
+            const S = window.QfsDeviceSchema;
+            state.template.deviceBgOn = true;
+            state.template.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
+            state.template.canvasColor = '';
+            if (S && typeof S.setDeviceBgBright === 'function') S.setDeviceBgBright(state.template, v);
+            else state.template.deviceBgBright = v;
+            const tg = document.getElementById('btnDeviceBgOn');
+            if (tg) { tg.textContent = '已开启'; tg.classList.add('active'); tg.setAttribute('aria-pressed', 'true'); }
+            const out = document.getElementById('outDeviceBgBright');
             if (out) out.textContent = v + '%';
             renderPreviewSoon();
             scheduleDraftSave();

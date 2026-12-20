@@ -426,7 +426,9 @@
             y: r4(mapY(screen.y)),
             w: r4(mapW(screen.w)),
             h: r4(mapH(screen.h)),
-            fit: 'cover'
+            // 屏幕洞按智能适配：横图铺满、竖图/旋转后的竖图完整显示不再裁成一条；
+            // lcd 让 contain 露出的空位是真实 LCD 熄屏黑底，不是画布底色。
+            fit: 'smart', lcd: true
         });
         if (screen.radius != null) {
             upper.radius = r4(Math.max(0, num(screen.radius, 0) * (iw / imgW)));
@@ -524,7 +526,7 @@
         const mapH = (v) => (num(v, 0) / imgH) * ih;
         const hole = Object.assign({}, screen, {
             x: r4(mapX(screen.x)), y: r4(mapY(screen.y)),
-            w: r4(mapW(screen.w)), h: r4(mapH(screen.h)), fit: 'cover'
+            w: r4(mapW(screen.w)), h: r4(mapH(screen.h)), fit: 'smart', lcd: true
         });
         if (screen.radius != null) hole.radius = r4(Math.max(0, num(screen.radius, 0) * (iw / imgW)));
 
@@ -674,7 +676,7 @@
         const dw = (upright ? (u1 - u0) : (v1 - v0)) * iw;
         const dh = (upright ? (v1 - v0) : (u1 - u0)) * ih;
         const hole = Object.assign({}, screen, {
-            x: r4(dx), y: r4(dy), w: r4(dw), h: r4(dh), fit: 'cover'
+            x: r4(dx), y: r4(dy), w: r4(dw), h: r4(dh), fit: 'smart', lcd: true
         });
         if (screen.radius != null) hole.radius = r4(Math.max(0, num(screen.radius, 0) * (iw / imgW)));
 

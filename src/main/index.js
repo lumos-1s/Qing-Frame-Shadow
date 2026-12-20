@@ -1266,24 +1266,44 @@ function purgeOldThumbs(dir) {
         fs.writeFileSync(marker, String(THUMB_CACHE_VER));
     } catch (_) { /* 目录还不存在/不可写：下次再补 */ }
 }
+// 机型原件（抠好底、屏幕没挖洞）的路径：优先 -src.png（重框落盘），否则 -src.webp（内置素材）。
+function deviceOriginPath(dir, stem) {
+    for (const name of [stem + '-src.png', stem + '-src.webp']) {
+        const p = path.join(dir, name);
+        if (fs.existsSync(p)) return p;
+    }
+    return '';
+}
+
 function deviceThumbOf(file, custom) {
     if (!file) return '';
     const stem = file.replace(/\.[^.]+$/, '');
     const out = stem + '-thumb.png';
-    const origin = stem + '-src.png';
+    // 内置素材已改存 .webp；重框落盘的原件是 .png。两者都认，优先新写的 png。
+    const origin = deviceOriginPath(path.dirname(file), stem);
     let from = file;
     let originMtime = 0;
-    try {
-        const st = fs.statSync(origin);
-        if (st.size > 0) { from = origin; originMtime = st.mtimeMs; }
-    } catch (_) { /* 没有原件，退回挖洞素材 */ }
+    if (origin) {
+        try {
+            const st = fs.statSync(origin);
+            if (st.size > 0) { from = origin; originMtime = st.mtimeMs; }
+        } catch (_) { /* 没有原件，退回挖洞素材 */ }
+    }
     try {
         const src = fs.statSync(file), dst = fs.statSync(out);
         // 素材/原件被重框覆盖过（mtime 更新）就重新生成：缩略图比来源旧一律算过期。
-        if (dst.size > 0 && dst.mtimeMs >= Math.max(src.mtimeMs, originMtime)) return custom ? allowImagePath(out) : out;
+        if (dst.size > 0) {
+            if (dst.mtimeMs >= Math.max(src.mtimeMs, originMtime)) return custom ? allowImagePath(out) : out;
+            // 原件是 .webp（nativeImage 解码不了）而缩略图已在盘上：沿用现有缩略图，
+            // 别因为打包后 mtime 对不齐就退回去加载整张 500KB 素材。
+            if (origin && /\.webp$/i.test(origin)) return custom ? allowImagePath(out) : out;
+        }
     } catch (_) { /* 还没生成过 */ }
     try {
-        const im = nativeImage.createFromPath(from);
+        let im = nativeImage.createFromPath(from);
+        // Electron nativeImage 只认 PNG/JPEG，不认 WebP：from 是 .webp 原件（内置素材）时会读空。
+        // 先退回 PNG 主素材（重框后的 png）；两者都是 webp 时返回 ''，由调用方回退整张素材。
+        if (im.isEmpty() && from !== file && !/\.webp$/i.test(file)) im = nativeImage.createFromPath(file);
         if (im.isEmpty()) return '';
         const s = im.getSize();
         const edge = Math.max(s.width, s.height);
@@ -1415,10 +1435,10 @@ function readDeviceLib(dir, custom, hidden, stacks, issues) {
         let source = '';
         let missingSrc = false;
         const assetBase = file ? path.basename(file).replace(/\.[^.]+$/, '') : id;
-        const srcPath = path.join(dir, assetBase + '-src.png');
-        if (fs.existsSync(srcPath)) {
+        const srcPath = deviceOriginPath(dir, assetBase);
+        if (srcPath) {
             const realSrc = custom ? allowImagePath(srcPath) : srcPath;
-            source = realSrc ? (custom ? qfSrcOf(realSrc) : 'assets/devices/' + assetBase + '-src.png') : '';
+            source = realSrc ? (custom ? qfSrcOf(realSrc) : 'assets/devices/' + path.basename(srcPath)) : '';
         } else {
             // 没原件不影响出图，只影响「重框屏幕」：画布上是挖空后的素材，屏幕看不见只能盲拖。
             // 报告放到变体判断之后——版式变体跟正牌共用同一份素材，不该各报一条。
@@ -1529,6 +1549,12 @@ handleIpc('save-device', (e, payload) => {
         for (const ext of ['.svg', '.webp', '.jpg', '.jpeg']) {
             try { fs.unlinkSync(path.join(dir, id + ext)); } catch (_) { /* 不存在 */ }
         }
+        // 原件这次带了新 PNG 才清旧扩展；没带 src 的旧调用方保留已有原件
+        if (srcB64) {
+            for (const ext of ['.webp', '.jpg', '.jpeg']) {
+                try { fs.unlinkSync(path.join(dir, id + '-src' + ext)); } catch (_) { /* 不存在 */ }
+            }
+        }
         // image 层落盘时写成占位名，读回列表时再解析成真实地址——避免把绝对路径写进模板
         const clean = layers.map((l) => {
             if (!l) return l;
@@ -1599,7 +1625,8 @@ handleIpc('promote-device', (e, id) => {
             .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
         if (!slug || slug.length < 2) slug = 'camera-' + Date.now().toString(36);
         let final = slug, n = 1;
-        while (fs.existsSync(path.join(DEVICES_DIR, final + '.json')) || fs.existsSync(path.join(DEVICES_DIR, final + '.png'))) {
+        while (fs.existsSync(path.join(DEVICES_DIR, final + '.json')) || fs.existsSync(path.join(DEVICES_DIR, final + '.png'))
+            || fs.existsSync(path.join(DEVICES_DIR, final + '.webp'))) {
             final = slug + '-' + (++n);
         }
         fs.mkdirSync(DEVICES_DIR, { recursive: true });
@@ -1650,6 +1677,10 @@ handleIpc('relink-device', async (e, payload) => {
         for (const ext of ['.jpg', '.jpeg', '.webp', '.svg']) {
             try { fs.unlinkSync(path.join(dir, base + ext)); } catch (_) { /* 不存在 */ }
         }
+        // 换的是全新素材：旧原件（png/webp）不再对应这张图，一并清掉；缩略图重生成
+        for (const ext of ['.png', '.webp', '.jpg', '.jpeg']) {
+            try { fs.unlinkSync(path.join(dir, base + '-src' + ext)); } catch (_) { /* 不存在 */ }
+        }
         try { fs.unlinkSync(path.join(dir, base + '-thumb.png')); } catch (_) { /* 没生成过 */ }
         return { ok: true, id: safe, base };
     } catch (err) {
@@ -1670,7 +1701,7 @@ handleIpc('delete-device-orphan', (e, payload) => {
         return { ok: false, error: '这台机型还在用这张图，不能按孤儿删' };
     }
     const removed = [];
-    for (const f of [file, base + '-src.png', base + '-thumb.png']) {
+    for (const f of [file, base + '-src.png', base + '-src.webp', base + '-thumb.png']) {
         try { fs.unlinkSync(path.join(dir, f)); removed.push(f); } catch (_) { /* 不存在 */ }
     }
     return { ok: true, removed };

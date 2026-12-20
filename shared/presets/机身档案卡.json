@@ -1,0 +1,509 @@
+{
+  "templateName": "机身档案卡",
+  "templateTag": "器材",
+  "canvasRatio": "2:3",
+  "presetParams": {
+    "id": "gear-dossier",
+    "groups": [
+      {
+        "title": "机型与照片",
+        "items": [
+          {
+            "k": "device",
+            "label": "机身机型",
+            "type": "device",
+            "def": "nikon-z6iii",
+            "bind": {
+              "gear": "gear",
+              "name": "title",
+              "nameField": "name",
+              "screen": "gearScreen"
+            }
+          },
+          {
+            "k": "photoFit",
+            "label": "照片适配",
+            "type": "select",
+            "def": "auto",
+            "options": [
+              {
+                "v": "auto",
+                "label": "自动（横竖自适应）"
+              },
+              {
+                "v": "contain",
+                "label": "完整显示"
+              },
+              {
+                "v": "cover",
+                "label": "铺满裁切"
+              }
+            ],
+            "bind": {
+              "role": "photo",
+              "op": "fit"
+            }
+          },
+          {
+            "k": "photoZoom",
+            "label": "照片缩放",
+            "type": "range",
+            "min": 100,
+            "max": 250,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "photo",
+              "op": "zoom"
+            }
+          },
+          {
+            "k": "photoX",
+            "label": "照片左右",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "offsetX"
+            }
+          },
+          {
+            "k": "photoY",
+            "label": "照片上下",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "offsetY"
+            }
+          },
+          {
+            "k": "bgColor",
+            "label": "背景颜色",
+            "type": "color",
+            "def": "#F7F4EC",
+            "bind": {
+              "role": "paper",
+              "op": "fill"
+            }
+          },
+          {
+            "k": "gearRotate",
+            "label": "机身旋转",
+            "type": "rotate",
+            "def": 0,
+            "steps": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "bind": {
+              "role": "gear",
+              "op": "rotate"
+            }
+          }
+        ]
+      },
+      {
+        "title": "机身屏幕图",
+        "items": [
+          {
+            "k": "screenFit",
+            "label": "屏幕适配",
+            "type": "select",
+            "def": "contain",
+            "options": [
+              {
+                "v": "contain",
+                "label": "原图完整（不裁不虚化）"
+              },
+              {
+                "v": "cover",
+                "label": "铺满裁切"
+              },
+              {
+                "v": "smart",
+                "label": "智能（比例接近铺满·否则完整）"
+              }
+            ],
+            "bind": {
+              "role": "gearScreen",
+              "op": "fit"
+            }
+          },
+          {
+            "k": "screenZoom",
+            "label": "屏幕图缩放",
+            "type": "range",
+            "min": 60,
+            "max": 250,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "gearScreen",
+              "op": "zoom"
+            }
+          },
+          {
+            "k": "screenX",
+            "label": "屏幕图左右",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "gearScreen",
+              "op": "offsetX"
+            }
+          },
+          {
+            "k": "screenY",
+            "label": "屏幕图上下",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 4,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "gearScreen",
+              "op": "offsetY"
+            }
+          },
+          {
+            "k": "screenSlotSize",
+            "label": "屏幕槽大小",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "gearScreen",
+              "op": "slotScale"
+            }
+          },
+          {
+            "k": "screenSlotX",
+            "label": "屏幕槽左右",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "gearScreen",
+              "op": "slotX",
+              "k": 0.0005
+            }
+          },
+          {
+            "k": "screenSlotY",
+            "label": "屏幕槽上下",
+            "type": "range",
+            "min": -100,
+            "max": 100,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "gearScreen",
+              "op": "slotY",
+              "k": 0.0005
+            }
+          },
+          {
+            "k": "screenRot",
+            "label": "屏幕图角度",
+            "type": "rotate",
+            "steps": [
+              0,
+              90,
+              180,
+              270
+            ],
+            "def": 0,
+            "bind": {
+              "role": "gearScreen",
+              "op": "photoRot"
+            }
+          }
+        ]
+      },
+      {
+        "title": "内容文字",
+        "items": [
+          {
+            "k": "titleText",
+            "label": "机型名称",
+            "type": "text",
+            "def": "NIKON Z6 III",
+            "bind": {
+              "role": "title",
+              "op": "text"
+            }
+          },
+          {
+            "k": "specText",
+            "label": "参数文字",
+            "type": "text",
+            "def": "f/4 · 1/160 s · ISO 200",
+            "bind": {
+              "role": "spec",
+              "op": "text"
+            }
+          },
+          {
+            "k": "dateText",
+            "label": "日期文字",
+            "type": "text",
+            "def": "2026.12 · 杭州",
+            "bind": {
+              "role": "date",
+              "op": "text"
+            }
+          }
+        ]
+      },
+      {
+        "title": "版式与外观",
+        "items": [
+          {
+            "k": "photoRadius",
+            "label": "照片圆角",
+            "type": "range",
+            "min": 0,
+            "max": 100,
+            "step": 2,
+            "def": 24,
+            "unit": "",
+            "bind": {
+              "role": "photo",
+              "op": "radius",
+              "k": 0.0005
+            }
+          },
+          {
+            "k": "titleSize",
+            "label": "标题字号",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "title",
+              "op": "fontScale"
+            }
+          },
+          {
+            "k": "brandHeight",
+            "label": "品牌线粗细",
+            "type": "range",
+            "min": 6,
+            "max": 32,
+            "step": 1,
+            "def": 9,
+            "unit": "",
+            "bind": {
+              "role": "brandLine",
+              "op": "h",
+              "k": 0.0004
+            }
+          },
+          {
+            "k": "gearSize",
+            "label": "机身图大小",
+            "type": "range",
+            "min": 60,
+            "max": 140,
+            "step": 5,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": "gear",
+              "op": "scale"
+            }
+          },
+          {
+            "k": "gearX",
+            "label": "机身图左右",
+            "type": "range",
+            "min": -40,
+            "max": 40,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "gear",
+              "op": "moveX",
+              "k": 0.001
+            }
+          },
+          {
+            "k": "gearY",
+            "label": "机身图上下",
+            "type": "range",
+            "min": -40,
+            "max": 40,
+            "step": 2,
+            "def": 0,
+            "unit": "",
+            "bind": {
+              "role": "gear",
+              "op": "moveY",
+              "k": 0.001
+            }
+          },
+          {
+            "k": "bottomSize",
+            "label": "底栏字号",
+            "type": "range",
+            "min": 70,
+            "max": 130,
+            "step": 2,
+            "def": 100,
+            "unit": "%",
+            "bind": {
+              "role": [
+                "spec",
+                "date"
+              ],
+              "op": "fontScale"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "aiLayers": [
+    {
+      "type": "rect",
+      "role": "paper",
+      "x": 0,
+      "y": 0,
+      "w": 1,
+      "h": 1,
+      "fill": "#F7F4EC"
+    },
+    {
+      "type": "text",
+      "role": "title",
+      "x": 0.5,
+      "y": 0.105,
+      "text": "NIKON Z6 III",
+      "size": 0.024,
+      "color": "#202523",
+      "align": "center",
+      "weight": 600,
+      "letterSpacing": 0.18,
+      "maxW": 0.84,
+      "maxLines": 1,
+      "brandStyle": true
+    },
+    {
+      "type": "rect",
+      "role": "brandLine",
+      "x": 0.43,
+      "y": 0.127,
+      "w": 0.14,
+      "h": 0.0036,
+      "fill": "#C8552F"
+    },
+    {
+      "type": "photo",
+      "role": "photo",
+      "x": 0.19,
+      "y": 0.145,
+      "w": 0.62,
+      "h": 0.62,
+      "radius": 0.012,
+      "fit": "auto"
+    },
+    {
+      "type": "rect",
+      "role": "rule",
+      "x": 0.08,
+      "y": 0.778,
+      "w": 0.84,
+      "h": 0.0016,
+      "fill": "#D6D0C2"
+    },
+    {
+      "type": "photo",
+      "role": "gearScreen",
+      "x": 0.13067,
+      "y": 0.84538,
+      "w": 0.10835,
+      "h": 0.04608,
+      "fit": "contain",
+      "radius": 0.0015,
+      "link": {
+        "role": "gear",
+        "u": 0.1336,
+        "v": 0.4608,
+        "uw": 0.4719,
+        "vh": 0.4389
+      }
+    },
+    {
+      "type": "image",
+      "role": "gear",
+      "src": "assets/devices/nikon-z6iii.webp",
+      "x": 0.1,
+      "y": 0.797,
+      "w": 0.2296,
+      "h": 0.105,
+      "portraitBox": {
+        "x": 0.14235,
+        "y": 0.79059,
+        "w": 0.1449,
+        "h": 0.14082
+      }
+    },
+    {
+      "type": "text",
+      "role": "spec",
+      "x": 0.42,
+      "y": 0.842,
+      "text": "f/4 · 1/160 s · ISO 200",
+      "size": 0.015,
+      "color": "#4A524C",
+      "align": "left",
+      "weight": 500,
+      "letterSpacing": 0.04,
+      "maxW": 0.48,
+      "maxLines": 1
+    },
+    {
+      "type": "text",
+      "role": "date",
+      "x": 0.42,
+      "y": 0.888,
+      "text": "2026.12 · 杭州",
+      "size": 0.012,
+      "color": "#8C9289",
+      "align": "left",
+      "weight": 400,
+      "letterSpacing": 0.06,
+      "maxW": 0.48,
+      "maxLines": 1
+    }
+  ]
+}

@@ -138,6 +138,50 @@ const RUN = `(async () => {
     realClick(A.$('photoLibGrid').children[4]); // 复原，供后面的风格测试核对「保留格子内容」
     await sleep(150);
 
+    // ⑤b 填充方式：裁图 / 拉伸 / 完整显示 三选，选中后写进草稿且回显
+    const fillSel = A.$('cbSlotFill');
+    add(!!fillSel && Array.from(fillSel.options).some(o => o.value === 'stretch'),
+        '填充方式下拉提供「拉伸」选项',
+        fillSel ? Array.from(fillSel.options).map(o => o.value).join(',') : 'no-select');
+    if (fillSel) {
+        const rowFill = fillSel.closest('.param-row');
+        add(!rowFill.hidden && A.$('puzzleSlotEmpty').hidden,
+            '选中格子时填充方式这一行可见', rowFill.hidden + '/' + A.$('puzzleSlotEmpty').hidden);
+        fillSel.value = 'stretch';
+        fillSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(120);
+        add(A.template.puzzle.slotFill === 'stretch',
+            '选拉伸后写进草稿 slotFill', A.template.puzzle.slotFill);
+        add(A.template.puzzle.slots[0].fillMode === 'stretch',
+            '选拉伸后同步到当前格 fillMode', A.template.puzzle.slots[0].fillMode);
+        A.refreshPuzzleUI(); await sleep(80);
+        add(A.$('cbSlotFill').value === 'stretch',
+            '刷新面板后拉伸选项正确回显', A.$('cbSlotFill').value);
+        // 复原成裁图，避免影响后续风格测试
+        A.$('cbSlotFill').value = 'cover';
+        A.$('cbSlotFill').dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(100);
+    }
+
+    // ⑤c 批量填充：一次改所有格子，不必逐格设置
+    const allFillSel = A.$('cbAllSlotFill');
+    add(!!allFillSel, '批量填充下拉存在');
+    if (allFillSel) {
+        const slotModes = () => Object.keys(A.template.puzzle.slots || {}).map(k => A.template.puzzle.slots[k] && A.template.puzzle.slots[k].fillMode);
+        add(Object.keys(A.template.puzzle.slots || {}).length > 1, '批量测试有多格可比');
+        allFillSel.value = 'stretch';
+        allFillSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(150);
+        add(slotModes().every(m => m === 'stretch'), '选全部拉伸后每一格都是 stretch', slotModes().join(','));
+        add(A.template.puzzle.slotFill === 'stretch', '批量拉伸同步写进草稿 slotFill', A.template.puzzle.slotFill);
+        allFillSel.value = 'cover';
+        allFillSel.dispatchEvent(new Event('change', { bubbles: true }));
+        await sleep(150);
+        add(slotModes().every(m => m === 'cover'), '选全部裁图后每一格都是 cover', slotModes().join(','));
+        A.refreshPuzzleUI(); await sleep(80);
+        add(A.$('cbAllSlotFill').value === 'cover', '刷新面板后批量下拉正确回显', A.$('cbAllSlotFill').value);
+    }
+
     // ⑥ 风格：改参数不改格子；手动改间距后不高亮
     A.$('puzzleStyles').querySelector('[data-val="ink"]').click();
     await sleep(200);

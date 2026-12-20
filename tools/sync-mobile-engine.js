@@ -121,19 +121,34 @@ for (const [from, to] of PAIRS) {
 const presetSrc = path.join(ROOT, 'shared', 'presets');
 const presetDst = path.join(MOBILE, 'presets');
 const srcPresetNames = new Set();
+// 桌面预设的机身素材写成 assets/devices/<id>.webp；手机端素材在 mobile/www/devices/<id>.webp。
+// 复制/打包到手机端时把 image 层的 src 前缀改写成手机端相对路径。
+function adaptMobilePreset(p) {
+    for (const key of ['aiLayers', 'layers']) {
+        const arr = p && p[key];
+        if (!Array.isArray(arr)) continue;
+        for (const l of arr) {
+            if (!l || l.type !== 'image' || typeof l.src !== 'string') continue;
+            l.src = l.src.replace(/^assets\/devices\//, 'devices/');
+        }
+    }
+    return p;
+}
 if (fs.existsSync(presetSrc)) {
     for (const name of fs.readdirSync(presetSrc).filter((n) => n.endsWith('.json'))) {
         srcPresetNames.add(name);
         const from = path.join(presetSrc, name);
         const to = path.join(presetDst, name);
-        if (fs.existsSync(to) && md5(from) === md5(to)) continue;
+        const raw = fs.readFileSync(from, 'utf8');
+        const adapted = raw.replace(/("src"\s*:\s*")assets\/devices\//g, '$1devices/');
+        if (fs.existsSync(to) && fs.readFileSync(to, 'utf8') === adapted) continue;
         if (CHECK) {
             console.error(`[sync-mobile-engine] 预设不同步: ${name}`);
             bad++;
             continue;
         }
         fs.mkdirSync(presetDst, { recursive: true });
-        fs.copyFileSync(from, to);
+        fs.writeFileSync(to, adapted, 'utf8');
     }
 }
 // 删掉的边框不能只从桌面消失：手机端目录是生成物，多出来的 JSON 一律清掉。
@@ -154,7 +169,7 @@ if (fs.existsSync(presetDst)) {
 {
     const src = path.join(presetSrc);
     const names = fs.existsSync(src) ? fs.readdirSync(src).filter((n) => n.endsWith('.json')).sort() : [];
-    const list = names.map((n) => JSON.parse(fs.readFileSync(path.join(src, n), 'utf8')));
+    const list = names.map((n) => adaptMobilePreset(JSON.parse(fs.readFileSync(path.join(src, n), 'utf8'))));
     list.forEach((p, i) => { p._fileName = names[i].replace(/\.json$/, ''); });
     const literal = `window.QF_PRESETS = ${JSON.stringify(list)};\n`;
     const to = path.join(MOBILE, 'js', 'presets-bundle.js');

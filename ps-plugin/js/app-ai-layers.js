@@ -29,6 +29,102 @@
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const clamp01 = (v) => clamp(Number(v) || 0, 0, 1);
 
+    // 预旋转照片缓存（借鉴竞品 R6）：屏幕槽里 photoRot 的实时旋转，每次重绘都要把
+    // 大图 ctx.rotate 缩放一遍；把「旋转后的位图」缓存下来，命中时直接 drawImage。
+    // 缓存 key = 图片对象 + 角度 + 源尺寸（换图/烘焙旋转换位图后自动失效）；
+    // 全局 LRU 上限 12 个变体，防内存膨胀。
+    // 只在浏览器（有 document）启用：Node 单测的 mock ctx 走原实时旋转路径，零回归。
+    const ROT_CACHE_MAX = 12;
+    let _rotCache = null;   // Map<key, {img, canvas, w, h, t}>
+    let _rotLru = 0;
+    // 图片来源身份：缓存键必须带上「哪张图」，不能只看角度和尺寸。
+    // 同一相机拍出的照片常常同尺寸（如 6000×4000），换照片后若键只剩角度+尺寸，
+    // 会命中上一张图的预旋转位图，屏幕里继续显示旧照片。
+    const _rotIds = new WeakMap();
+    let _rotIdSeq = 0;
+
+    function _rotKey(img, deg, nw, nh) {
+        let id = _rotIds.get(img);
+        if (!id) { id = ++_rotIdSeq; _rotIds.set(img, id); }
+        return id + '|' + deg + '|' + nw + 'x' + nh;
+    }
+
+    // 取旋转后的离屏位图；返回 { canvas, w, h }，未启用/失败返回 null。
+    function getRotatedBitmap(img, deg, nw, nh) {
+        if (typeof document === 'undefined' || !img) return null;
+        const d = ((Math.round(deg) % 360) + 360) % 360;
+        if (!d) return null;
+        if (!_rotCache) _rotCache = new Map();
+        const key = _rotKey(img, d, nw, nh);
+        const hit = _rotCache.get(key);
+        if (hit) { hit.t = ++_rotLru; return hit; }
+        // 生成：旋转 90/270 时外接框宽高互换
+        const rad = (d > 180 ? d - 360 : d) * Math.PI / 180;
+        const ca = Math.abs(Math.cos(rad)), sa = Math.abs(Math.sin(rad));
+        const cw = Math.round(nw * ca + nh * sa);
+        const ch = Math.round(nw * sa + nh * ca);
+        let cv;
+        try {
+            cv = document.createElement('canvas');
+            cv.width = cw; cv.height = ch;
+            const c = cv.getContext('2d');
+            c.imageSmoothingEnabled = true;
+            c.imageSmoothingQuality = 'high';
+            c.translate(cw / 2, ch / 2);
+            c.rotate(rad);
+            c.drawImage(img, -nw / 2, -nh / 2, nw, nh);
+        } catch (_) { return null; }
+        const entry = { img, canvas: cv, w: cw, h: ch, t: ++_rotLru };
+        _rotCache.set(key, entry);
+        // LRU：全局超限时淘汰最久未用的变体（Map 可遍历，按时间戳淘汰）。
+        if (_rotCache.size > ROT_CACHE_MAX) {
+            let oldestKey = null, oldestT = Infinity;
+            for (const [k, v] of _rotCache) if (v.t < oldestT) { oldestT = v.t; oldestKey = k; }
+            if (oldestKey != null) _rotCache.delete(oldestKey);
+        }
+        return entry;
+    }
+
+    function clearRotationCache() {
+        _rotCache = null;
+        _rotLru = 0;
+        // _rotIds 不清空：图片身份号必须全局单调，否则清缓存后新图可能与仍在内存里的旧图撞号，
+        // 在缓存重建后再次命中错误位图。
+    }
+
+    // 品牌字标样式：只给文字层开头的品牌词上色换字体，型号/后缀保留原样式。
+    // 字体用各家 logo 的常见字体栈近似（系统自带，不依赖外挂字体文件）：
+    //   尼康/富士/大疆/GoPro → 粗黑无衬线；索尼/佳能/徕卡/哈苏 → 衬线；松下/理光 → 中立无衬线。
+    // 颜色是品牌标志色，浅米底上偏亮的黄/白做了压暗，保证可读（style.note）。
+    const BRAND_STYLES = {
+        NIKON: { font: '"Arial Black", "Helvetica Neue", Arial, sans-serif', weight: 900, color: '#A67C00', letterSpacing: 0.02 },
+        SONY: { font: 'Georgia, "Times New Roman", serif', weight: 700, color: '#1A1A1A', letterSpacing: 0.05 },
+        CANON: { font: 'Georgia, "Times New Roman", serif', weight: 700, color: '#C8102E', letterSpacing: 0.02 },
+        FUJIFILM: { font: '"Arial Black", "Helvetica Neue", Arial, sans-serif', weight: 900, color: '#C8102E', letterSpacing: 0.02 },
+        PANASONIC: { font: 'Arial, "Helvetica Neue", sans-serif', weight: 700, color: '#1B4F9C', letterSpacing: 0.01 },
+        LEICA: { font: 'Georgia, "Times New Roman", serif', weight: 700, color: '#B31B1B', letterSpacing: 0.04 },
+        HASSELBLAD: { font: 'Georgia, "Times New Roman", serif', weight: 700, color: '#1A1A1A', letterSpacing: 0.03 },
+        DJI: { font: '"Arial Black", Arial, sans-serif', weight: 900, color: '#1A1A1A', letterSpacing: 0.04 },
+        INSTA360: { font: 'Arial, "Helvetica Neue", sans-serif', weight: 700, color: '#1A1A1A', letterSpacing: 0.02 },
+        GOPRO: { font: '"Arial Black", Arial, sans-serif', weight: 900, color: '#1A1A1A', letterSpacing: 0.02 },
+        RICOH: { font: 'Arial, "Helvetica Neue", sans-serif', weight: 700, color: '#C8102E', letterSpacing: 0.02 }
+    };
+
+    // 从文字里拆出开头的品牌词：匹配最长的已知品牌（HASSELBLAD 要先于短词），
+    // 品牌词后须是空白/结束，避免把 "NIKONIC" 之类误判。返回 null 表示这段不特殊处理。
+    function brandPrefix(text, enabled) {
+        if (!enabled) return null;
+        const s = String(text == null ? '' : text);
+        const keys = Object.keys(BRAND_STYLES).sort((a, b) => b.length - a.length);
+        for (const key of keys) {
+            if (s.slice(0, key.length).toUpperCase() !== key) continue;
+            const rest = s.slice(key.length);
+            if (rest && !/^\s/.test(rest)) continue;
+            return { key, style: BRAND_STYLES[key], rest };
+        }
+        return null;
+    }
+
     // 校验并规范化一层；不合法返回 null
     function normalize(layer) {
         if (!layer || typeof layer !== 'object') return null;
@@ -252,34 +348,57 @@
         const text = String(l.text == null ? '' : l.text);
         if (!text) return null;
 
-        const measure = (s) => {
-            ctx.font = font();
-            ctx.textAlign = 'left';
-            // 整串测量：保留连字/emoji 组合/阿拉伯文 shaping；字距按字符数线性叠加
-            const n = Array.from(s).length;
-            return Math.max(0, ctx.measureText(s).width + tracking * Math.max(0, n - 1));
+        // 品牌词分段：只给开头的品牌词（NIKON/SONY/…）换字体/颜色，型号后缀照旧。
+        // 品牌字体和字距与正文不同，测量必须按「全局字符下标」分段算，折行/居中才不会错位。
+        const bp = brandPrefix(text, l.brandStyle);
+        const headLen = bp ? bp.key.length : 0;
+        const brandFont = () => bp ? `${bp.style.weight} ${size}px ${bp.style.font}` : font();
+        const rawBrandTrack = bp ? (Number(bp.style.letterSpacing) || 0) : 0;
+        const brandTrack = clamp(rawBrandTrack > 1 ? rawBrandTrack : rawBrandTrack * size, 0, size * 0.5);
+
+        // 量一段字符串，base 是它在整串里的起始下标；无品牌时走原来的整串测量（保留连字）。
+        const measure = (s, base) => {
+            const chars = Array.from(s);
+            base = base || 0;
+            if (!bp) {
+                ctx.font = font();
+                ctx.textAlign = 'left';
+                return Math.max(0, ctx.measureText(s).width + tracking * Math.max(0, chars.length - 1));
+            }
+            let w = 0;
+            for (let k = 0; k < chars.length; k++) {
+                const gi = base + k;
+                ctx.font = gi < headLen ? brandFont() : font();
+                w += ctx.measureText(chars[k]).width;
+                if (k > 0) w += (base + k - 1 < headLen) ? brandTrack : tracking;
+            }
+            return Math.max(0, w);
         };
         const wrap = (maxW) => {
             const lines = [];
-            let cur = '';
+            let cur = '', lineBase = 0, gi = 0;
             for (const ch of Array.from(text)) {
-                if (ch === '\n') { lines.push(cur); cur = ''; continue; }
+                if (ch === '\n') { lines.push({ text: cur, base: lineBase }); cur = ''; gi++; lineBase = gi; continue; }
                 const test = cur + ch;
-                if (cur && measure(test) > maxW) { lines.push(cur); cur = ch; }
-                else cur = test;
+                if (cur && measure(test, lineBase) > maxW) {
+                    lines.push({ text: cur, base: lineBase });
+                    cur = ch; lineBase = gi;
+                } else cur = test;
+                gi++;
             }
-            if (cur || !lines.length) lines.push(cur);
+            if (cur || !lines.length) lines.push({ text: cur, base: lineBase });
             return lines;
         };
-        const truncate = (line, maxW) => {
-            if (measure(line) <= maxW + 0.5) return line;
+        const truncate = (obj, maxW) => {
+            const line = obj.text;
+            if (measure(line, obj.base) <= maxW + 0.5) return obj;
             const ell = '…';
             let out = '';
             for (const ch of Array.from(line)) {
-                if (measure(out + ch + ell) > maxW) break;
+                if (measure(out + ch + ell, obj.base) > maxW) break;
                 out += ch;
             }
-            return out ? out + ell : '';
+            return { text: out ? out + ell : '', base: obj.base };
         };
 
         // 出血文字的 maxW 按「画布宽的倍数」解释，不受 maxWidthPx 的 0..1 像素口径限制。
@@ -292,7 +411,7 @@
         // 先缩字号，再截断；保证最终每一行都放得进 maxW，整块放得进画布。
         for (let attempt = 0; attempt < 16; attempt++) {
             lines = wrap(maxW);
-            const tooWide = lines.some((ln) => measure(ln) > maxW + 0.5);
+            const tooWide = lines.some((o) => measure(o.text, o.base) > maxW + 0.5);
             const tooMany = lines.length > maxLines;
             const lineH = size * 1.25;
             const blockH = (lines.length - 1) * lineH + size * 1.15;
@@ -302,18 +421,18 @@
         }
         lines = wrap(maxW);
         if (lines.length > maxLines) lines.length = maxLines;
-        lines = lines.map((ln) => truncate(ln, maxW)).filter((ln, i) => ln || i === 0);
+        lines = lines.map((o) => truncate(o, maxW)).filter((o, i) => o.text || i === 0);
         if (!lines.length) return null;
 
         const lineH = size * 1.25;
         const minY = size * 0.95;          // 预留 ascender
         const maxY = H - size * 0.25;      // 预留 descender，避免基线贴底被裁
         const firstY = clamp(y - (lines.length - 1) * lineH / 2, minY, Math.max(minY, maxY - (lines.length - 1) * lineH));
-        const perLine = lines.map((ln, i) => {
-            const w = measure(ln);
+        const perLine = lines.map((o, i) => {
+            const w = measure(o.text, o.base);
             let sx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
             if (!l.allowBleed) sx = w <= W ? clamp(sx, 0, W - w) : 0;
-            return { text: ln, x: sx, w, y: clamp(firstY + i * lineH, minY, maxY) };
+            return { text: o.text, base: o.base, x: sx, w, y: clamp(firstY + i * lineH, minY, maxY) };
         });
         const left = Math.min(...perLine.map((p) => p.x));
         const right = Math.max(...perLine.map((p) => p.x + p.w));
@@ -323,7 +442,8 @@
             x, y, align, size, font: font(), weight, fontFamily, tracking,
             opacity: l.opacity != null ? clamp01(l.opacity) : 1,
             color: l.color || '#ffffff',
-            lines, perLine, lineH, firstY, minY, maxY, maxW,
+            lines: lines.map((o) => o.text), perLine, lineH, firstY, minY, maxY, maxW,
+            brand: bp ? { key: bp.key, color: bp.style.color, headLen, font: brandFont(), tracking: brandTrack } : null,
             left, top, lw: right - left, lh: bottom - top,
             cx: (left + right) / 2, cy: (top + bottom) / 2
         };
@@ -358,15 +478,21 @@
                 ctx.fillStyle = withAlpha(m.color, m.opacity);
             }
             for (const p of m.perLine) {
-                if (!m.tracking) {
-                    // 没有额外字距时整行绘制，浏览器保留连字与组合字符
+                // 品牌词分段：逐字按各自的字体/颜色/字距画；拼接宽度与 measure 的分段计算一致。
+                // 没有品牌时保持原来的整行/逐字两条路径（连字与组合字符不受影响）。
+                const brand = m.brand;
+                if (!brand && !m.tracking) {
                     ctx.fillText(p.text, p.x, p.y);
                     continue;
                 }
                 let cx = p.x;
-                for (const ch of Array.from(p.text)) {
-                    ctx.fillText(ch, cx, p.y);
-                    cx += ctx.measureText(ch).width + m.tracking;
+                const chars = Array.from(p.text);
+                for (let k = 0; k < chars.length; k++) {
+                    const isBrand = !!brand && (p.base + k) < brand.headLen;
+                    ctx.font = isBrand ? brand.font : m.font;
+                    ctx.fillStyle = withAlpha(isBrand ? brand.color : m.color, m.opacity);
+                    ctx.fillText(chars[k], cx, p.y);
+                    cx += ctx.measureText(chars[k]).width + (isBrand ? brand.tracking : m.tracking);
                 }
             }
         } finally { ctx.restore(); }
@@ -590,9 +716,11 @@
     // 背景层能否完整显示：contain 时照片面积 / 槽位面积 = min(rp/rs, rs/rp)。
     // 低于 0.6 说明照片会被缩成一小条、四周露白太多，改走 cover 裁切铺满。
     const BG_AUTO_MIN_COVERAGE = 0.6;
+    // fit:auto 横竖不匹配时，照片沿「更宽的那一轴」撑到画布可用范围，每边留 4.5% 画布边距。
+    const AUTO_GROW_MARGIN = 0.045;
     function resolvePhotoFit(slot, nw, nh, w, h) {
         const fit = slot && slot.fit;
-        if (fit !== 'auto') return fit === 'contain' ? 'contain' : 'cover';
+        if (fit !== 'auto' && fit !== 'smart') return fit === 'contain' ? 'contain' : 'cover';
         if (!(nw > 0) || !(nh > 0) || !(w > 0) || !(h > 0)) return 'cover';
         const rp = nw / nh;
         // fitBasis：指定判定用的槽位比例（归一化 [w,h]），而不是各层自己的槽位。
@@ -600,12 +728,57 @@
         // 各自判 auto 会一个 contain 一个 cover；统一按画布比例判定，两处就必然一致。
         const basis = slot && slot.fitBasis;
         const rs = basis && basis[0] > 0 && basis[1] > 0 ? basis[0] / basis[1] : w / h;
-        return Math.min(rp / rs, rs / rp) >= BG_AUTO_MIN_COVERAGE ? 'contain' : 'cover';
+        const close = Math.min(rp / rs, rs / rp) >= BG_AUTO_MIN_COVERAGE;
+        if (fit === 'smart') {
+            // smart（机身屏幕槽用）：比例接近（横图进横屏）就铺满屏幕；竖图/方图塞进
+            // 横屏这类比例悬殊时完整显示，整张都在屏幕里、不再被裁成一条或只剩上半。
+            // 照片转过 90/270 时，可见比例的横竖会互换（横图转 90° 变竖图），判定时
+            // 必须按旋转后的有效比例，否则「横图转 90° 塞进横屏」会被误判成 cover 裁成一条。
+            const prot = ((Number(slot && slot.photoRot) || 0) % 360 + 360) % 360;
+            const quarter = prot === 90 || prot === 270;
+            const effRp = quarter ? nh / nw : rp;
+            const effClose = Math.min(effRp / rs, rs / effRp) >= BG_AUTO_MIN_COVERAGE;
+            return effClose ? 'cover' : 'contain';
+        }
+        return close ? 'contain' : 'cover';
+    }
+
+    // fit:auto 的展示框（像素坐标）：决定照片画多大、裁不裁。
+    //  - 横竖接近（覆盖率 ≥ 阈值）：原槽 contain 完整显示（与旧版一致）。
+    //  - 横图进竖槽 / 竖图进横槽：不缩在窄槽里显小，也不硬裁得只剩中间一条；
+    //    改为把展示框沿照片较宽的那一轴撑到画布可用宽度（保留边距），中心不动、
+    //    按原比例完整显示。例：2:3 竖版海报里的 3:2 横图，从 74% 宽撑到约 91% 宽。
+    //  - fitBasis / 非 auto：不参与（上下拼要靠统一比例判定）。
+    // 返回 { x, y, w, h, fit, grown }；fit 为 null 时调用方按 resolvePhotoFit 判定。
+    function autoPhotoBox(slot, nw, nh, W, H) {
+        const sx = Number(slot && slot.x) || 0;
+        const sy = Number(slot && slot.y) || 0;
+        const sw = (Number(slot && slot.w) || 0) * W;
+        const sh = (Number(slot && slot.h) || 0) * H;
+        const base = { x: sx * W, y: sy * H, w: sw, h: sh, fit: null, grown: false };
+        if (!slot || slot.fit !== 'auto' || slot.fitBasis) return base;
+        if (!(nw > 0) || !(nh > 0) || !(sw > 0) || !(sh > 0) || !(W > 0) || !(H > 0)) return base;
+        const rp = nw / nh, rs = sw / sh;
+        if (Math.min(rp / rs, rs / rp) >= BG_AUTO_MIN_COVERAGE) { base.fit = 'contain'; return base; }
+        const cx = base.x + sw / 2, cy = base.y + sh / 2;
+        let nw2, nh2;
+        if (rp > rs) {
+            // 横图：横向撑开，高度按原比例（比原槽更矮，不挤占上下文字区）
+            const avail = Math.max(sw, 2 * Math.min(cx, W - cx) - 2 * AUTO_GROW_MARGIN * W);
+            nw2 = avail; nh2 = nw2 / rp;
+        } else {
+            // 竖图：纵向撑开，宽度按原比例
+            const avail = Math.max(sh, 2 * Math.min(cy, H - cy) - 2 * AUTO_GROW_MARGIN * H);
+            nh2 = avail; nw2 = nh2 * rp;
+        }
+        base.x = cx - nw2 / 2; base.y = cy - nh2 / 2; base.w = nw2; base.h = nh2;
+        base.fit = 'contain'; base.grown = true;
+        return base;
     }
 
     // blurScale 只作用于 role:'bg' 的虚化底片：机型卡背景模糊滑块用它把
     // 编译器写死的 blur 倍率化（100% = 1 倍 = 原样）。其它照片槽不受影响。
-    function photoSlot(layer, blurScale) {
+    function photoSlot(layer, blurScale, bgBrightScale) {
         const src = layer || {};
         let x = clamp01(src.x != null ? src.x : 0.08);
         let y = clamp01(src.y != null ? src.y : 0.08);
@@ -613,14 +786,27 @@
         let h = clamp(Number(src.h) || 0.84, 0.02, 1 - y);
         if (!(w > 0.02)) w = Math.max(0.02, 1 - x);
         if (!(h > 0.02)) h = Math.max(0.02, 1 - y);
+        const isBg = String(src.role || '').toLowerCase() === 'bg';
+        const bright = isBg && bgBrightScale != null && isFinite(Number(bgBrightScale))
+            ? Math.max(0, Number(bgBrightScale)) : 1;
         return {
             x, y, w, h,
+            // 照片槽可选透明度：剪影里的「屏幕照片」要与机身剪影同淡，别在 16% 的机身上亮一块。
+            opacity: src.opacity != null ? clamp01(Number(src.opacity)) : 1,
             radius: Number(src.radius) || 0,
-            fit: src.fit === 'auto' ? 'auto' : (src.fit === 'contain' ? 'contain' : 'cover'),
+            fit: src.fit === 'auto' ? 'auto' : (src.fit === 'smart' ? 'smart' : (src.fit === 'contain' ? 'contain' : 'cover')),
             fitBasis: Array.isArray(src.fitBasis) && src.fitBasis.length === 2 ? src.fitBasis : null,
-            isBg: String(src.role || '').toLowerCase() === 'bg',
+            isBg,
+            // 虚化底片亮度倍率：1 = 原样（默认），0 = 全黑，2 = 两倍亮；前景照片永远 1。
+            bright,
+            // 跟随机身联动的屏幕槽（link）：槽位会随机身一起转，但屏幕里的原图要始终正立，
+            // drawPhoto 会把槽位旋转从内容角度里抵消（photoRot 仍表示画面最终的可见角度）。
+            linked: !!(src.link && src.link.role),
+            // 机身屏幕洞（机型卡片）：contain 露出的空位要铺 LCD 熄屏黑底，而不是画布底色。
+            // 预设屏幕槽靠 linked 触发黑底；机型卡片不走 link，用显式 lcd 标记。
+            lcd: !!(src.lcd),
             // 照片在槽位内部的取景：缩放倍数 + 相对槽宽高的偏移（0 = 居中）。
-            // 相机卡片最需要这个——用户想把屏幕里的照片往上挪一点、露出更多天空。
+            // 相机卡片最需要这个——用户想把屏幕里的照片往上挪一点，露出更多天空。
             zoom: clamp(Number(src.zoom) || 1, 0.2, 6),
             // 槽位旋转（度，绕槽中心）：左右拼的机身倒过来时，屏幕里的照片必须一起倒。
             rotate: Number(src.rotate) || 0,
@@ -629,7 +815,7 @@
             photoRot: ((Number(src.photoRot) || 0) % 360 + 360) % 360,
             // 模糊：做「用照片自己当背景」时用，单位画布像素（<=1 按画布高比例）
             blur: clamp(Number(src.blur) || 0, 0, 120)
-                * (String(src.role || '').toLowerCase() === 'bg' && isFinite(blurScale)
+                * (isBg && isFinite(blurScale)
                     ? Math.max(0, blurScale) : 1),
             offsetX: clamp(Number(src.offsetX) || 0, -1, 1),
             offsetY: clamp(Number(src.offsetY) || 0, -1, 1)
@@ -766,13 +952,17 @@
         const nw = img.naturalWidth || img.width || 0;
         const nh = img.naturalHeight || img.height || 0;
         if (!nw || !nh) return;
-        const x = slot.x * W, y = slot.y * H, w = slot.w * W, h = slot.h * H;
+        // fit:auto 横竖不匹配时展示框会撑大（见 autoPhotoBox）；槽位几何全部用展示框算。
+        const pbox = autoPhotoBox(slot, nw, nh, W, H);
+        let x = pbox.x, y = pbox.y, w = pbox.w, h = pbox.h;
+        if (W > 0 && H > 0) slot._drawRect = { x, y, w, h };
         if (w <= 0 || h <= 0) return;
         // 背景 auto：照片放得下就整张显示，放不下（会缩成一条）就裁切铺满。
-        const fit = resolvePhotoFit(slot, nw, nh, w, h);
-        // 完整显示时四周可能留一点白：先用同一张照片铺一层同倍虚化的延展垫底，
-        // 留白处就是同图的柔和外沿，不是画布底色。cover 时本来就铺满，无需垫底。
-        if (slot.isBg && fit === 'contain') {
+        const fit = pbox.fit || resolvePhotoFit(slot, nw, nh, w, h);
+        // 完整显示时四周可能留一点白：用同一张照片铺一层同倍虚化的延展垫底（仅限
+        // 虚化背景底片 role:'bg'）。机身屏幕槽走「原图优先」：完整显示原图、绝不裁切，
+        // 也不拿虚化/同图填充去伪造留白；机身随图转向后屏幕本身就是竖槽，原图自然铺满。
+        if (fit === 'contain' && slot.isBg) {
             drawPhoto(ctx, img, W, H, Object.assign({}, slot, { fit: 'cover', isBg: false }));
         }
         // 槽位带 rotate 时（左右拼的倒置机身），整槽绕中心转，照片跟着倒过去。
@@ -780,21 +970,49 @@
         const rot = Number(slot.rotate) || 0;
         ctx.save();
         try {
+            if (slot.opacity != null && slot.opacity < 1) ctx.globalAlpha = clamp01(slot.opacity);
             beginRotate(ctx, x, y, w, h, rot);
             const bx = rot ? 0 : x, by = rot ? 0 : y;
             roundRectPath(ctx, bx, by, w, h, radiusPx(slot.radius, w, h));
             ctx.clip();
-            // 这里刻意不铺底色：机型卡片把机身画在照片**之前**，照片缩小时
-            // 露出来的就是相机屏幕本身（黑屏 + 反光），比人造的黑底/白底都真。
-            // 普通边框底下没有图，露画布底色——那是它们自己的事，不在这里兜。
+            // 机身素材的屏幕是「纯透明洞」（alpha=0），不是自带黑底的 LCD。
+            // 照片 contain 缩小后，洞里漏出的会是画布底色（米色/白），不像相机。
+            // 所以联动屏幕槽先铺一层真实 LCD 熄屏底：深黑渐变 + 极淡玻璃反光，
+            // 再把完整原图叠上去——未填满的地方就是相机自己的黑屏，全机型通吃。
+            // 普通边框的非联动照片槽不铺，继续露画布底色（它们底下本来就没有屏幕）。
+            // 机型卡片屏幕洞用 lcd 标记（不走 link）同样铺底，让 contain 留白像真相机黑屏。
+            if (slot.linked || slot.lcd) {
+                const lcd = ctx.createLinearGradient(bx, by, bx + w * 0.35, by + h);
+                lcd.addColorStop(0, '#131820');
+                lcd.addColorStop(0.45, '#080b0f');
+                lcd.addColorStop(1, '#030405');
+                ctx.fillStyle = lcd;
+                ctx.fillRect(bx, by, w, h);
+                // 一道斜向玻璃反光，淡到几乎看不见，但能读出「这是屏幕不是洞」。
+                const sheen = ctx.createLinearGradient(bx, by, bx + w, by + h * 0.55);
+                sheen.addColorStop(0, 'rgba(255,255,255,0.055)');
+                sheen.addColorStop(0.3, 'rgba(255,255,255,0.012)');
+                sheen.addColorStop(0.31, 'rgba(255,255,255,0)');
+                sheen.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = sheen;
+                ctx.fillRect(bx, by, w, h);
+            }
             const zoom = slot.zoom || 1;
             // 模糊值 <=1 按画布高比例算（0.02 ≈ 画布高 2%），>1 按像素。
             // 写死像素的话，预览 400px 和导出 4000px 会是两种模糊程度。
             const blurPx = slot.blur > 0 ? (slot.blur <= 1 ? slot.blur * H : slot.blur) : 0;
-            ctx.filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : 'none';
+            const filters = [];
+            if (blurPx > 0) filters.push('blur(' + blurPx + 'px)');
+            // 虚化底片亮度（机型卡「背景亮度」滑杆）：默认 1 时不入滤镜串，旧渲染逐像素不变。
+            const bright = Number(slot.bright);
+            if (isFinite(bright) && Math.abs(bright - 1) > 1e-6) filters.push('brightness(' + Math.max(0, bright) + ')');
+            ctx.filter = filters.length ? filters.join(' ') : 'none';
             const ox = clamp(Number(slot.offsetX) || 0, -1, 1);
             const oy = clamp(Number(slot.offsetY) || 0, -1, 1);
-            const prot = ((Number(slot.photoRot) || 0) % 360 + 360) % 360;
+            // linked 屏幕槽：机身/槽位转了 rotate，画面仍按 photoRot 的可见角度正立呈现，
+            // 所以槽内实际要转的角 = photoRot - slot.rotate（默认 0 → 跟着抵消成 0° 正立）。
+            const rawProt = ((Number(slot.photoRot) || 0) % 360 + 360) % 360;
+            const prot = slot.linked ? ((rawProt - rot) % 360 + 360) % 360 : rawProt;
             const draw = (dw, dh) => {
                 // 偏移按「还能挪多少」算：±1 = 照片边缘正好贴到槽边。
                 // 用槽宽比例算会挪过头，屏幕边上就漏出底色了。
@@ -844,16 +1062,27 @@
                     const k = (fit === 'contain'
                         ? Math.min(w / boxW, h / boxH)
                         : Math.max(w / boxW, h / boxH)) * zoom;
-                    const dw = nw * k, dh = nh * k;
                     // 偏移分母按旋转后照片的外接框（铺在槽位平面上的实际宽高）算
                     const aw = boxW * k, ah = boxH * k;
                     const maxOx = Math.max(0, (aw - w) / 2);
                     const maxOy = Math.max(0, (ah - h) / 2);
                     slot._maxOx = maxOx;
                     slot._maxOy = maxOy;
-                    ctx.translate(bx + w / 2 + ox * maxOx, by + h / 2 + oy * maxOy);
-                    ctx.rotate(rad);
-                    ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+                    // 缓存命中（浏览器）：缓存位图已是「转正」的外接框，直接缩放 drawImage，
+                    // 省掉每次重绘的 ctx.rotate + 大图重采样。视觉与下面的实时路径一致。
+                    const cached = getRotatedBitmap(img, prot, nw, nh);
+                    if (cached && cached.canvas) {
+                        ctx.drawImage(cached.canvas,
+                            bx + (w - aw) / 2 + ox * maxOx,
+                            by + (h - ah) / 2 + oy * maxOy,
+                            aw, ah);
+                    } else {
+                        // fallback（Node mock / 缓存失败）：原实时旋转路径，逐像素等价。
+                        const dw = nw * k, dh = nh * k;
+                        ctx.translate(bx + w / 2 + ox * maxOx, by + h / 2 + oy * maxOy);
+                        ctx.rotate(rad);
+                        ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+                    }
                 }
             }
         } finally { ctx.restore(); }
@@ -882,9 +1111,10 @@
     }
 
     return {
-        TYPES, normalize, withAlpha, drawLayer, drawText, textLayout, render, loadImage, forgetImage,
-        findPhotoIndex, findPhotoIndexes, fallbackPhotoIndex, photoSlot, resolvePhotoFit, BG_AUTO_MIN_COVERAGE,
+        TYPES, BRAND_STYLES, brandPrefix, normalize, withAlpha, drawLayer, drawText, textLayout, render, loadImage, forgetImage,
+        findPhotoIndex, findPhotoIndexes, fallbackPhotoIndex, photoSlot, resolvePhotoFit, autoPhotoBox, BG_AUTO_MIN_COVERAGE,
         computeFrameSize, deviceCanvasBox, drawPhoto, renderToCanvas, parseCanvasRatio, preloadImages,
-        layerBounds, hitTest, layerCenter, moveLayer, setLayerCenter, scaleLayer
+        layerBounds, hitTest, layerCenter, moveLayer, setLayerCenter, scaleLayer,
+        clearRotationCache
     };
 });

@@ -122,7 +122,13 @@ function checkAiDoc(file, data) {
             }
         }
     });
-    if (photos !== 1) errors.push(`${where('layers')}: 必须有且只有一个 photo 图层（当前 ${photos} 个）`);
+    if (photos < 1) {
+        errors.push(`${where('layers')}: 必须有至少一个 photo 图层（当前 ${photos} 个）`);
+    } else if (photos > 1 && !/^\s*\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?\s*$/.test(String(data.canvasRatio || ''))) {
+        // 多个照片槽（如「机身屏幕里的取景照片」跟主照片同画同一张）是合法构图，
+        // 但必须写死 canvasRatio：否则画布按哪个槽反推有歧义，预览/导出会跳比例。
+        errors.push(`${where('layers')}: 多个 photo 图层（${photos} 个）时必须把 canvasRatio 写成固定比例`);
+    }
 }
 
 function checkWallDoc(file, data) {

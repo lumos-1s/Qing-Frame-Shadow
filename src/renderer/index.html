@@ -828,6 +828,10 @@
 
                         <!-- ══ 画布子页：边框 ══ -->
                         <div class="canvas-sub" id="panel-border" hidden>
+                            <!-- 机型驱动预设（机身剪影角标 / 档案卡 / 进化轴 / 参数刻度尺）的专属参数：
+                                 滑块与文字由 app-preset-params.js 按模板里的 presetParams 动态生成，
+                                 和下面 5 个 ctl-grp-layers 图层组互斥。 -->
+                            <div id="presetParamPanel" class="pp-root" hidden></div>
                             <!-- 预设自带边框（相框样式 / 卡片模糊底）时，下面 5 个图层组全部不适用。
                                  不把整页留空：说明为什么为空，给出可逐项编辑的预设数量与换用建议。 -->
                             <div class="border-preset-state" id="borderPresetState" hidden>
@@ -1049,6 +1053,16 @@
                                     <input type="range" id="dfZoom" min="60" max="200" value="100" step="1" title="双击回到 100%">
                                     <span class="df-val" id="dfValZoom">100%</span>
                                 </div>
+                                <!-- 机身旋转：机身连同屏幕里的照片一起转（照片始终卡在屏幕洞里） -->
+                                <div class="device-spin" id="deviceBodySpin" hidden>
+                                    <div class="df-title">机身旋转</div>
+                                    <div class="ds-row" data-body-spin>
+                                        <label>机身</label>
+                                        <button class="ds-btn" type="button" data-body-spin-dir="-1" title="机身逆时针转 90°，屏幕里的照片一起转" aria-label="机身逆时针旋转 90°">↺</button>
+                                        <span class="ds-val" id="dsBodyVal">0°</span>
+                                        <button class="ds-btn" type="button" data-body-spin-dir="1" title="机身顺时针转 90°，屏幕里的照片一起转" aria-label="机身顺时针旋转 90°">↻</button>
+                                    </div>
+                                </div>
                                 <!-- 照片旋转：上下拼 / 左右拼的两侧各转各的，只转槽里的照片，机身与槽位不动 -->
                                 <div class="device-spin" id="deviceSpin" hidden>
                                     <div class="df-title">照片旋转</div>
@@ -1089,6 +1103,12 @@
                                         <button type="button" class="dev-switch" id="btnDeviceBgBlurToggle"
                                                 role="switch" aria-pressed="true"
                                                 title="开启 / 关闭背景模糊"><span class="dev-switch-label">已开启</span></button>
+                                    </div>
+                                    <div class="param-row" id="rowDeviceBgBright" hidden>
+                                        <label for="dfBgBright">亮度</label>
+                                        <input type="range" id="dfBgBright" class="ctl-rng" min="0" max="200" step="5" value="100"
+                                               title="虚化背景的亮度；100% = 原样，0% = 全黑，200% = 两倍亮（只影响背景，不影响屏幕主照片）" />
+                                        <span class="pval" id="lblDeviceBgBright"></span>
                                     </div>
                                 </div>
                                 <div class="dev-bg-pane" id="grpCanvasBg" hidden>
@@ -1646,9 +1666,61 @@
 
                     <!-- ══ Tab7 拼图 ══ -->
                     <div class="tab-panel" id="panel-puzzle">
-                        <div class="param-group">
-                            <div class="pg-title collapsible">拼图布局</div>
-                            <div class="el-status" id="lblPuzzleSlot">当前格子：未启用</div>
+                        <div class="param-group" id="grpPuzzleLayout">
+                            <div class="pg-title collapsible">拼图布局<button type="button" class="pz-help-btn" id="btnPuzzleHelp" aria-label="拼图操作提示" aria-expanded="false" title="点画布选中格子，再点左侧照片放入；勾选多张后用「一键铺满」按勾选顺序填入。">?</button></div>
+                            <div class="pz-help-pop" id="puzzleHelpPop" hidden>点画布选中格子，再点左侧照片放入；勾选多张后用「一键铺满」按勾选顺序填入。</div>
+                            <div class="btn-row btn-12" id="puzzleLayouts"></div>
+                            <div class="pz-style-label">风格<span class="pz-style-custom" id="puzzleStyleCustom" hidden>已自定义</span></div>
+                            <div class="btn-row btn-3" id="puzzleStyles"></div>
+                            <div class="btn-row btn-2">
+                                <button class="mini-btn" id="btnPuzzleRepuzzle" title="按胶片条勾选顺序重新铺满全部格子（覆盖已有图片），并重置每格图片的位置/缩放/旋转；没勾选时用当前主图">一键铺满</button>
+                                <details class="pz-more" id="puzzleMore">
+                                    <summary class="mini-btn" title="更多拼图操作：补满空位 / 重置图片变换 / 恢复分隔线">更多 ▾</summary>
+                                    <div class="pz-more-menu" role="menu">
+                                        <button type="button" class="mini-btn" id="btnPuzzleFillEmpty" title="只给还没放图的空格补图（优先用胶片条里未入格的照片），已放好的格子完全不动">补满空位</button>
+                                        <button type="button" class="mini-btn" id="btnResetAllSlots" title="清掉所有格子里的图片缩放、偏移和旋转；照片、字幕和格子大小都不动">重置图片变换</button>
+                                        <button type="button" class="mini-btn" id="btnResetPuzzleAxes" title="把拖动过的分隔线恢复到版式默认比例，格子恢复默认大小">恢复分隔线</button>
+                                    </div>
+                                </details>
+                            </div>
+                        </div>
+
+                        <div class="param-row" id="rowAllSlotFill">
+                            <label>批量填充</label>
+                            <select id="cbAllSlotFill" class="ctl-sel" title="一次把所有格子的填充方式设为同一种；仍可在下方「当前格子」里单独覆盖某一格">
+                                <option value="cover">全部裁图（保持比例）</option>
+                                <option value="stretch">全部拉伸（铺满格子）</option>
+                                <option value="contain">全部完整显示（留白）</option>
+                                <option value="mixed" disabled>多种（逐格设置）</option>
+                            </select>
+                        </div>
+
+                        <div class="param-group" id="puzzleCanvasGroup">
+                            <div class="pg-title collapsible">画布与底色</div>
+                            <div class="param-row"><label>底色</label><input type="color" id="cpPuzzleBorder" class="ctl-cl" value="#ffffff" title="整张画布的底色，也是格子之间的分隔线颜色；模糊照片底模式下不生效" /><span class="pz-hex" id="lblPuzzleBorderHex">#FFFFFF</span></div>
+                            <div class="param-row"><label>常用色</label><div class="canvas-swatches pz-bg-swatches" id="puzzleBgSwatches" role="group" aria-label="常用底色"></div></div>
+                            <div class="param-row">
+                                <label>背景</label>
+                                <select id="cbPuzzleBg" class="ctl-sel">
+                                    <option value="0">白色</option>
+                                    <option value="1">模糊照片底</option>
+                                </select>
+                            </div>
+                            <div class="param-row">
+                                <label>画布比例</label>
+                                <select id="cbPuzzleCanvas" class="ctl-sel">
+                                    <option value="auto">自动</option>
+                                    <option value="1:1">1:1</option>
+                                    <option value="3:4">3:4</option>
+                                    <option value="4:3">4:3</option>
+                                    <option value="9:16">9:16</option>
+                                    <option value="16:9">16:9</option>
+                                    <option value="2:3">2:3</option>
+                                    <option value="3:2">3:2</option>
+                                </select>
+                            </div>
+                        </div>
+
                         <div id="puzzleSlotBar" class="puzzle-slot-bar" role="toolbar" aria-label="选中格子操作" hidden>
                             <span class="psb-title" id="psbTitle">格子</span>
                             <button id="psbReplace" type="button" title="从文件选择一张照片替换这一格">替换</button>
@@ -1656,17 +1728,20 @@
                             <button id="psbReset" type="button" title="重置这一格图片的缩放和偏移，格子大小不变">图片复位</button>
                             <button id="psbClear" type="button" title="清空这一格（照片仍留在胶片条）">清空</button>
                         </div>
-                            <div class="btn-row btn-12" id="puzzleLayouts"></div>
-                            <div class="pz-hint">点画布选中格子，再点左侧照片放入；勾选多张后用「一键铺满」按勾选顺序填入。</div>
-                            <div class="pz-style-label">风格</div>
-                            <div class="btn-row btn-3" id="puzzleStyles"></div>
-                            <div class="btn-row btn-2">
-                                <button class="mini-btn" id="btnPuzzleRepuzzle" title="按胶片条勾选顺序重新铺满全部格子（覆盖已有图片），并重置每格图片的位置/缩放/旋转；没勾选时用当前主图">一键铺满</button>
-                                <button class="mini-btn" id="btnPuzzleFillEmpty" title="只给还没放图的空格补图（优先用胶片条里未入格的照片），已放好的格子完全不动">补满空位</button>
-                            </div>
-                            <div class="btn-row btn-2">
-                                <button class="mini-btn" id="btnResetAllSlots" title="清掉所有格子里的图片缩放、偏移和旋转；照片、字幕和格子大小都不动">重置图片变换</button>
-                                <button class="mini-btn" id="btnResetPuzzleAxes" title="把拖动过的分隔线恢复到版式默认比例，格子恢复默认大小">恢复分隔线</button>
+
+                        <div class="param-group" id="puzzleSlotGroup">
+                            <div class="pg-title collapsible">当前格子</div>
+                            <div class="pz-slot-empty" id="puzzleSlotEmpty">点画布选中格子，单独调偏移 / 缩放 / 裁剪。</div>
+                            <div class="param-row" id="rowSlotOffsetX"><label>图片偏移 X</label><input type="range" id="slSlotOffsetX" class="ctl-rng" min="-100" max="100" value="0" /><span class="pval" id="lblSlotOffsetX"></span></div>
+                            <div class="param-row" id="rowSlotOffsetY"><label>图片偏移 Y</label><input type="range" id="slSlotOffsetY" class="ctl-rng" min="-100" max="100" value="0" /><span class="pval" id="lblSlotOffsetY"></span></div>
+                            <div class="param-row" id="rowSlotZoom"><label>图片缩放</label><input type="range" id="slSlotZoom" class="ctl-rng" min="100" max="400" value="100" /><span class="pval" id="lblSlotZoom"></span></div>
+                            <div class="param-row" id="rowSlotFill">
+                                <label>填充方式</label>
+                                <select id="cbSlotFill" class="ctl-sel" title="裁图＝保持比例铺满并裁掉多余；拉伸＝无视比例直接铺满格子（可能变形）；完整显示＝不裁不拉，框内留白">
+                                    <option value="cover">裁图（保持比例）</option>
+                                    <option value="stretch">拉伸（铺满格子）</option>
+                                    <option value="contain">完整显示（留白）</option>
+                                </select>
                             </div>
                         </div>
 
@@ -1684,9 +1759,41 @@
                             <div class="param-row"><label>年份数字</label><input type="text" id="tfWallYear" class="ctl-tx" value="2026" maxlength="4" placeholder="四位数字" title="直接输入四位数字即可修改；输入后会自动取消「跟随今年」" /></div>
                             <div class="param-row"><label>数字占宽</label><input type="range" id="slWallSize" class="ctl-rng" min="50" max="100" step="1" value="90" /><span class="pval" id="lblWallSize">90%</span></div>
                             <div class="param-row"><label>位置</label><select id="selWallPos" class="ctl-sel"><option value="top">靠上</option><option value="middle" selected>居中</option><option value="bottom">靠下</option></select></div>
-                            <div class="param-row"><label>不透明度</label><input type="range" id="slWallOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" /><span class="pval" id="lblWallOpacity">100%</span></div>
-                            <div class="param-row chk-row"><label>只描边</label><input type="checkbox" id="chkWallOutline" class="ctl-chk" title="只留渐变轮廓，字腔透出照片" /></div>
-                            <div class="param-row"><label>渐变起色</label><input type="color" id="cpWallFrom" class="ctl-color" value="#ff7898" /><label>终色</label><input type="color" id="cpWallTo" class="ctl-color" value="#ffc94f" /></div>
+                            <div class="param-row" id="rowWallOpacity"><label>不透明度</label><input type="range" id="slWallOpacity" class="ctl-rng" min="0" max="100" step="1" value="100" /><span class="pval" id="lblWallOpacity">100%</span></div>
+                            <div class="param-row"><label>年份样式</label>
+                                <select id="cbWallStyle" class="ctl-sel" title="实心 / 只描边 / 镂空·照片大图 / 镂空·照片小图 / 镂空·透明">
+                                    <option value="fill">渐变实心</option>
+                                    <option value="outline">只描边</option>
+                                    <option value="photo">镂空 · 照片大图</option>
+                                    <option value="thumb">镂空 · 照片小图</option>
+                                    <option value="clear">镂空 · 透明</option>
+                                </select>
+                                <input type="checkbox" id="chkWallOutline" class="ctl-chk" hidden />
+                            </div>
+                            <div class="param-row" id="rowWallStroke"><label>笔画粗细</label>
+                                <select id="cbWallStroke" class="ctl-sel" title="镂空样式下笔画越粗，孔内越大；粗 0.24（镂空默认）">
+                                    <option value="0.16">细</option>
+                                    <option value="0.2">中</option>
+                                    <option value="0.24">粗</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowWallHoleCount" hidden><label id="lblWallHoleCount">孔内照片</label>
+                                <select id="cbWallHoleCount" class="ctl-sel" title="孔内照片张数：大图档 4/6/8/12（越少图越大）；小图档 24/36/48/64（越多图越小、越密）">
+                                    <option value="4">4 张</option>
+                                    <option value="6">6 张</option>
+                                    <option value="8" selected>8 张</option>
+                                    <option value="12">12 张</option>
+                                </select>
+                            </div>
+                            <div class="param-row" id="rowWallHoleEdge" hidden><label>孔缘细边</label>
+                                <input type="range" id="slWallHoleEdge" class="ctl-rng" min="0" max="4" step="1" value="2" />
+                                <span class="pval" id="lblWallHoleEdge">2</span>
+                            </div>
+                            <div class="param-row" id="rowWallGrad"><label>渐变起色</label><input type="color" id="cpWallFrom" class="ctl-color" value="#ff7898" /><label>终色</label><input type="color" id="cpWallTo" class="ctl-color" value="#ffc94f" /></div>
+                        </div>
+
+                        <div class="param-group collapsed" id="wallLayoutGroup" hidden>
+                            <div class="pg-title collapsible">照片墙排版</div>
                             <div class="param-row"><label>最多用图</label><input type="range" id="slWallCount" class="ctl-rng" min="8" max="120" step="1" value="72" /><span class="pval" id="lblWallCount">72</span></div>
                             <div class="param-row chk-row"><label>列数优先</label><input type="checkbox" id="chkWallColsPriority" class="ctl-chk" title="默认按照片数自适应；勾选后按下面滑块值排，不超过照片数" /></div>
                             <div class="param-row"><label>最多列数</label><input type="range" id="slWallCols" class="ctl-rng" min="4" max="12" step="1" value="10" /><span class="pval" id="lblWallCols">10</span></div>
@@ -1696,8 +1803,8 @@
 
                         <div class="param-group">
                             <div class="pg-title collapsible">间距与字幕</div>
-                            <div class="param-row"><label>格子间距</label><input type="range" id="slPuzzleGap" class="ctl-rng" min="0" max="200" value="6" /><span class="pval" id="lblPuzzleGap"></span></div>
-                            <div class="param-row"><label>格子圆角</label><input type="range" id="slPuzzleCorner" class="ctl-rng" min="0" max="30" value="3" /><span class="pval" id="lblPuzzleCorner"></span></div>
+                            <div class="param-row"><label>格子间距</label><input type="range" id="slPuzzleGap" class="ctl-rng" min="0" max="200" value="0" /><span class="pval" id="lblPuzzleGap"></span></div>
+                            <div class="param-row"><label>格子圆角</label><input type="range" id="slPuzzleCorner" class="ctl-rng" min="0" max="30" value="0" /><span class="pval" id="lblPuzzleCorner"></span></div>
                             <div class="param-row"><label>字幕带高度</label><input type="range" id="slCapBand" class="ctl-rng" min="0" max="300" value="0" title="0 = 自动：两倍间距与「底部这条字幕自己需要的高度」取大者。调大只把格子往上压，不会加宽缝隙" /><span class="pval" id="lblCapBand"></span></div>
                             <div class="param-row"><label>编辑对象</label><select id="cbPuzzleGapPick" class="ctl-sel"></select></div>
                             <div class="btn-row">
@@ -1736,41 +1843,6 @@
                                 <span class="chk-hint">半透明底条</span>
                             </div>
                             <div class="param-row"><label>行距</label><input type="range" id="slCapSpacing" class="ctl-rng" min="0" max="300" value="0" /><span class="pval" id="lblCapSpacing"></span></div>
-                        </div>
-
-                        <div class="param-group">
-                            <div class="pg-title collapsible">画面参数</div>
-                            <div class="param-row">
-                                <label>背景</label>
-                                <select id="cbPuzzleBg" class="ctl-sel">
-                                    <option value="0">白色</option>
-                                    <option value="1">模糊照片底</option>
-                                </select>
-                            </div>
-                            <div class="param-row">
-                                <label>画布比例</label>
-                                <select id="cbPuzzleCanvas" class="ctl-sel">
-                                    <option value="auto">自动</option>
-                                    <option value="1:1">1:1</option>
-                                    <option value="3:4">3:4</option>
-                                    <option value="4:3">4:3</option>
-                                    <option value="9:16">9:16</option>
-                                    <option value="16:9">16:9</option>
-                                    <option value="2:3">2:3</option>
-                                    <option value="3:2">3:2</option>
-                                </select>
-                            </div>
-                            <div class="param-row"><label>底色</label><input type="color" id="cpPuzzleBorder" class="ctl-cl" value="#ffffff" title="白色模式下这是整张画布的底色；模糊照片底模式下不生效" /></div>
-                            <div class="param-row"><label>图片偏移 X</label><input type="range" id="slSlotOffsetX" class="ctl-rng" min="-100" max="100" value="0" /><span class="pval" id="lblSlotOffsetX"></span></div>
-                            <div class="param-row"><label>图片偏移 Y</label><input type="range" id="slSlotOffsetY" class="ctl-rng" min="-100" max="100" value="0" /><span class="pval" id="lblSlotOffsetY"></span></div>
-                            <div class="param-row"><label>图片缩放</label><input type="range" id="slSlotZoom" class="ctl-rng" min="100" max="400" value="100" /><span class="pval" id="lblSlotZoom"></span></div>
-                            <div class="param-row">
-                                <label>裁剪方式</label>
-                                <select id="cbSlotFill" class="ctl-sel">
-                                    <option value="cover">填满裁切</option>
-                                    <option value="contain">完整包含</option>
-                                </select>
-                            </div>
                         </div>
 
                         <div class="btn-row">
@@ -2775,7 +2847,7 @@
                             </div>
                         </div>
 
-                        <div class="about-desc"><span id="aboutStatsText">92 款边框、96 种风格</span>、EXIF 参数识别、拼图与批量导出，全本地渲染。</div>
+                        <div class="about-desc"><span id="aboutStatsText">96 款边框、96 种风格</span>、EXIF 参数识别、拼图与批量导出，全本地渲染。</div>
 
                         <div class="about-actions">
                             <button class="about-link" id="btnAboutCheck" title="检查是否有新版本">检查更新</button>
@@ -3146,7 +3218,7 @@
                         <span class="intro-num" aria-hidden="true">01</span>
                         <div class="intro-step-text">
                             <div class="intro-step-title">挑一个边框</div>
-                            <p class="intro-step-desc">启动页就是风格墙，现成样式直接套用（<span id="introStatsText">92 款边框</span>）；点卡片进入编辑。</p>
+                            <p class="intro-step-desc">启动页就是风格墙，现成样式直接套用（<span id="introStatsText">96 款边框</span>）；点卡片进入编辑。</p>
                         </div>
                     </li>
                     <li class="intro-step">
@@ -3428,6 +3500,7 @@
     <script src="js/app-grade.js"></script>
     <script src="js/app-grade-presets.js"></script>
 <script src="js/app-device-panel.js"></script>
+    <script src="js/app-preset-params.js"></script>
     <script src="js/app-raw.js"></script>
     <script src="js/app-xmp.js"></script>
     <script src="js/app-curve.js"></script>
