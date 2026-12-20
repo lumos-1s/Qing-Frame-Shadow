@@ -582,6 +582,12 @@
             lastDocPath = parts[0].slice(3);
             const info = await readExifInfo(lastDocPath);
             exifInfo = info;
+            // 机型推荐要在读到 EXIF 的这一刻就刷新：此时 previewSource 可能还没就绪，
+            // 或自检正占着 busy —— 那两条路径里的 syncImageExif/renderPreviewLive 会被跳过，
+            // 面板就一直不显示「根据 EXIF 推荐」。
+            if (window.QF_DevicePanel && typeof window.QF_DevicePanel.refresh === 'function') {
+                window.QF_DevicePanel.refresh(info);
+            }
             exifDocKey = st ? st.key : '';
             lastExifKey = st ? st.key : ''; // 同一文档不再重复识别，避免冲掉手改参数
             if (liveTemplate) {
@@ -621,6 +627,9 @@
     // 清完成品会退回预设自带的文案，而不是借用上一张的机型。
     function dropExifState() {
         exifInfo = null;
+        if (window.QF_DevicePanel && typeof window.QF_DevicePanel.refresh === 'function') {
+            window.QF_DevicePanel.refresh({});
+        }
         exifDocKey = '';
         const tpls = [liveTemplate, lastTemplate];
         try { if (window.QF_BorderParams) tpls.push(window.QF_BorderParams.current()); } catch (_) {}
