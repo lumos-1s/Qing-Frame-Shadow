@@ -68,6 +68,8 @@ if (!fs.existsSync(SRC)) {
 const devices = [];
 const used = new Set();
 const sourceOf = new Map();   // 插件端素材名 → 源文件绝对路径
+const thumbSourceOf = new Map(); // 缩略图名 → 源文件绝对路径（优先没挖洞的原件）
+const THUMB_ORIGIN_EXTS = ['-src.webp', '-src.png', '-src.jpg', '-src.jpeg'];
 
 for (const file of fs.readdirSync(SRC).filter((f) => /\.json$/i.test(f)).sort()) {
     const id = file.replace(/\.json$/i, '');
@@ -95,12 +97,18 @@ for (const file of fs.readdirSync(SRC).filter((f) => /\.json$/i.test(f)).sort())
     const size = imageDimOf(buf);
     if (!size || !(size.w > 0) || !(size.h > 0)) continue;
 
-    const assetName = assetFile.replace(/\.[^.]+$/, '') + '.webp';
+    const assetBase = assetFile.replace(/\.[^.]+$/, '');
+    const assetName = assetBase + '.webp';
     sourceOf.set(assetName, assetPath);
     const assetRel = 'devices/' + assetName;
     const thumbRel = 'devices/thumbs/' + id + '.webp';
     used.add(assetName);
     used.add('thumbs/' + id + '.webp');
+    // 机身素材的屏幕是「透明洞」，直接压成 WebP 会变成一块白屏（CEP 面板里就是空白）。
+    // 桌面端缩略图用的是 -src 原件（屏幕没挖洞，黑玻璃 + 反光），插件也照此出图。
+    const originName = THUMB_ORIGIN_EXTS.map((s) => assetBase + s)
+        .find((n) => fs.existsSync(path.join(SRC, n)));
+    thumbSourceOf.set('thumbs/' + id + '.webp', originName ? path.join(SRC, originName) : assetPath);
 
     const tpl = {
         templateName: raw.templateName || id,
@@ -135,8 +143,15 @@ if (CHECK) {
         bad++;
     }
     for (const name of used) {
-        if (!fs.existsSync(path.join(OUT_DIR, name))) {
+        const to = path.join(OUT_DIR, name);
+        if (!fs.existsSync(to)) {
             console.error('[plugin-devices] 缺素材：devices/' + name);
+            bad++;
+            continue;
+        }
+        const from = thumbSourceOf.get(name) || sourceOf.get(path.basename(name));
+        if (from && fs.statSync(to).mtimeMs < fs.statSync(from).mtimeMs) {
+            console.error('[plugin-devices] 素材已过期：devices/' + name);
             bad++;
         }
     }
@@ -161,11 +176,11 @@ for (const d of devices) {
         }
     }
     // 缩略图按设备 id 生成：同机身组共用底图，但列表里每台都有自己的卡。
+    // 源必须是没挖洞的 -src 原件，否则屏幕透明洞会在 WebP 里塌成白屏。
     const thumbTo = path.join(THUMB_DIR, d.id + '.webp');
-    if (!fs.existsSync(thumbTo) || fs.statSync(thumbTo).mtimeMs < fs.statSync(from).mtimeMs) {
-        toWebp(from, thumbTo, 240, 80);
-        converted++;
-    }
+    const thumbFrom = thumbSourceOf.get('thumbs/' + d.id + '.webp') || from;
+    toWebp(thumbFrom, thumbTo, 240, 80);
+    converted++;
 }
 fs.writeFileSync(OUT_JS, out);
 let bytes = 0;
