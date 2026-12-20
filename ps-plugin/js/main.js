@@ -211,8 +211,14 @@
     let previewTimer = 0;
     let lastPreviewAt = 0;
     const PREVIEW_GAP = 90;   // 拖动滑块时最多约 11 帧/秒，避免每个 input 都重渲染
-    const PREVIEW_MAX = 700;  // 预览后备像素长边上限；排版逻辑仍按原图尺寸，和成品一致
+    const PREVIEW_MAX = 700;  // 面板里 #previewCanvas 的后备像素长边上限
     const PROXY_MAX = 1600;   // PS 原生导出的预览代理长边，面板再按 PREVIEW_MAX 缩
+    // 机型卡片的虚化底用 ctx.filter=blur(Npx)，N 按「逻辑画布高」算、却落在「后备像素」上：
+    // 直接拿 700px 的面板预览当后备画布，0.08×4500=360px 的模糊几乎把整张底糊成纯色，
+    // 桌面端按 1800px 级别出图再显示，底还是能看出照片晕影。这里先用桌面端量级的离屏
+    // 画布渲染，再缩到面板预览，保证「屏幕框/虚化底」与桌面端同一观感。
+    const PREVIEW_RENDER_MAX = 1720;
+    let previewFull = null;
     // 液态玻璃每帧要做逐像素折射，连续重绘非常贵；重风格改成停手后只渲一次
     const HEAVY_PREVIEW_STYLES = ['LIQUID_GLASS'];
 
@@ -300,18 +306,29 @@
                 if (busy || token !== previewToken || tpl !== liveTemplate || im !== previewSource) return;
                 try {
                     const A = window.App;
-                    A.dom = { canvas: pc };
+                    // 离屏按桌面端后备分辨率出图：uiDprOverride=2 让 dpr 参与放大，
+                    // 且保持 exportLike=false（机型基准仍按 6000 而非导出档的 8192），
+                    // 这样 ctx.filter 的模糊半径与桌面端同一口径，不会在 700px 小画布上糊成一片。
+                    if (!previewFull) previewFull = document.createElement('canvas');
+                    A.dom = { canvas: previewFull };
                     A.image = im;
                     A.images = [im];
                     A.template = tpl;
                     A.selectedEls = [];
-                    A.displayMax = PREVIEW_MAX;
-                    A.uiDprOverride = 1;
+                    A.displayMax = PREVIEW_RENDER_MAX / 2;
+                    A.uiDprOverride = 2;
                     A._gesture = false;
                     A._forceFitNext = true;
                     delete A.exportScale;
                     syncImageExif(liveTemplate, im);
                     window.__render(A, false);
+                    // 缩回面板预览；与 apply 后的 paintPreviewFromFull 保持同一后备尺寸口径
+                    const k = Math.min(1, PREVIEW_MAX / Math.max(previewFull.width, previewFull.height));
+                    pc.width = Math.max(1, Math.round(previewFull.width * k));
+                    pc.height = Math.max(1, Math.round(previewFull.height * k));
+                    const g = pc.getContext('2d');
+                    g.clearRect(0, 0, pc.width, pc.height);
+                    g.drawImage(previewFull, 0, 0, pc.width, pc.height);
                     updatePreviewMeta(pc, liveTemplate);
                 } catch (e) {
                     log('预览失败：' + ((e && e.message) || e));
