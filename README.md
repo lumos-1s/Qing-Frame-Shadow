@@ -1,0 +1,108 @@
+<a id="readme-top"></a>
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="清框影 QINGFRAME：本地照片加框与调色工作台，边框、调色、RAW、EXIF 与签名都在本机完成">
+</p>
+
+<p align="center">
+  <strong>本地照片加框与调色工作台。</strong><br>
+  给照片一副好框，给参数一个位置。
+</p>
+
+<p align="center"><sub>A local-first Windows / macOS desktop app — 96 presets and 96 frame styles, live grading, RAW developing, watermarks and batch export. No account, no uploads.</sub></p>
+
+<p align="center">
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.40-orange?style=flat-square" alt="Version 0.1.40"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20·%20macOS-0078D4?style=flat-square" alt="Windows 10/11 · macOS">
+</p>
+
+> **这个仓库只做发布**：这里存放安装包、更新清单与使用说明。源码自 2026-12-22 起不再随本仓库公开（开发已迁至私有仓库维护）；此前版本仍按 [MIT](./LICENSE) 保留在 git 历史与旧标签中。**问题反馈、功能建议、Bug 报告请走 [Issues](https://github.com/lumos-1s/Qing-Frame-Shadow/issues)。**
+
+<a id="download"></a>
+## 下载 · Download
+
+### 桌面版（Windows 10 / 11 · macOS 12+）
+
+到 [最新 Release](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/latest) 下载：
+
+| 文件 | 说明 |
+|---|---|
+| `Qingframe-Setup-0.1.40-x64.exe` | Windows 安装版（NSIS），推荐 |
+| `Qingframe-Portable-0.1.40-x64.exe` | Windows 便携版，免安装 |
+| `Qingframe-0.1.40-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
+
+> **首次打开出现 SmartScreen「未知发布者」**：点「更多信息 → 仍要运行」。安装包目前**未签名**，这是未签名软件的正常行为；想先核对可运行 `certutil -hashfile <安装包> SHA256`（每个 Release 正文都附了 SHA-256），或改用便携版。
+>
+> **更新**：0.1.37 起应用内「检查更新」使用带 Ed25519 签名的更新清单，可从 GitHub、国内镜像并发获取并先验签。更早版本请手动下载新版覆盖安装（数据全部保留）。
+
+### Photoshop 面板（Photoshop 2022 及以上）
+
+到 [ps-v0.1.40](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/tag/ps-v0.1.40)（以及之后的 `ps-v*` 标签）下载 `qingframe-ps-v*.zip`：
+
+1. 把 zip 解压到任意位置（**不要在压缩包里直接双击**）
+2. 双击 `install.bat`
+3. 重启 Photoshop → 菜单 `窗口 → 扩展功能 → 清框影桥接`
+4. 卸载：双击 `uninstall.bat`
+
+面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 96 款边框预设与 177 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。
+
+<a id="screenshots"></a>
+## 先看真实效果
+
+<p align="center">
+  <img src="./assets/readme/app-ui.png" width="100%" alt="清框影界面：左侧边框预设、中间真实预览、右侧画布与 EXIF 参数面板">
+</p>
+<p align="center"><sub>真实应用界面 · 示例照片与参数为演示数据</sub></p>
+
+<p align="center">
+  <img src="./assets/readme/preset-wall.webp" width="100%" alt="六款由引擎真实渲染的边框预设：VHS 录像带、复古报纸、复古双线、仿古邮票、复古胶片撕裂、老相册角贴">
+</p>
+<p align="center"><sub>六张预设均由引擎实际渲染，示例照片为项目自绘</sub></p>
+
+<a id="features"></a>
+## 能做什么
+
+- **边框与排版** — 96 款边框预设：杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停即预览，点选即套用，每款参数都能继续改。
+- **调色** — 直方图、曲线、混色器、校准、蒙版、黑白与锐化；吸管定白平衡、溢出警示、一键自动调色，全程本地计算、可撤销。
+- **RAW 直读** — arw / cr2 / cr3 / nef / raf / dng 等三十余种格式，先出代理图，切到该张自动补齐全尺寸。
+- **机型卡片** — 177 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
+- **文字 · Logo · EXIF · 签名** — 自动读取相机参数，签名与头像排版，文字可在画布上拖动、改字号颜色。
+- **我的样式 / 我的调色** — 把边框、文字、Logo 存成本机样式；调色可导出 Lightroom 可读的 `.xmp`。
+- **批量出图 · 拼图 · 切图** — 多图导入、逐张记忆样式、照片墙、拼图字幕、2×2 到自定义行列切图；PNG / JPEG / WebP，最高 8192px，可选 sRGB / Display P3 / Adobe RGB。
+
+<a id="whats-new"></a>
+## 最近更新
+
+完整变更见 [Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases)；应用内「设置 → 关于 → 更新内容」也有离线版。
+
+### v0.1.40 · 2026-12-20
+
+- 机型库扩充至 177 台；机身素材改用 WebP 压缩，安装包体积大幅减小。
+- 新增 4 款器材主题边框：「机身剪影角标」「机身档案卡」「器材进化轴」「参数刻度尺」，可选机型 / 按 EXIF 自动匹配。
+- 年度照片墙新增「镂空」样式；拼图新增「拉伸」填充方式；机型卡片「模糊背景」新增亮度调节。
+- 机型卡片支持机身旋转与竖放；PS 面板机型页补齐 EXIF 推荐机型与纸色跟随。
+
+### v0.1.39 · 2026-12-18
+
+- 新增「自由画板」版式：画布上摆放多个照片框自由排版，可拖动、缩放、旋转，框内取景独立可调。
+- 文字设置重排：左侧「文字」抽屉只放独立文字，落款、水印、签名与拍摄信息迁到右侧「文字信息」子页。
+- 机型库扩充至 73 台；修复右键菜单无响应、撤销失效等问题。
+
+<a id="privacy"></a>
+## 数据与隐私
+
+- **照片只在本机处理**：没有账号、没有云端、没有上传；联网只用于检查更新。
+- **未签名说明**：Windows 产物目前未签名（曾申请 SignPath Foundation 免费签名，因项目公开可见度未达门槛未获通过；任何称当前版本已由 SignPath 签名的说法都不成立）。请只从本仓库 Releases 下载。
+- **旧文档**：`PRIVACY.md` / `CODE_SIGNING.md` 与源码一起迁入私有仓库；已发布版本的行为与说明见各 Release 正文。
+
+<a id="support"></a>
+## 支持作者
+
+- 觉得好用，点个 **Star** 就是最好的支持。
+- 应用内「设置 → 打赏」（Photoshop 面板在标题右侧「♥ 打赏」）有微信 / 支付宝收款码；打赏纯属心意，**不解锁功能、不区分版本、不影响更新**。
+
+<a id="license"></a>
+## 许可
+
+本仓库中的说明文档与历史版本源码采用 [MIT](./LICENSE) 许可（Copyright (c) 2026 lumos-1s）。`shared/textures/` 等第三方素材权利归各自权利人所有。MIT 许可不可撤回：任何人在本仓库改为发布专用之前获得的副本，仍可按 MIT 条款使用。
