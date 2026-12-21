@@ -571,6 +571,19 @@
         log('EXIF 推荐风格：' + name + '（' + reason + '）');
     }
 
+    // 诊断日志落到临时文件：CEP 面板的 console.log 不进 CEP 日志，真机排查只能靠文件。
+    function diag(line) {
+        try {
+            if (typeof require !== 'function') return;
+            const fs = require('fs');
+            const dir = (typeof process !== 'undefined' && process.env && (process.env.TEMP || process.env.TMPDIR)) || '';
+            if (!dir) return;
+            fs.appendFileSync(dir + '/qingframe-exif-diag.log',
+                new Date().toISOString() + ' ' + String(line) + '\n');
+        } catch (_) { /* 诊断失败不影响功能 */ }
+    }
+    window.QF_DIAG = diag;
+
     function decodeDocPath(p) {
         const s = String(p || '');
         if (/^file:\/\/\//i.test(s)) {
@@ -592,7 +605,7 @@
             lastDocPath = decodeDocPath(parts[0].slice(3));
             const info = await readExifInfo(lastDocPath);
             exifInfo = info;
-            console.log('[QF_EXIF] ok path=' + lastDocPath
+            diag('EXIF ok path=' + lastDocPath
                 + ' make=' + (info.make || '') + ' model=' + (info.model || ''));
             // 机型推荐要在读到 EXIF 的这一刻就刷新：此时 previewSource 可能还没就绪，
             // 或自检正占着 busy —— 那两条路径里的 syncImageExif/renderPreviewLive 会被跳过，
@@ -632,7 +645,7 @@
     function failExif(st, msg) {
         if (!st || !exifDocKey || st.key !== exifDocKey) dropExifState();
         const text = String(msg == null ? '' : msg).replace(/^ERR:/, '');
-        console.log('[QF_EXIF] fail=' + text + ' path=' + lastDocPath);
+        diag('EXIF fail=' + text + ' path=' + lastDocPath);
         renderExifFields('识别失败：' + text);
         // 启动自检会临时切到「未保存的测试文档」再切回来：那一刻 qfGetDocPath 读不到路径，
         // 识别失败；文档复原后 key 会变，这里补一次，否则 EXIF 机型推荐一直不出现。
