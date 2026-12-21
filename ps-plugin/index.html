@@ -8,7 +8,10 @@
 <body>
   <div class="wrap">
     <header class="head">
-      <h3>清框影 <em id="appVersion" class="ver"></em></h3>
+      <div class="head-row">
+        <h3>清框影 <em id="appVersion" class="ver"></em></h3>
+        <button id="btnDonate" type="button" class="heart" title="喜欢就请作者喝杯咖啡">♥ 打赏</button>
+      </div>
       <div id="docBadge" class="doc-badge">未连接 Photoshop</div>
     </header>
 
@@ -141,6 +144,47 @@
 
   <canvas id="renderCanvas" hidden></canvas>
 
+  <!-- 打赏弹层：内容与桌面端「设置 → 打赏」保持一致，入口是标题右侧的 ♥ 打赏 -->
+  <div id="donatePanel" class="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="donateTitle">
+    <div class="donate-card">
+      <button id="donateClose" class="sheet-close" type="button" aria-label="关闭打赏">&times;</button>
+      <div id="donateTitle" class="donate-title">如果清框影帮到了你</div>
+      <p class="donate-desc">软件免费、照片只在本机处理，没有会员也没有内购。打赏全凭自愿，一块钱也是心意 ♥</p>
+      <div class="donate-qrs">
+        <button type="button" class="donate-qr" data-donate-zoom="wechat" aria-label="放大查看微信赞赏码">
+          <span class="donate-qr-frame">
+            <img src="assets/donate/wechat.png" alt="微信支付收款码" draggable="false">
+            <span class="donate-qr-zoom" aria-hidden="true">点击放大</span>
+          </span>
+          <span class="donate-qr-cap">微信扫一扫 · 赞赏作者</span>
+        </button>
+        <button type="button" class="donate-qr" data-donate-zoom="alipay" aria-label="放大查看支付宝赞赏码">
+          <span class="donate-qr-frame">
+            <img src="assets/donate/alipay.jpg" alt="支付宝收款码" draggable="false">
+            <span class="donate-qr-zoom" aria-hidden="true">点击放大</span>
+          </span>
+          <span class="donate-qr-cap">支付宝扫一扫 · 赞赏作者</span>
+        </button>
+      </div>
+      <div class="donate-tip">点二维码可放大；截图保存或直接对着屏幕扫都行，金额随意。</div>
+      <div class="donate-author">
+        <span class="donate-author-name">Thintime</span>
+        <span class="donate-author-note">收款码昵称 · 反馈建议请走 GitHub</span>
+      </div>
+      <div class="donate-links">
+        <button class="mini-btn" type="button" data-donate-ext="https://github.com/lumos-1s/Qing-Frame-Shadow">项目主页</button>
+        <button class="mini-btn" type="button" data-donate-ext="https://github.com/lumos-1s/Qing-Frame-Shadow/issues">问题反馈</button>
+      </div>
+      <div class="donate-foot">打赏纯属心意：不解锁功能、不区分版本，也不影响更新。</div>
+    </div>
+  </div>
+
+  <div id="donateZoom" class="zoom" hidden role="dialog" aria-modal="true" aria-label="放大查看收款码">
+    <button id="donateZoomClose" class="zoom-close" type="button" aria-label="关闭放大的二维码">&times;</button>
+    <img id="donateZoomImg" alt="" draggable="false">
+    <div id="donateZoomCap" class="zoom-cap"></div>
+  </div>
+
   <script src="lib/CSInterface.js"></script>
   <script src="lib/Vulcan.js"></script>
   <script src="js/app-stub.js"></script>
@@ -163,6 +207,7 @@
   <script src="js/device-panel.js"></script>
   <script src="js/engine.js"></script>
   <script src="js/engine-styles.js"></script>
+  <script src="js/donate.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

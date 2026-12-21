@@ -2,9 +2,11 @@
 
 把「清框影」的 91 款边框预设和与桌面端同一份的机型卡片库（70+ 台）搬进 Photoshop：选风格/机型 → 调参数 → 一键套用成新图层。免费、离线、照片不上传。
 
-![面板](assets/panel.png)
+![面板](docs/panel.png)
 
 > **安装**：下载 Release 里的 `qingframe-ps-v*.zip`，解压后双击 `install.bat`，重启 Photoshop，从「窗口 → 扩展功能 → 清框影桥接」打开。装进当前用户目录，**不需要管理员权限**。详见下文「安装（给用户）」。
+
+> **打赏**：面板标题右侧「♥ 打赏」打开弹层——微信 / 支付宝两张收款码（点开放大）、作者与项目链接，与桌面端「设置 → 打赏」是同一套内容。纯自愿，不解锁功能、不区分版本。
 
 ## 技术路线
 
@@ -22,6 +24,8 @@ ps-plugin/
 ├─ js/main.js                面板侧：导出图层 → 渲染 → 写回
 ├─ js/border-params.js       边框参数面板：边距/缩放/圆角/填充/描边/阴影/样式参数
 ├─ js/device-panel.js       机型页：选机型/版式/文案行/纸色/背景模糊/取景
+├─ js/donate.js             打赏弹层：双码放大 + Esc 分层关闭 + 外链走系统浏览器
+├─ assets/donate/           微信 / 支付宝收款码（与桌面端同一份图）
 ├─ devices/                  机型 WebP 机身图与 thumbs/ 缩略图（构建生成）
 ├─ jsx/host.jsx              ExtendScript：Photoshop 侧读写图层
 ├─ js/                       引擎、预设与机型数据（与桌面端 src/renderer/js 同源同步；

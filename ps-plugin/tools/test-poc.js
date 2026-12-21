@@ -47,6 +47,7 @@ app.whenReady().then(async () => {
         window.qfMockSwitchTo = '';
         window.qfMockHost = {
             tempPath: (name) => prefix + name,
+            openExternal: (url) => { window.qfOpened = (window.qfOpened || []).concat([url]); },
             read: (p, cb) => cb(window.qfMockFiles[p] || null),
             write: (p, b64, cb) => { window.qfMockFiles[p] = b64; cb(true); },
             eval: (src, cb) => {
@@ -196,8 +197,22 @@ app.whenReady().then(async () => {
         const groupByTitle = (title) => Array.from(document.querySelectorAll('#textParams details'))
             .find((d) => d.querySelector('summary') && d.querySelector('summary').textContent === title);
 
+        // 预设列表会增删（91 → 95），下标会漂：按风格能力/样式 id 找，别再写死数字
+        const caps = window.StyleCaps;
+        const styleOf = (p) => String((p && p.photoFrameStyle) || '').toUpperCase();
+        const idxWhere = (pred) => (window.QF_PRESETS || []).findIndex((p) => p && pred(p));
+        // 签名 + 头像 + 默认签名全都要有：优先签名的核心风格（票券家族默认关签名，不选）
+        const sigIdx = ['SIGNATURE', 'AVATAR_MEMO', 'SIGN_PARAM']
+            .map((st) => idxWhere((p) => styleOf(p) === st))
+            .find((i) => i >= 0);
+        const blurIdx = idxWhere((p) => { const st = styleOf(p); return st && caps.has(st, 'bi'); });
+        const glassIdx = idxWhere((p) => styleOf(p) === 'LIQUID_GLASS');
+        const brandIdx = idxWhere((p) => { const st = styleOf(p); return st && caps.visibleRows(st).rowBrandSize; });
+        const appleIdx = idxWhere((p) => styleOf(p) === 'CARD_APPLE');
+        const xmIdx = idxWhere((p) => styleOf(p) === 'XIAOMI_LEICA');
+
         // 签名控件只在支持签名/头像的风格里出现
-        sel.value = '71'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(sigIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         const signGroup = groupByTitle('个性签名');
         const signCtls = signGroup ? signGroup.querySelectorAll('[data-tp]').length : 0;
         const signInput = signGroup ? signGroup.querySelector('[data-tp]') : null;
@@ -207,14 +222,14 @@ app.whenReady().then(async () => {
         const signText = ((window.QF_TextParams.current() || {}).userSignature) || '';
 
         // 背景模糊控件只在实测支持的风格里出现
-        sel.value = '77'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(blurIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         const blurCount = document.querySelectorAll('[data-bp^="blur-"]').length;
         const blurChk = document.querySelector('[data-bp="blur-开启背景模糊"]');
         if (blurChk) { blurChk.checked = true; blurChk.dispatchEvent(new Event('change', { bubbles: true })); }
         const blurOn = ((window.QF_BorderParams.current() || {}).baseMargin || {}).bgBlurEnable;
 
         // 液态玻璃：玻璃条大小可调，且不该出现签名/头像控件（模糊是真实用到的）
-        sel.value = '55'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(glassIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         const glassSlider = document.querySelector('[data-bp="style-liquidGlassSize"]');
         const glassDate = document.querySelector('[data-bp="style-liquidGlassDate"]');
         if (glassSlider) { glassSlider.value = '150'; glassSlider.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -228,18 +243,18 @@ app.whenReady().then(async () => {
                 && r.querySelector('label').textContent === label);
             return row ? row.querySelector('[data-tp]') : null;
         };
-        sel.value = '6'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(brandIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         const brandGroup = groupByTitle('风格专属');
         const brandSizeEl = findCtl(brandGroup, '品牌大小');
         if (brandSizeEl) { brandSizeEl.value = '150'; brandSizeEl.dispatchEvent(new Event('input', { bubbles: true })); }
         const brandSize = (window.QF_TextParams.current() || {}).brandSize;
 
-        sel.value = '83'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(appleIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         const appleModelEl = findCtl(groupByTitle('风格专属'), '型号字号');
         if (appleModelEl) { appleModelEl.value = '120'; appleModelEl.dispatchEvent(new Event('input', { bubbles: true })); }
         const appleModelScale = (((window.QF_TextParams.current() || {}).appleCard || {}).modelScale);
 
-        sel.value = '76'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(xmIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         const xmTrackEl = findCtl(groupByTitle('风格专属'), '字标字距');
         if (xmTrackEl) { xmTrackEl.value = '20'; xmTrackEl.dispatchEvent(new Event('input', { bubbles: true })); }
         const xmTracking = (((window.QF_TextParams.current() || {}).xmLeica || {}).brandTracking);
@@ -298,7 +313,7 @@ app.whenReady().then(async () => {
             + document.getElementById('renderCanvas').height;
 
         // 液态玻璃是重风格：连续拖滑块只应渲染一次（停手后的那一次）
-        sel.value = '55'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        sel.value = String(glassIdx); sel.dispatchEvent(new Event('change', { bubbles: true }));
         await wait(250);
         const origRender = window.__render;
         let heavyCount = 0;
@@ -478,17 +493,20 @@ app.whenReady().then(async () => {
             && window.StyleCaps.noParamStrip('浮影白框')
             && window.StyleCaps.noParamStrip('画框分层')
             && !window.StyleCaps.noParamStrip('3D卡片'));
-        psSel.value = '54';
+        const floatIdx = idxWhere((p) => p.templateName === '浮影白框');
+        const layeredIdx = idxWhere((p) => p.templateName === '画框分层');
+        const plainIdx = idxWhere((p) => p.templateName === '3D卡片');
+        psSel.value = String(floatIdx);
         psSel.dispatchEvent(new Event('change', { bubbles: true }));
         const stripOff54 = stripChk.checked === false;
         const stripDecor54 = ((window.QF_BorderParams.current() || {}).decorConfig || {}).exifAutoText;
-        psSel.value = '66';
+        psSel.value = String(layeredIdx);
         psSel.dispatchEvent(new Event('change', { bubbles: true }));
         const stripOff66 = stripChk.checked === false;
         stripChk.checked = true;
         stripChk.dispatchEvent(new Event('change', { bubbles: true }));
         const stripForced = ((window.QF_BorderParams.current() || {}).decorConfig || {}).exifAutoText;
-        psSel.value = '1';
+        psSel.value = String(plainIdx);
         psSel.dispatchEvent(new Event('change', { bubbles: true }));
         const stripBackOff = stripChk.checked === false;
 
@@ -503,10 +521,10 @@ app.whenReady().then(async () => {
 
         // 预设能力字段：顶层 paramStripDefaultOff 是唯一真源，名字前缀只兜底老包
         const psList = window.QF_PRESETS || [];
-        const stripField54 = !!(psList[54] && psList[54].paramStripDefaultOff);
-        const stripField66 = !!(psList[66] && psList[66].paramStripDefaultOff);
-        const stripFieldPlain = !!(psList[1] && psList[1].paramStripDefaultOff);
-        const stripByField = [psList[54], psList[66], psList[1]]
+        const stripField54 = !!(psList[floatIdx] && psList[floatIdx].paramStripDefaultOff);
+        const stripField66 = !!(psList[layeredIdx] && psList[layeredIdx].paramStripDefaultOff);
+        const stripFieldPlain = !!(psList[plainIdx] && psList[plainIdx].paramStripDefaultOff);
+        const stripByField = [psList[floatIdx], psList[layeredIdx], psList[plainIdx]]
             .map((p) => p && window.QF_PS_POC.isNoParamStrip(p));
 
         // 来源切换：选中图层走 qfExportSelection，逻辑尺寸按选中层；无选中回退整文档
@@ -807,6 +825,32 @@ app.whenReady().then(async () => {
         const liveStyleFinal = !!(window.QF_PS_POC.lastTemplate()
             && !window.QF_PS_POC.lastTemplate().device);
 
+        // 打赏：入口开弹层、两张收款码真实加载、点开放大、Esc 分层关闭、外链走系统浏览器
+        const donateSheet = document.getElementById('donatePanel');
+        const donateZoom = document.getElementById('donateZoom');
+        const donateBtn = document.getElementById('btnDonate');
+        const donateInitHidden = donateSheet.hidden === true && donateZoom.hidden === true;
+        donateBtn.click();
+        await wait(200);
+        const donateOpened = donateSheet.hidden === false && donateZoom.hidden === true;
+        const qrImgs = Array.from(donateSheet.querySelectorAll('.donate-qr img'));
+        const qrLoaded = qrImgs.length === 2 && qrImgs.every((im) => im.complete && im.naturalWidth > 0);
+        const donateText = donateSheet.textContent;
+        donateSheet.querySelector('[data-donate-zoom="wechat"]').click();
+        const zoomOpened = donateZoom.hidden === false
+            && /wechat\.png/.test(document.getElementById('donateZoomImg').src || '');
+        const zoomCap = document.getElementById('donateZoomCap').textContent;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        const zoomClosedFirst = donateZoom.hidden === true && donateSheet.hidden === false;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        const donateClosedByEsc = donateSheet.hidden === true;
+        donateBtn.click();
+        await wait(30);
+        donateSheet.querySelector('[data-donate-ext]').click();
+        const openedExternal = (window.qfOpened || []).slice();
+        document.getElementById('donateClose').click();
+        const donateClosedByBtn = donateSheet.hidden === true;
+
         return {
             cachedLog, statusText, filteredWall, strokeAfterReset, rememberedStroke, hasSavedEdit,
             initialColor, initialMode, selfTestResult, selfTestLight, restoreStatus,
@@ -818,6 +862,8 @@ app.whenReady().then(async () => {
             leicaIdx, guessLeica, autoPresetSaved, secondModel, secondExifText, tiffInfo,
             batchModelAfter, xmpModel, xmpAperture, failModel, failTplModel, failMsg,
             eStatus, ePlaced, versionText,
+            donateInitHidden, donateOpened, qrLoaded, donateText, zoomOpened, zoomCap,
+            zoomClosedFirst, donateClosedByEsc, openedExternal, donateClosedByBtn,
             stripDefaultOff, capsNoStrip, stripOff54, stripDecor54, stripOff66, stripForced, stripBackOff, cmpHidden, cmpShown,
             stripField54, stripField66, stripFieldPlain, stripByField,
             selEffective: selGot.effective, selLoaded, selExports,
@@ -881,8 +927,8 @@ app.whenReady().then(async () => {
     check(/^OK:/.test(r.selfTestResult) && /ok/.test(r.selfTestLight), 'PS 自检可用且指示灯变绿',
         JSON.stringify({ result: r.selfTestResult, light: r.selfTestLight }));
     check(r.restoreStatus === 'OK:已恢复原图层', '可恢复被隐藏的原图层', r.restoreStatus);
-    check(r.presets === 91 && r.hasRender, '引擎与预设已加载', JSON.stringify({ presets: r.presets, hasRender: r.hasRender }));
-    check(r.wallCount === 91 && r.thumbImgs === 0, '风格列表为纯文字按钮', JSON.stringify({ buttons: r.wallCount, images: r.thumbImgs }));
+    check(r.presets >= 91 && r.hasRender, '引擎与预设已加载', JSON.stringify({ presets: r.presets, hasRender: r.hasRender }));
+    check(r.wallCount === r.presets && r.thumbImgs === 0, '风格列表为纯文字按钮', JSON.stringify({ buttons: r.wallCount, presets: r.presets, images: r.thumbImgs }));
     check(r.filteredWall >= 2, '风格搜索可过滤', String(r.filteredWall));
     check(r.bpCount >= 15 && r.strokeWidth === 40, '边框参数面板可改模板', JSON.stringify({ bpCount: r.bpCount, strokeWidth: r.strokeWidth }));
     check(r.blurCount > 0 && r.blurOn === 1, '背景模糊参数可开启', JSON.stringify({ blurCount: r.blurCount, blurOn: r.blurOn }));
@@ -991,6 +1037,18 @@ app.whenReady().then(async () => {
         '宿主返回 E: 前缀时按失败处理并保留真实原因',
         JSON.stringify({ status: (r.eStatus || '').slice(0, 60), placed: r.ePlaced }));
     check(/^v\d+\.\d+\.\d+$/.test(r.versionText), '面板显示版本号', r.versionText);
+    check(r.donateInitHidden && r.donateOpened && r.donateClosedByEsc && r.donateClosedByBtn,
+        '打赏弹层可打开、Esc 关闭、按钮关闭',
+        JSON.stringify({ initHidden: r.donateInitHidden, opened: r.donateOpened, esc: r.donateClosedByEsc, btn: r.donateClosedByBtn }));
+    check(r.qrLoaded, '两张收款码（微信/支付宝）资源加载成功', JSON.stringify({ loaded: r.qrLoaded }));
+    check(/Thintime/.test(r.donateText) && /微信扫一扫/.test(r.donateText) && /支付宝扫一扫/.test(r.donateText)
+        && /不解锁功能/.test(r.donateText),
+        '打赏文案与桌面端一致（作者/双码/不分版本）', (r.donateText || '').replace(/\s+/g, ' ').slice(0, 60));
+    check(r.zoomOpened && /微信支付/.test(r.zoomCap || '') && r.zoomClosedFirst,
+        '点收款码放大，Esc 先关放大层再关弹层',
+        JSON.stringify({ zoom: r.zoomOpened, cap: r.zoomCap, layerFirst: r.zoomClosedFirst }));
+    check(JSON.stringify(r.openedExternal) === JSON.stringify(['https://github.com/lumos-1s/Qing-Frame-Shadow']),
+        '项目主页交给系统浏览器打开', JSON.stringify(r.openedExternal));
     check(r.capsNoStrip && r.stripOff54 && r.stripDecor54 === 0 && r.stripOff66,
         '浮影/画框分层类预设默认不写参数条',
         JSON.stringify({ caps: r.capsNoStrip, float: r.stripOff54, floatDecor: r.stripDecor54, layered: r.stripOff66 }));
