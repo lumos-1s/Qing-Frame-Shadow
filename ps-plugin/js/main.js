@@ -589,11 +589,17 @@
     window.QF_DIAG = diag;
 
     function decodeDocPath(p) {
-        const s = String(p || '');
-        if (/^file:\/\/\//i.test(s)) {
-            try { return decodeURIComponent(s.slice(8)); }
-            catch (_) { return s.slice(8); }
+        let s = String(p || '').trim();
+        if (/^file:\/\/\//i.test(s)) s = s.slice(8);
+        // ExtendScript 的 File.absoluteURI 用 ~ 代表用户目录，中文是 percent 编码；
+        // Node 的 fs 不认 ~，必须先展开，再 decodeURIComponent。
+        if (s === '~' || s.indexOf('~/') === 0 || s.indexOf('~\\') === 0) {
+            let home = '';
+            try { home = require('os').homedir(); } catch (_) {}
+            if (!home && typeof process !== 'undefined' && process.env) home = process.env.USERPROFILE || '';
+            s = home + s.slice(1);
         }
+        try { s = decodeURIComponent(s); } catch (_) {}
         return s;
     }
 

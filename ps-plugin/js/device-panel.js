@@ -608,8 +608,11 @@
         if (!hit || !dev) {
             if (window.QF_DIAG) {
                 const ex0 = exifNow();
-                window.QF_DIAG('REC none exif=' + [ex0.make, ex0.model].filter(Boolean).join('/')
-                    + ' hit=' + (hit ? hit.id : 'none') + ' dev=' + (dev ? dev.id : 'none'));
+                const exifText = [ex0.make, ex0.model].filter(Boolean).join('/');
+                if (exifText || hit) {
+                    window.QF_DIAG('REC none exif=' + exifText
+                        + ' hit=' + (hit ? hit.id : 'none') + ' dev=' + (dev ? dev.id : 'none'));
+                }
             }
             if (recSig !== 'none' || !box.hidden) {
                 recSig = 'none';
