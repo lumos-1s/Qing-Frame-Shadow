@@ -194,6 +194,7 @@
     let exifStripPref = false;
     // 识别成功时记下文档 key，用来判断「这批 EXIF 是不是这张照片的」
     let exifDocKey = '';
+    let retryExifTimer = 0;
     let previewSource = null;
     let liveTemplate = null;
     let lastTemplate = null;
@@ -570,6 +571,15 @@
         log('EXIF 推荐风格：' + name + '（' + reason + '）');
     }
 
+    function decodeDocPath(p) {
+        const s = String(p || '');
+        if (/^file:\/\/\//i.test(s)) {
+            try { return decodeURIComponent(s.slice(8)); }
+            catch (_) { return s.slice(8); }
+        }
+        return s;
+    }
+
     async function detectExif() {
         let st = null;
         try {
@@ -579,9 +589,11 @@
             if (String(r).indexOf('OK:') !== 0) { failExif(st, r); return; }
             const parts = String(r).split('|');
             applyDocProfile(parts[1] || '');
-            lastDocPath = parts[0].slice(3);
+            lastDocPath = decodeDocPath(parts[0].slice(3));
             const info = await readExifInfo(lastDocPath);
             exifInfo = info;
+            console.log('[QF_EXIF] ok path=' + lastDocPath
+                + ' make=' + (info.make || '') + ' model=' + (info.model || ''));
             // 机型推荐要在读到 EXIF 的这一刻就刷新：此时 previewSource 可能还没就绪，
             // 或自检正占着 busy —— 那两条路径里的 syncImageExif/renderPreviewLive 会被跳过，
             // 面板就一直不显示「根据 EXIF 推荐」。
@@ -620,7 +632,20 @@
     function failExif(st, msg) {
         if (!st || !exifDocKey || st.key !== exifDocKey) dropExifState();
         const text = String(msg == null ? '' : msg).replace(/^ERR:/, '');
+        console.log('[QF_EXIF] fail=' + text + ' path=' + lastDocPath);
         renderExifFields('识别失败：' + text);
+        // 启动自检会临时切到「未保存的测试文档」再切回来：那一刻 qfGetDocPath 读不到路径，
+        // 识别失败；文档复原后 key 会变，这里补一次，否则 EXIF 机型推荐一直不出现。
+        if (st && !retryExifTimer) {
+            const key = st.key;
+            retryExifTimer = setTimeout(async () => {
+                retryExifTimer = 0;
+                try {
+                    const fresh = await getDocState();
+                    if (fresh && fresh.key !== key) await detectExif();
+                } catch (_) { /* 文档还没就绪，交给下一次交互 */ }
+            }, 800);
+        }
     }
 
     // 把「这张照片的 EXIF」整体作废：面板、内存、当前模板三处一起清，
@@ -2122,13 +2147,18 @@
                 reloadSource().catch(() => {});
             }
         });
-        if (cs && !window.qfMockHost) runSelfTest().catch(() => {});
+        detectExif().catch(() => {});
+        prepareSource().catch(() => {});
+        // 自检会临时新建并激活「未保存的测试文档」再切回来：若和启动识别同时发生，
+        // qfGetDocPath 会指到那份未保存文档，EXIF 读不到且不再重试，机型推荐就永远不出现。
+        // 延后启动，且不让任一等待阻塞面板（evalScript 偶发不回调时预览仍要能用）。
+        if (cs && !window.qfMockHost) {
+            setTimeout(() => runSelfTest().catch(() => {}), 1500);
+        }
         const ver = document.getElementById('appVersion');
         if (ver) ver.textContent = 'v' + QF_VERSION;
         buildPresetWall();
         renderRecent();
-        detectExif().catch(() => {});
-        prepareSource().catch(() => {});
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

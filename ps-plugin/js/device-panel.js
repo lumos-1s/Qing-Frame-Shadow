@@ -623,6 +623,7 @@
         const sig = [hit.id, hit.ambiguous ? '1' : '0', exifText, sibs.map((d) => d.id).join(',')].join('|');
         if (sig === recSig && !box.hidden) return;
         recSig = sig;
+        console.log('[QF_REC] hit=' + hit.id + ' exif=' + [ex.make, ex.model].filter(Boolean).join('/'));
         box.innerHTML = `<div class="der-head">
                 <span class="der-title">${hit.ambiguous ? 'EXIF 匹配到多款' : '根据 EXIF 推荐'}</span>
                 ${exifText ? `<span class="der-exif" title="照片 EXIF 里的相机厂商与型号：${esc(exifText)}">${esc(exifText)}</span>` : ''}

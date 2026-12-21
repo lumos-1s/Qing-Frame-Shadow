@@ -170,7 +170,11 @@ function qfGetDocPath() {
         if (!doc.fullName) return 'ERR:文档尚未保存，没有源文件可读取 EXIF';
         var profile = '';
         try { profile = String(doc.colorProfileName || ''); } catch (e) { profile = ''; }
-        return 'OK:' + doc.fullName.fsName + '|' + profile;
+        // fsName 在中文路径下经 CEP 的 evalScript 回传会变乱码，面板按乱码路径读不到 EXIF。
+        // absoluteURI 是 percent 编码的 ASCII，回传无损；面板侧再 decodeURIComponent。
+        var uri = '';
+        try { uri = String(doc.fullName.absoluteURI || ''); } catch (e) { uri = ''; }
+        return 'OK:' + (uri || String(doc.fullName.fsName || '')) + '|' + profile;
     } catch (e) {
         return 'ERR:' + (e.message || e);
     }
