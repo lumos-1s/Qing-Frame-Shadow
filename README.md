@@ -94,7 +94,7 @@
 
 - **照片只在本机处理**：没有账号、没有云端、没有上传；联网只用于检查更新。
 - **未签名说明**：Windows 产物目前未签名（曾申请 SignPath Foundation 免费签名，因项目公开可见度未达门槛未获通过；任何称当前版本已由 SignPath 签名的说法都不成立）。请只从本仓库 Releases 下载。
-- **旧文档**：`PRIVACY.md` / `CODE_SIGNING.md` 与源码一起迁入私有仓库；已发布版本的行为与说明见各 Release 正文。
+- **隐私与签名文档**：[PRIVACY.md](./PRIVACY.md) · [CODE_SIGNING.md](./CODE_SIGNING.md)
 
 <a id="support"></a>
 ## 支持作者
