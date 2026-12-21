@@ -267,8 +267,16 @@
     }
     function recommendHit() {
         const Sb = S();
-        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') return null;
-        const hit = Sb.matchDeviceByExif(list(), exifNow());
+        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') {
+            if (window.QF_DIAG) window.QF_DIAG('MATCH no schema');
+            return null;
+        }
+        const ex = exifNow();
+        const hit = Sb.matchDeviceByExif(list(), ex);
+        if (window.QF_DIAG && ex && (ex.make || ex.model)) {
+            window.QF_DIAG('MATCH len=' + list().length + ' ex=' + JSON.stringify(ex)
+                + ' hit=' + JSON.stringify(hit) + ' dev=' + (hit ? (deviceById(hit.id) ? hit.id : 'NOT_FOUND') : '-'));
+        }
         return hit && deviceById(hit.id) ? hit : null;
     }
 
