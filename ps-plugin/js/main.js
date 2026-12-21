@@ -42,11 +42,24 @@
         }
     }
     function clearLog() { if (logEl) logEl.textContent = ''; }
+    let toastTimer = 0;
     function setStatus(msg, kind) {
         const el = document.getElementById('status');
         if (!el) return;
         el.textContent = msg || '';
         el.className = 'status' + (kind ? ' ' + kind : '');
+        // 面板很长，成功/失败再浮一条 toast 在底部可见处，几秒后自动收起
+        const toast = document.getElementById('toast');
+        if (!toast) return;
+        clearTimeout(toastTimer);
+        if (!msg || (kind !== 'ok' && kind !== 'err')) {
+            toast.hidden = true;
+            return;
+        }
+        toast.textContent = msg;
+        toast.className = 'toast' + (kind === 'err' ? ' err' : '');
+        toast.hidden = false;
+        toastTimer = setTimeout(() => { toast.hidden = true; }, kind === 'err' ? 4000 : 2200);
     }
 
     async function runSelfTest() {
@@ -223,6 +236,8 @@
     const HEAVY_PREVIEW_STYLES = ['LIQUID_GLASS'];
 
     function updatePreviewMeta(pc, t) {
+        const box = document.getElementById('previewBox');
+        if (box) box.classList.add('has-preview');
         const meta = document.getElementById('previewMeta');
         if (!meta) return;
         meta.textContent = (t && t.templateName || '自定义风格')
@@ -250,11 +265,17 @@
         if (on === comparing) return;
         const btn = document.getElementById('btnCompare');
         comparing = on;
-        if (btn) btn.classList.toggle('on', on);
+        if (btn) {
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        }
         const r = String(await evalScript('qfSetBorderVisible(' + (on ? 0 : 1) + ')'));
         if (r.indexOf('OK:') !== 0) {
             comparing = false;
-            if (btn) btn.classList.remove('on');
+            if (btn) {
+                btn.classList.remove('on');
+                btn.setAttribute('aria-pressed', 'false');
+            }
             if (on) setStatus(r.replace(/^ERR:/, ''), 'err');
         }
     }
@@ -262,7 +283,10 @@
         if (!comparing) return;
         comparing = false;
         const btn = document.getElementById('btnCompare');
-        if (btn) btn.classList.remove('on');
+        if (btn) {
+            btn.classList.remove('on');
+            btn.setAttribute('aria-pressed', 'false');
+        }
     }
 
     // 引擎里的素材（机型机身 WebP / Logo / 贴纸）是异步解码的：首帧没加载完时
@@ -1716,7 +1740,12 @@
     function setTab(tab) {
         const wantDevice = tab === 'device';
         const tabs = document.querySelectorAll('#mainTabs [data-tab]');
-        tabs.forEach((b) => b.classList.toggle('on', b.dataset.tab === (wantDevice ? 'device' : 'style')));
+        tabs.forEach((b) => {
+            const on = b.dataset.tab === (wantDevice ? 'device' : 'style');
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+            b.tabIndex = on ? 0 : -1;
+        });
         const styleView = document.getElementById('styleView');
         const deviceView = document.getElementById('deviceView');
         if (styleView) styleView.hidden = wantDevice;
@@ -1986,6 +2015,22 @@
         document.querySelectorAll('#mainTabs [data-tab]').forEach((b) => {
             b.addEventListener('click', () => setTab(b.dataset.tab));
         });
+        // 页签键盘操作：左右方向键切换，Home/End 到首尾
+        const tabbar = document.getElementById('mainTabs');
+        if (tabbar) tabbar.addEventListener('keydown', (e) => {
+            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(e.key) < 0) return;
+            const btns = Array.from(tabbar.querySelectorAll('[data-tab]'));
+            const cur = btns.indexOf(document.activeElement);
+            if (cur < 0) return;
+            e.preventDefault();
+            let next = cur;
+            if (e.key === 'ArrowLeft') next = (cur + btns.length - 1) % btns.length;
+            else if (e.key === 'ArrowRight') next = (cur + 1) % btns.length;
+            else if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = btns.length - 1;
+            btns[next].focus();
+            setTab(btns[next].dataset.tab);
+        });
         ['selColorSpace', 'selCanvasMode', 'selSourceMode', 'chkSmart', 'chkHideSrc', 'chkDocProfile', 'chkExifAutoPreset']
             .forEach((id) => {
                 const el = document.getElementById(id);
@@ -2007,6 +2052,18 @@
             cmpBtn.addEventListener('touchstart', cmpStart, { passive: false });
             cmpBtn.addEventListener('touchend', cmpEnd);
             cmpBtn.addEventListener('touchcancel', cmpEnd);
+            // 键盘：按住空格/回车同样看原图，松开恢复
+            cmpBtn.addEventListener('keydown', (e) => {
+                if (e.key !== ' ' && e.key !== 'Enter') return;
+                e.preventDefault();
+                if (!e.repeat) cmpStart(e);
+            });
+            cmpBtn.addEventListener('keyup', (e) => {
+                if (e.key !== ' ' && e.key !== 'Enter') return;
+                e.preventDefault();
+                cmpEnd();
+            });
+            cmpBtn.addEventListener('blur', cmpEnd);
             window.addEventListener('blur', cmpEnd);
         }
         // 「写入参数条」：勾/取消都立刻反映到画布；在普通预设里的选择会被记住，
@@ -2052,7 +2109,24 @@
             apply();
         });
         if (btnReset) btnReset.addEventListener('click', resetCurrent);
-        if (presetSearch) presetSearch.addEventListener('input', () => filterWall(presetSearch.value));
+        if (presetSearch) {
+            presetSearch.addEventListener('input', () => filterWall(presetSearch.value));
+            // 风格搜索：Esc 清空；Enter 套用第一项可见风格
+            presetSearch.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    presetSearch.value = '';
+                    filterWall('');
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    const first = document.querySelector('#presetWall [data-wall]:not([hidden])');
+                    if (first) {
+                        e.preventDefault();
+                        first.click();
+                    }
+                }
+            });
+        }
         const exifBtn = document.getElementById('btnExifDetect');
         if (exifBtn) exifBtn.addEventListener('click', () => detectExif().catch(() => {}));
         const suggestBtn = document.getElementById('btnExifSuggest');
@@ -2158,7 +2232,9 @@
             if (e.key === 'Enter' && !busy) { e.preventDefault(); apply(); return; }
             if (e.key === '/') {
                 e.preventDefault();
-                if (presetSearch) presetSearch.focus();
+                // 当前在哪个页签就聚焦哪个页签的搜索框
+                const target = deviceMode ? document.getElementById('deviceQuery') : presetSearch;
+                if (target) target.focus();
                 return;
             }
             if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'r') {

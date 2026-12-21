@@ -435,6 +435,7 @@
         if (!hit) { notice('照片 EXIF 没匹配到机型库，可在列表里手动选'); return null; }
         if (hit.ambiguous) { notice('EXIF 匹配到多款机型，点一张卡片确认'); return hit; }
         applyDevice(hit.id, undefined, { auto: true });
+        revealCard(hit.id);
         notice('已按照片 EXIF 匹配机型：' + hit.name);
         return hit;
     }
@@ -526,6 +527,25 @@
         host.querySelectorAll('[data-device-brand]').forEach((b) => {
             b.classList.toggle('active', b.dataset.deviceBrand === brand);
         });
+        // 品牌条改成单行横向滚动：把当前品牌滚到中间，换品牌后不会「藏」在两边
+        const strip = host.querySelector('.device-brands');
+        const act = strip && strip.querySelector('.chip.active');
+        if (strip && act) {
+            const sr = strip.getBoundingClientRect();
+            const ar = act.getBoundingClientRect();
+            const target = strip.scrollLeft + (ar.left - sr.left) - (strip.clientWidth - ar.width) / 2;
+            strip.scrollLeft = Math.max(0, target);
+        }
+    }
+
+    // 把指定机型卡片滚进网格可见区（按 EXIF 识别 / 恢复上次选择时用）。
+    function revealCard(id) {
+        if (!host) return;
+        const b = Array.from(host.querySelectorAll('#deviceList [data-device]'))
+            .find((el) => el.dataset.device === id);
+        if (b && !b.hidden && typeof b.scrollIntoView === 'function') {
+            b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
     }
 
     // 「当前机型」控制区的内容：只包含随选中机型/版式变化的控件。
@@ -807,7 +827,10 @@
         if (!tpl) {
             // 首次进入机型页（或重新打开面板）：按上次存档恢复所选机型和版式。
             if (activeId && deviceById(activeId)) {
-                if (applyDevice(activeId, layout, { style: stackStyle, rows: rowsChosen || true })) return;
+                if (applyDevice(activeId, layout, { style: stackStyle, rows: rowsChosen || true })) {
+                    revealCard(activeId);
+                    return;
+                }
             }
         } else if (isDevice(tpl)) {
             // 从风格页切回来：把面板里保留的机型卡重新接回实时模板，并通知 main 刷新预览。

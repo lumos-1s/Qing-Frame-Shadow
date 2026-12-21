@@ -8,6 +8,8 @@
   --line:#383838; --line-soft:#2e2e2e;
   --text:#dcdcdc; --muted:#8f8f8f; --faint:#6b6b6b;
   --primary:#3dd9b0; --danger:#e27891;
+  /* 缩略图托底：与桌面端深色主题一致，黑机身也能看清 */
+  --device-tile:#46514C;
 }
 * { box-sizing:border-box; }
 body {
@@ -15,6 +17,12 @@ body {
   font:12px/1.5 "Microsoft YaHei", sans-serif;
   -webkit-font-smoothing:antialiased;
 }
+/* 键盘操作时给出清晰焦点环；鼠标点击不出现，避免干扰视觉 */
+button:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline:2px solid var(--primary); outline-offset:1px; border-radius:4px;
+}
+button { transition:border-color .12s, background-color .12s, color .12s, opacity .12s; }
+button.primary:not(:disabled):active, button.secondary:not(:disabled):active { transform:translateY(1px); }
 .wrap { display:flex; flex-direction:column; gap:6px; padding-bottom:4px; }
 
 /* ── 头部：标题一行，文档信息一行 ── */
@@ -38,6 +46,13 @@ label { color:var(--muted); }
   background:#141414; border:1px solid var(--line-soft); border-radius:5px;
 }
 .preview-box.small .preview { max-height:72px; }
+/* 空预览提示：画布还没内容时居中显示，出图后由 has-preview 隐藏 */
+.preview-empty {
+  position:absolute; left:0; right:0; top:4px; bottom:28px; z-index:1;
+  display:flex; align-items:center; justify-content:center; padding:0 16px;
+  color:var(--faint); font-size:10px; text-align:center; pointer-events:none;
+}
+.preview-box.has-preview .preview-empty { display:none; }
 .preview-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .preview-acts { display:flex; align-items:center; gap:2px; flex:0 0 auto; }
 .preview-meta {
@@ -65,7 +80,7 @@ input[type=search]:focus, select:focus { outline:none; border-color:var(--primar
 
 .wall {
   display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px;
-  max-height:150px; overflow-y:auto; scrollbar-width:thin;
+  max-height:150px; overflow-y:auto;
 }
 .wall button {
   min-height:28px; padding:4px 6px; border:1px solid var(--line-soft);
@@ -111,7 +126,7 @@ details.sec > *:not(summary) { margin-bottom:4px; }
 details.sec[open] { padding-bottom:2px; }
 
 /* ── 参数区：内部不再套边框，用小标题 + 缩进分层 ── */
-.params { max-height:210px; overflow-y:auto; padding:0; scrollbar-width:thin; }
+.params { max-height:210px; overflow-y:auto; padding:0; }
 .params > details { border-bottom:1px solid var(--line-soft); }
 .params > details:last-child { border-bottom:none; }
 .params summary {
@@ -230,6 +245,18 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 .status.busy::before { content:'◐'; display:inline-block; margin-right:5px; animation:statusSpin 1s linear infinite; }
 @keyframes statusSpin { to { transform:rotate(360deg); } }
 
+/* 操作反馈浮层：面板很长，成功/失败提示固定在底部可见处，几秒后自动消失 */
+.toast {
+  position:fixed; left:50%; bottom:54px; z-index:20; transform:translateX(-50%);
+  max-width:calc(100% - 24px); padding:6px 12px; border-radius:14px;
+  background:#20342e; border:1px solid rgba(61,217,176,.55); color:var(--primary);
+  font-size:10px; line-height:1.4; text-align:center; pointer-events:none;
+  box-shadow:0 6px 18px rgba(0,0,0,.5); animation:toastIn .16s ease-out;
+}
+.toast.err { background:#3a252b; border-color:rgba(226,120,145,.6); color:var(--danger); }
+.toast[hidden] { display:none; }
+@keyframes toastIn { from { opacity:0; transform:translate(-50%, 6px); } to { opacity:1; transform:translate(-50%, 0); } }
+
 #logPanel pre {
   margin:0; min-height:60px; max-height:150px; overflow:auto; white-space:pre-wrap;
   word-break:break-all; background:#171717; border:1px solid var(--line-soft);
@@ -281,7 +308,12 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
   background:transparent; border:1px solid var(--line); border-radius:4px; color:var(--muted); cursor:pointer;
 }
 .device-tools button:hover { border-color:var(--primary); color:var(--primary); }
-.device-brands { display:flex; flex-wrap:wrap; gap:4px; }
+.device-brands {
+  display:flex; flex-wrap:nowrap; gap:4px; overflow-x:auto; overscroll-behavior-x:contain;
+  padding:1px 1px 3px;
+}
+.device-brands::-webkit-scrollbar { display:none; }
+.device-brands .chip { flex:0 0 auto; }
 /* 照片 EXIF 能对上的机型推荐条（与桌面端同一口径，网格滚动不影响它） */
 .device-exif-rec {
   display:flex; flex-direction:column; gap:5px; padding:6px 7px;
@@ -299,18 +331,19 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 }
 .der-item:hover { border-color:var(--primary); }
 .der-item.on { border-color:var(--primary); color:var(--primary); background:rgba(61,217,176,.08); }
-.der-item img { width:20px; height:20px; padding:1px; box-sizing:border-box; border-radius:50%; object-fit:contain; background:#181818; flex:0 0 auto; }
-.der-ph { width:20px; height:20px; border-radius:50%; background:#181818; flex:0 0 auto; }
+.der-item img { width:20px; height:20px; padding:1px; box-sizing:border-box; border-radius:50%; object-fit:contain; background:var(--device-tile); flex:0 0 auto; }
+.der-ph { width:20px; height:20px; border-radius:50%; background:var(--device-tile); flex:0 0 auto; }
 .der-name { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .device-grid {
   display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px;
-  max-height:230px; overflow-y:auto; scrollbar-width:thin; padding:1px 1px 2px;
+  max-height:230px; overflow-y:auto; padding:1px 1px 2px;
 }
 .device-card {
   position:relative;
   display:flex; flex-direction:column; align-items:stretch; gap:2px;
   padding:4px 4px 5px; background:transparent; color:var(--text);
   border:1px solid var(--line-soft); border-radius:5px; cursor:pointer; overflow:hidden;
+  transition:border-color .12s, background-color .12s;
 }
 .device-card[hidden] { display:none; }
 .device-card:hover:not(.active) { border-color:var(--line); background:var(--panel); }
@@ -323,7 +356,7 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 .device-rec[hidden] { display:none; }
 .device-thumb {
   display:flex; align-items:center; justify-content:center;
-  height:52px; padding:3px; background:#181818; border-radius:3px; overflow:hidden;
+  height:52px; padding:3px; background:var(--device-tile); border-radius:3px; overflow:hidden;
 }
 .device-thumb img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
 .device-name {
@@ -348,3 +381,7 @@ button.danger:not(:disabled):hover { border-color:var(--danger); }
 ::-webkit-scrollbar-thumb { background:#3a3a3a; border-radius:4px; }
 ::-webkit-scrollbar-thumb:hover { background:#4a4a4a; }
 ::-webkit-scrollbar-track { background:transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration:.001ms !important; transition-duration:.001ms !important; }
+}

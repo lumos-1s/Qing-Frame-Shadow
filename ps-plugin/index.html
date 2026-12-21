@@ -14,18 +14,19 @@
 
     <div class="preview-box" id="previewBox">
       <canvas id="previewCanvas" class="preview"></canvas>
+      <div id="previewEmpty" class="preview-empty">在 Photoshop 打开照片后显示预览</div>
       <div class="preview-bar">
         <span id="previewMeta" class="preview-meta">选择风格后显示预览</span>
         <div class="preview-acts">
-          <button id="btnCompare" type="button" class="ghost" title="按住看原图（松开恢复）">对比</button>
+          <button id="btnCompare" type="button" class="ghost" aria-pressed="false" title="按住看原图（松开恢复）">对比</button>
           <button id="btnPreviewSize" type="button" class="ghost">小图</button>
         </div>
       </div>
     </div>
 
-    <div class="tabbar" id="mainTabs">
-      <button type="button" data-tab="style" class="on">风格</button>
-      <button type="button" data-tab="device">机型</button>
+    <div class="tabbar" id="mainTabs" role="tablist" aria-label="面板视图">
+      <button type="button" role="tab" aria-selected="true" data-tab="style" class="on" tabindex="0">风格</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="device" tabindex="-1">机型</button>
     </div>
 
     <div id="styleView">
@@ -130,6 +131,7 @@
       <button id="btnBorder" class="primary">套用边框</button>
     </div>
     <div id="status" class="status"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <details id="logPanel" class="sec">
       <summary>运行日志</summary>
