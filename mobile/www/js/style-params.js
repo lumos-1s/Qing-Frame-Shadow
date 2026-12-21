@@ -19,7 +19,7 @@
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
     if (root) root.StyleParams = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
     // 所有滑块都用百分数,引擎量 = UI 值 / 100。声明表与引擎共用这个换算,

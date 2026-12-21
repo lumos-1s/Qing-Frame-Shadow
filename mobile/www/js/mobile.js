@@ -5533,8 +5533,9 @@
         }
         return null;
     }
-    // 老工程的背景底纸写死 cover/放大或 contain/整张，统一改为按比例自适应；
-    // 上下拼的上半背景与下半前景要几何一致、同一基准，否则同一张照片一个裁一个完整。
+    // 老工程的背景底纸写死 contain/整张或放大，统一改为 cover 铺满槽位：
+    // 上下拼的上半背景与下半前景要几何一致、同一基准；左右拼的柔焦纸只画一层
+    // （auto 会先垫 cover 底再叠居中整图，左栏会看出两层照片）。
     function normalizeDeviceBgFit(tpl) {
         const layers = tpl && (tpl.layers || tpl.aiLayers);
         if (!Array.isArray(layers)) return false;
@@ -5550,7 +5551,7 @@
                 if (l.fit !== 'cover') { l.fit = 'cover'; changed = true; }
                 if (l.fitBasis) { delete l.fitBasis; changed = true; }
             } else if (isBg) {
-                if (l.fit !== 'auto') { l.fit = 'auto'; changed = true; }
+                if (l.fit !== 'cover') { l.fit = 'cover'; changed = true; }
             }
             if (isBg && Number(l.zoom) !== 1) { l.zoom = 1; changed = true; }
             if (isStackBg && Math.abs((Number(l.h) || 0) - 1) < 1e-6) {

@@ -9,8 +9,8 @@
 (function (root, factory) {
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
-    else if (root) root.QfsDeviceLayouts = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+    if (root) root.QfsDeviceLayouts = api;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
     const STACK_RATIO = '4:5';
@@ -681,14 +681,16 @@
         if (screen.radius != null) hole.radius = r4(Math.max(0, num(screen.radius, 0) * (iw / imgW)));
 
         const out = [
-            // 左半：同一张照片按比例铺当「纸」，再压一层暗罩让机身与字站得住
-            { type: 'photo', x: 0, y: 0, w: SIDE_PANEL, h: 1, fit: 'auto', zoom: 1, blur: 0.08, role: 'bg' },
+            // 左半：同一张照片以柔焦纸铺满左栏（cover 单层；用 auto 会先垫 cover 底再叠一张
+            // 居中整图，左栏没有前景照片遮挡，会看出两层照片），再压一层暗罩让机身与字站得住
+            { type: 'photo', x: 0, y: 0, w: SIDE_PANEL, h: 1, fit: 'cover', zoom: 1, blur: 0.08, role: 'bg' },
             { type: 'rect', x: 0, y: 0, w: SIDE_PANEL, h: 1, fill: '#000000', fillOpacity: 0.26 },
             body,
             hole,
-            // 右半：底纸按比例自适应，前景照片保持完整显示。
-            // 右栏是 2:3 的竖条（4:3 画布的一半宽），常见片比铺不进去，底纸会裁切铺满；前景仍一丝不裁。
-            { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'auto', zoom: 1, blur: 0.07, role: 'bg' },
+            // 右半：底纸用同一张照片柔焦铺满右栏（cover 单层，同样避免垫底+整图两层），
+            // 前景照片保持完整显示。右栏是 2:3 的竖条（4:3 画布的一半宽），常见片比铺不进去，
+            // 底纸裁切铺满；前景仍一丝不裁。
+            { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'cover', zoom: 1, blur: 0.07, role: 'bg' },
             { type: 'photo', x: SIDE_PANEL, y: 0, w: r4(1 - SIDE_PANEL), h: 1, fit: 'contain' }
         ];
 

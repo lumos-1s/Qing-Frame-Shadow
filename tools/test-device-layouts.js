@@ -96,10 +96,15 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
         // 右半：一张模糊纸 + 一张完整照片（顺序不能反，否则纸会盖住照片）
         const right = t.layers.filter((l) => l && l.type === 'photo' && (l.x || 0) >= 0.49);
         if (right.length !== 2) { bad = d.id + ' 右半层数不对'; break; }
-        if (!(right[0].role === 'bg' && right[0].fit === 'auto' && right[0].zoom === 1 && right[0].blur > 0)) {
-            bad = d.id + ' 右半模糊纸没有按比例自适应'; break;
+        if (!(right[0].role === 'bg' && right[0].fit === 'cover' && right[0].zoom === 1 && right[0].blur > 0)) {
+            bad = d.id + ' 右半模糊纸没有按 cover 铺满'; break;
         }
         if (right[1].fit !== 'contain') { bad = d.id + ' 右半照片不是完整显示'; break; }
+        // 左半：柔焦背景纸也只铺一层 cover（auto 会叠成「垫底 + 居中整图」两层）
+        const leftBg = t.layers.find((l) => l && l.type === 'photo' && l.role === 'bg' && (l.x || 0) < 0.49);
+        if (!(leftBg && leftBg.fit === 'cover' && leftBg.zoom === 1 && leftBg.blur > 0)) {
+            bad = d.id + ' 左半模糊纸不是单层 cover'; break;
+        }
         const body = seenBox(img);
         if (body.x < 0 || body.y < 0 || body.x + body.w > 0.5001
             || body.y + body.h > 0.9999) { bad = d.id + ' 机身跑出左栏'; break; }
@@ -744,7 +749,7 @@ const inside = (a, b) => a.x >= b.x - 1e-4 && a.y >= b.y - 1e-4
                 ]
             };
             check(App._normalizeDeviceBgFit.call({ template: oldBg }) === true, '⑱ 旧 cover 背景能被识别并改写');
-            check(oldBg.layers[0].fit === 'auto' && oldBg.layers[0].zoom === 1, '⑱ 背景改为自适应且不放大');
+            check(oldBg.layers[0].fit === 'cover' && oldBg.layers[0].zoom === 1, '⑱ 背景改为 cover 铺满且不放大');
             check(oldBg.layers[0].blur === 0.08 && oldBg.layers[1].fit === undefined, '⑱ 模糊值与前景照片不受影响');
             check(App._normalizeDeviceBgFit.call({ template: oldBg }) === false, '⑱ 规范化幂等');
 
