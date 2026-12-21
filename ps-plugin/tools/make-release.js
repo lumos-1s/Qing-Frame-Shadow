@@ -26,7 +26,7 @@ const STAGE = path.join(PROJECT, 'build', 'release', 'qingframe-ps-v' + VERSION)
 const OUT = path.join(PROJECT, 'build', 'qingframe-ps-v' + VERSION + '.zip');
 
 const DIRS = ['CSXS', 'css', 'js', 'jsx', 'lib', 'devices'];
-const FILES = ['icon.png', 'README.md', 'install.bat', 'uninstall.bat'];
+const FILES = ['icon.png', 'index.html', 'README.md', 'install.bat', 'uninstall.bat'];
 
 const GUIDE = `清框影 · Photoshop 面板 安装说明
 ================================
@@ -94,6 +94,18 @@ function main() {
             fs.rmSync(path.join(STAGE, 'tools', f), { recursive: true, force: true });
         }
     }
+
+    // 打包前自检：index.html 引用的本地脚本/样式、manifest 入口都必须真的进了分发包。
+    // 之前漏拷 index.html 时压缩包照样能生成，但安装后 CEP 找不到 MainPath，面板直接起不来。
+    if (!fs.existsSync(path.join(STAGE, 'index.html'))) {
+        throw new Error('分发包缺少 index.html');
+    }
+    const html = fs.readFileSync(path.join(STAGE, 'index.html'), 'utf8');
+    const refs = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g))
+        .map((m) => m[1]).filter((u) => !/^(https?:|data:|#)/.test(u));
+    const need = ['CSXS/manifest.xml', 'jsx/host.jsx'].concat(refs.map((u) => u.split(/[?#]/)[0]));
+    const missing = Array.from(new Set(need)).filter((rel) => !fs.existsSync(path.join(STAGE, rel)));
+    if (missing.length) throw new Error('分发包缺少文件：' + missing.join(', '));
 
     // 说明文件用 UTF-8 BOM，记事本/资源管理器预览都不会乱码
     fs.writeFileSync(path.join(STAGE, '安装说明.txt'), '\ufeff' + GUIDE.replace(/\n/g, '\r\n'));
