@@ -573,13 +573,17 @@
 
     // 诊断日志落到临时文件：CEP 面板的 console.log 不进 CEP 日志，真机排查只能靠文件。
     function diag(line) {
+        const entry = new Date().toISOString() + ' ' + String(line);
+        try {
+            localStorage.setItem('qfs_exif_diag',
+                String((String(localStorage.getItem('qfs_exif_diag') || '') + '\n' + entry).slice(-8000)));
+        } catch (_) { /* localStorage 满/禁用时继续写文件 */ }
         try {
             if (typeof require !== 'function') return;
             const fs = require('fs');
             const dir = (typeof process !== 'undefined' && process.env && (process.env.TEMP || process.env.TMPDIR)) || '';
             if (!dir) return;
-            fs.appendFileSync(dir + '/qingframe-exif-diag.log',
-                new Date().toISOString() + ' ' + String(line) + '\n');
+            fs.appendFileSync(dir + '/qingframe-exif-diag.log', entry + '\n');
         } catch (_) { /* 诊断失败不影响功能 */ }
     }
     window.QF_DIAG = diag;
