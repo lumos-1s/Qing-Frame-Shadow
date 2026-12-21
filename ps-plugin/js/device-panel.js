@@ -98,6 +98,54 @@
         return layersOf(t).find((l) => l && l.type === 'photo'
             && String(l.role || '').toLowerCase() === 'bg') || null;
     }
+    function normDeg(d) { return ((Math.round(Number(d) || 0) % 360) + 360) % 360; }
+    // 机身层：模板里唯一的 image 层（与桌面端 rotateDeviceBody 同一口径）。
+    function bodyLayerOf(t) {
+        return layersOf(t).find((l) => l && l.type === 'image' && l.src) || null;
+    }
+    // 用户转过的机身角度（0/90/180/270）：存在 t.device.bodyRot 里，
+    // 不拿 body.rotate 直接当角度——左右拼的机身自带 -90° 基准朝向。
+    function bodyDegOf(t) {
+        const body = bodyLayerOf(t);
+        if (!body) return 0;
+        return normDeg(t && t.device && t.device.bodyRot);
+    }
+    // 机身旋转一步（dir>0 顺时针，<0 逆时针）：机身绕自身中心转 ±90°，屏幕槽以
+    // 机身中心为支点做刚体旋转（位置按画布宽高比换算、w/h 交换），照片内容角度同步叠加，
+    // 照片始终贴在屏幕洞里。几何与桌面端 app-device-panel.rotateDeviceBody 完全一致。
+    function rotateBodyStep(t, dir) {
+        if (!isDevice(t)) return false;
+        const body = bodyLayerOf(t);
+        if (!body) return false;
+        const A = window.AiLayers;
+        const screen = photoLayersOf(t)[0] || null;
+        const step = dir < 0 ? -90 : 90;
+        const bodyRot = normDeg(normDeg(body.rotate) + step);
+        if (bodyRot) body.rotate = bodyRot; else delete body.rotate;
+        if (screen) {
+            const ratio = (A && typeof A.parseCanvasRatio === 'function'
+                && A.parseCanvasRatio(t.canvasRatio)) || 1;
+            const bcx = (Number(body.x) || 0) + (Number(body.w) || 0) / 2;
+            const bcy = (Number(body.y) || 0) + (Number(body.h) || 0) / 2;
+            const scx = (Number(screen.x) || 0) + (Number(screen.w) || 0) / 2;
+            const scy = (Number(screen.y) || 0) + (Number(screen.h) || 0) / 2;
+            const dx = (scx - bcx) * ratio, dy = scy - bcy;
+            const rad = step * Math.PI / 180;
+            const cos = Math.cos(rad), sin = Math.sin(rad);
+            const ncx = bcx + (dx * cos - dy * sin) / ratio;
+            const ncy = bcy + (dx * sin + dy * cos);
+            // 槽位是归一化坐标：x 按画布宽、y 按画布高换算，必须在像素空间交换 w/h 再换回
+            const nw = (Number(screen.h) || 0) / ratio;
+            const nh = (Number(screen.w) || 0) * ratio;
+            screen.x = +(ncx - nw / 2).toFixed(5);
+            screen.y = +(ncy - nh / 2).toFixed(5);
+            screen.w = +nw.toFixed(5);
+            screen.h = +nh.toFixed(5);
+            const photoRot = normDeg(normDeg(screen.photoRot) + step);
+            if (photoRot) screen.photoRot = photoRot; else delete screen.photoRot;
+        }
+        return true;
+    }
     function fullBleed(l) {
         return !!l && Number(l.x) <= 0.0001 && Number(l.y) <= 0.0001
             && Number(l.w) >= 0.9999 && Number(l.h) >= 0.9999;
@@ -368,11 +416,33 @@
             if (typeof prev.deviceBgBright === 'number') next.deviceBgBright = prev.deviceBgBright;
             next.deviceBgOn = typeof prev.deviceBgOn === 'boolean'
                 ? prev.deviceBgOn : (layoutOf(prev) !== 'classic');
+            // 同机型同版式重编译（增删文案行等）时保留机身旋转：新编译出来的是原始朝向，
+            // 按累计角度重放同样的旋转步骤，屏幕槽位与照片角度一起复原。
+            const sameLayout = prev && layoutOf(prev) === nextLayout
+                && (nextLayout !== 'stack' || stackStyleOf(prev) === nextStyle);
+            const prevBodyDeg = bodyDegOf(prev);
+            const carryBody = sameLayout ? prevBodyDeg : 0;
             const from = photoLayersOf(prev)[0], to = photoLayersOf(next)[0];
             if (from && to) {
-                ['zoom', 'offsetX', 'offsetY', 'photoRot'].forEach((k) => {
+                ['zoom', 'offsetX', 'offsetY'].forEach((k) => {
                     if (from[k] != null) to[k] = from[k]; else delete to[k];
                 });
+            }
+            if (carryBody) {
+                for (let n = 0; n < carryBody / 90; n++) rotateBodyStep(next, 1);
+                if (next.device) next.device.bodyRot = carryBody;
+            }
+            // 照片旋转放在机身旋转之后搬（机身旋转会顺带改屏幕层的 photoRot），
+            // 两侧照片各自的角度都不丢。换版式时新模板从原始朝向编译、机身旋转不带过去，
+            // 屏幕照片里混着的机身旋转也要扣掉，只保留用户自己转过的角度。
+            const froms = photoLayersOf(prev), tos = photoLayersOf(next);
+            for (let i = 0; i < froms.length && i < tos.length; i++) {
+                let v = froms[i].photoRot;
+                if (!sameLayout && i === 0 && v != null) {
+                    const own = normDeg(v - prevBodyDeg);
+                    v = own ? own : null;
+                }
+                if (v != null) tos[i].photoRot = v; else delete tos[i].photoRot;
             }
         } else {
             next.canvasBg = { mode: 'solid', opacity: 100, scale: 100 };
@@ -491,14 +561,49 @@
         pl[key] = v;
         fire(tpl);
     }
-    function rotatePhoto(i) {
+    function rotatePhoto(i, dir) {
         if (!isDevice(tpl)) return;
         const pl = photoLayersOf(tpl)[i | 0];
         if (!pl) return;
+        const step = dir < 0 ? -90 : 90;
         const cur = Math.round((Number(pl.photoRot) || 0) / 90) * 90;
-        const next = ((cur + 90) % 360 + 360) % 360;
+        const next = (((cur + step) % 360) + 360) % 360;
         if (next) pl.photoRot = next; else delete pl.photoRot;
+        updateSpinUi();
         fire(tpl);
+    }
+    function rotateBody(dir) {
+        if (!isDevice(tpl)) return;
+        const cur = bodyDegOf(tpl);
+        if (!rotateBodyStep(tpl, dir)) return;
+        const nextDeg = normDeg(cur + (dir < 0 ? -90 : 90));
+        if (tpl.device) {
+            if (nextDeg) tpl.device.bodyRot = nextDeg; else delete tpl.device.bodyRot;
+        }
+        updateSpinUi();
+        fire(tpl);
+    }
+    // 旋转后只刷新角度数字和高亮，不重建整个控制区（保留按钮焦点，键盘可连按）。
+    function updateSpinUi() {
+        if (!host || !isDevice(tpl)) return;
+        const box = host.querySelector('#deviceCurrent');
+        if (!box) return;
+        const bval = box.querySelector('#deviceBodyVal');
+        if (bval && bodyLayerOf(tpl)) {
+            const deg = bodyDegOf(tpl);
+            bval.textContent = deg + '°';
+            const row = bval.closest ? bval.closest('.ds-row') : null;
+            if (row) row.classList.toggle('on', deg !== 0);
+        }
+        const list = photoLayersOf(tpl);
+        for (let i = 0; i < 2; i++) {
+            const val = box.querySelector('#deviceSpinVal' + i);
+            if (!val) continue;
+            const deg = normDeg(list[i] && list[i].photoRot);
+            val.textContent = deg + '°';
+            const row = val.closest ? val.closest('.ds-row') : null;
+            if (row) row.classList.toggle('on', deg !== 0);
+        }
     }
     function toggleRow(key) {
         if (!isDevice(tpl)) return;
@@ -579,6 +684,8 @@
         const style = stackStyleOf(tpl);
         const curRows = rowsOf(tpl, which, style);
         const photoList = isDevice(tpl) ? photoLayersOf(tpl) : [];
+        const body = bodyLayerOf(tpl);
+        const bodyDeg = body ? bodyDegOf(tpl) : 0;
         const base = layersOf(tpl).find((l) => l && l.type === 'rect' && fullBleed(l));
         const paper = (tpl && typeof tpl.canvasColor === 'string' && tpl.canvasColor.trim())
             || (base && typeof base.fill === 'string' && base.fill) || '#F7F4EC';
@@ -618,9 +725,29 @@
             <div class="ctl-row"><label>垂直</label>
                 <input id="deviceOffsetY" type="range" min="-100" max="100" step="5" value="${Math.round((Number(photoList[0].offsetY) || 0) * 100)}">
                 <output id="outDeviceOffsetY">${Math.round((Number(photoList[0].offsetY) || 0) * 100)}</output></div>` : ''}
+            ${body ? `<p class="device-label">机身旋转</p>
+            <div class="device-spin"><div class="ds-row${bodyDeg ? ' on' : ''}">
+                <label>机身</label>
+                <button type="button" class="ds-btn" data-device-body-spin="-1"
+                    title="机身逆时针转 90°，屏幕里的照片一起转" aria-label="机身逆时针旋转 90°">↺</button>
+                <span class="ds-val" id="deviceBodyVal">${bodyDeg}°</span>
+                <button type="button" class="ds-btn" data-device-body-spin="1"
+                    title="机身顺时针转 90°，屏幕里的照片一起转" aria-label="机身顺时针旋转 90°">↻</button>
+            </div></div>` : ''}
             ${photoList.length >= 2 ? `<p class="device-label">两侧照片旋转</p>
-            <div class="btn-row"><button type="button" data-device-spin="0">${which === 'side' ? '左' : '上'}栏 +90°</button>
-                <button type="button" data-device-spin="1">${which === 'side' ? '右' : '下'}栏 +90°</button></div>` : ''}
+            <div class="device-spin">${photoList.slice(0, 2).map((pl, i) => {
+                const deg = normDeg(pl.photoRot);
+                const side = which === 'side';
+                const name = side ? (i ? '右栏' : '左栏') : (i ? '下栏' : '上栏');
+                return `<div class="ds-row${deg ? ' on' : ''}">
+                    <label>${name}</label>
+                    <button type="button" class="ds-btn" data-device-spin-ccw="${i}"
+                        title="${name}照片逆时针转 90°" aria-label="${name}照片逆时针旋转 90°">↺</button>
+                    <span class="ds-val" id="deviceSpinVal${i}">${deg}°</span>
+                    <button type="button" class="ds-btn" data-device-spin="${i}"
+                        title="${name}照片顺时针转 90°" aria-label="${name}照片顺时针旋转 90°">↻</button>
+                </div>`;
+            }).join('')}</div>` : ''}
             ${which !== 'classic' ? `<p class="device-label">文案行</p>
             <div class="device-chip-row">${(Lb && Lb.ROW_KEYS ? Lb.ROW_KEYS : []).map((k) =>
                 `<button type="button" class="chip${curRows.indexOf(k) >= 0 ? ' active' : ''}" data-device-row="${k}">${ROW_LABEL[k] || k}</button>`).join('')}</div>` : ''}
@@ -841,7 +968,9 @@
             applyDevice(activeId, 'stack', { style: b.dataset.deviceStack });
         }));
         box.querySelectorAll('[data-device-row]').forEach((b) => b.addEventListener('click', () => toggleRow(b.dataset.deviceRow)));
-        box.querySelectorAll('[data-device-spin]').forEach((b) => b.addEventListener('click', () => rotatePhoto(Number(b.dataset.deviceSpin))));
+        box.querySelectorAll('[data-device-body-spin]').forEach((b) => b.addEventListener('click', () => rotateBody(Number(b.dataset.deviceBodySpin))));
+        box.querySelectorAll('[data-device-spin]').forEach((b) => b.addEventListener('click', () => rotatePhoto(Number(b.dataset.deviceSpin), 1)));
+        box.querySelectorAll('[data-device-spin-ccw]').forEach((b) => b.addEventListener('click', () => rotatePhoto(Number(b.dataset.deviceSpinCcw), -1)));
         const bgOn = box.querySelector('#btnDeviceBgOn');
         if (bgOn) bgOn.addEventListener('click', () => setBgOn(bgOn.getAttribute('aria-pressed') !== 'true'));
         const blur = box.querySelector('#deviceBgBlur');

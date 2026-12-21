@@ -704,6 +704,47 @@ app.whenReady().then(async () => {
             spinSeq.push(((((dp.current() || {}).layers || []).find((l) => l && l.type === 'photo'
                 && String(l.role || '').toLowerCase() !== 'bg') || {}).photoRot) || 0);
         }
+        // 机身旋转：顺时针转一圈回到 0°，屏幕槽跟着转并复原；增删文案行后旋转保留
+        const devLayers = (t) => (t && (t.layers || t.aiLayers)) || [];
+        const devBody = (t) => devLayers(t).find((l) => l && l.type === 'image' && l.src) || {};
+        const devScreen = (t) => devLayers(t).find((l) => l && l.type === 'photo'
+            && String(l.role || '').toLowerCase() !== 'bg') || {};
+        const bodyStart = devScreen(dp.current() || {});
+        const bodyStartSlot = ['x', 'y', 'w', 'h'].map((k) => Number(bodyStart[k]));
+        const bodyAvailable = !!document.querySelector('[data-device-body-spin="1"]');
+        const bodySeq = [];
+        let bodyFirst = null;
+        for (let i = 0; i < 4; i++) {
+            const bb = document.querySelector('[data-device-body-spin="1"]');
+            if (!bb) break;
+            bb.click();
+            const t = dp.current() || {};
+            const b = devBody(t), s = devScreen(t);
+            bodySeq.push(Math.round((((Number(b.rotate) || 0) % 360) + 360) % 360));
+            if (i === 0) {
+                bodyFirst = {
+                    slotChanged: Number(s.w) !== bodyStartSlot[2] || Number(s.h) !== bodyStartSlot[3],
+                    photoRot: Number(s.photoRot) || 0,
+                    label: (document.getElementById('deviceBodyVal') || {}).textContent
+                };
+            }
+        }
+        const bodyEnd = devScreen(dp.current() || {});
+        const bodyRestored = ['x', 'y', 'w', 'h'].every((k, i) =>
+            Math.abs(Number(bodyEnd[k]) - bodyStartSlot[i]) < 0.001);
+        // 转 90° 后增删文案行（重编译）：机身角度与屏幕照片角度都应保留
+        document.querySelector('[data-device-body-spin="1"]').click();
+        document.querySelector('[data-device-row="date"]').click();
+        const bodyCarryTpl = dp.current() || {};
+        const bodyCarryOk = Math.round((((Number(devBody(bodyCarryTpl).rotate) || 0) % 360) + 360) % 360) === 90
+            && Math.round(Number(devScreen(bodyCarryTpl).photoRot) || 0) === 90
+            && (document.getElementById('deviceBodyVal') || {}).textContent === '90°';
+        document.querySelector('[data-device-row="date"]').click();
+        for (let i = 0; i < 3; i++) document.querySelector('[data-device-body-spin="1"]').click();
+        const bodyClearTpl = dp.current() || {};
+        const bodyClearOk = !Number(devBody(bodyClearTpl).rotate)
+            && !Number(devScreen(bodyClearTpl).photoRot)
+            && (document.getElementById('deviceBodyVal') || {}).textContent === '0°';
         const paperAfterRecompile = (() => {
             document.querySelector('[data-device-layout="stack"]').click();
             return dp.current();
@@ -824,7 +865,8 @@ app.whenReady().then(async () => {
             asideRatio, asideBrand, asideModel, asideLens, asideSpec, asideDate,
             rowsBefore, rowsOff, dateRowGone, dateRowBack, rowsBack,
             blurDefault, devBgOff, devBgOn, blurAfter, paperFill, paperMode, paperBgOff, photoZoom,
-            spinAvailable, spinSeq, paperKept,
+            spinAvailable, spinSeq, bodyAvailable, bodySeq, bodyFirst, bodyRestored,
+            bodyCarryOk, bodyClearOk, paperKept,
             specManualAperture, modelManual, modelRestored, specRestored,
             devPlaced, devStatus,
             devAppliedId: (devAppliedTpl.device && devAppliedTpl.device.id) || '',
@@ -1028,6 +1070,14 @@ app.whenReady().then(async () => {
             kept: r.paperKept, zoom: r.photoZoom }));
     check(r.spinAvailable && JSON.stringify(r.spinSeq) === '[90,180,270,0]',
         '两侧照片可旋转并循环回正', JSON.stringify(r.spinSeq));
+    check(r.bodyAvailable && JSON.stringify(r.bodySeq) === '[90,180,270,0]'
+        && r.bodyFirst && r.bodyFirst.slotChanged && r.bodyFirst.photoRot === 90
+        && r.bodyFirst.label === '90°' && r.bodyRestored,
+        '机身可旋转并循环回正，屏幕槽与照片随机身转',
+        JSON.stringify({ seq: r.bodySeq, first: r.bodyFirst, back: r.bodyRestored }));
+    check(r.bodyCarryOk && r.bodyClearOk,
+        '机身旋转在文案行重编译后保留，转满一圈清回 0°',
+        JSON.stringify({ carry: r.bodyCarryOk, clear: r.bodyClearOk }));
     check(r.specManualAperture === '35mm · f/2.8 · 1/125s · ISO100'
         && r.modelManual === 'A7S III TEST' && r.modelRestored === 'A7S II'
         && r.specRestored === '35mm · f/5.6 · 1/125s · ISO100',
