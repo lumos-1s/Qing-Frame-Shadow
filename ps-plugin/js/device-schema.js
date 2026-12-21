@@ -7,7 +7,7 @@
 (function (root, factory) {
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
-    else if (root) root.QfsDeviceSchema = api;
+    if (root) root.QfsDeviceSchema = api;
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
