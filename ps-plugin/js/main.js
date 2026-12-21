@@ -570,8 +570,14 @@
         log('EXIF 推荐风格：' + name + '（' + reason + '）');
     }
 
-    // 诊断日志落到临时文件：CEP 面板的 console.log 不进 CEP 日志，真机排查只能靠文件。
+    // 诊断日志默认关闭：面板每次交互都会调用，同步写盘会拖慢主线程。
+    // 真机排查时在面板控制台执行 localStorage.setItem('qfs_debug','1') 后重开面板，
+    // 日志会写到 %TEMP%\qingframe-exif-diag.log；排查完再删掉这个键即可。
+    function diagOn() {
+        try { return localStorage.getItem('qfs_debug') === '1'; } catch (_) { return false; }
+    }
     function diag(line) {
+        if (!diagOn()) return;
         const entry = new Date().toISOString() + ' ' + String(line);
         try {
             localStorage.setItem('qfs_exif_diag',
@@ -586,6 +592,9 @@
         } catch (_) { /* 诊断失败不影响功能 */ }
     }
     window.QF_DIAG = diag;
+    window.QF_DIAG_ON = function () {
+        try { localStorage.setItem('qfs_debug', '1'); return true; } catch (_) { return false; }
+    };
 
     function decodeDocPath(p) {
         let s = String(p || '').trim();
@@ -656,7 +665,6 @@
         const text = String(msg == null ? '' : msg).replace(/^ERR:/, '');
         diag('EXIF fail=' + text + ' path=' + lastDocPath);
         renderExifFields('识别失败：' + text);
-        // 诊断：失败原因已写入诊断日志
     }
 
     // 把「这张照片的 EXIF」整体作废：面板、内存、当前模板三处一起清，

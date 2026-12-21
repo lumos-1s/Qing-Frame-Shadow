@@ -26,6 +26,15 @@
     let onMessage = null;
     let exifInfo = null;        // 当前照片 EXIF（main 在 syncImageExif 里同步进来）
     let recSig = '';            // 推荐区上次渲染的签名，避免重复重建
+    let built = false;          // 机型网格是否已建：机型页默认隐藏，留到第一次切页再建
+
+    // 机型列表是构建期常量：按引用缓存 id→机型索引，避免每次选中/刷新都线性扫 177 条。
+    let devMap = null;
+    let devMapSrc = null;
+    // 匹配器只读 make/model：命中结果按这两个字段缓存，刷新时不再重复全量匹配。
+    let recKey = '';
+    let recSrc = null;
+    let recHit = null;
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -34,7 +43,15 @@
     }
     function clone(o) { return JSON.parse(JSON.stringify(o)); }
     function isDevice(t) { return !!(t && (t.device || String(t.templateTag || '') === '机型') && (t.layers || t.aiLayers)); }
-    function deviceById(id) { return list().find((d) => d && d.id === id) || null; }
+    function deviceById(id) {
+        const all = list();
+        if (devMapSrc !== all) {
+            devMapSrc = all;
+            devMap = new Map();
+            all.forEach((d) => { if (d && d.id != null) devMap.set(String(d.id), d); });
+        }
+        return devMap.get(String(id)) || null;
+    }
     function nameOf(d) {
         return String((d && (d.name || d.templateName)) || '').replace(/^机型卡片\s*·\s*/, '').trim();
     }
@@ -267,17 +284,16 @@
     }
     function recommendHit() {
         const Sb = S();
-        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') {
-            if (window.QF_DIAG) window.QF_DIAG('MATCH no schema');
-            return null;
-        }
+        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') return null;
+        const all = list();
         const ex = exifNow();
-        const hit = Sb.matchDeviceByExif(list(), ex);
-        if (window.QF_DIAG && ex && (ex.make || ex.model)) {
-            window.QF_DIAG('MATCH len=' + list().length + ' ex=' + JSON.stringify(ex)
-                + ' hit=' + JSON.stringify(hit) + ' dev=' + (hit ? (deviceById(hit.id) ? hit.id : 'NOT_FOUND') : '-'));
-        }
-        return hit && deviceById(hit.id) ? hit : null;
+        const key = String(ex.make || '') + '\u0001' + String(ex.model || '');
+        if (key === recKey && recSrc === all) return recHit;
+        recKey = key;
+        recSrc = all;
+        const raw = Sb.matchDeviceByExif(all, ex);
+        recHit = raw && deviceById(raw.id) ? raw : null;
+        return recHit;
     }
 
     function fire(t, msg) {
@@ -415,10 +431,7 @@
     }
 
     function matchExif() {
-        const ex = exifNow();
-        const Sb = S();
-        if (!Sb || typeof Sb.matchDeviceByExif !== 'function') return null;
-        const hit = Sb.matchDeviceByExif(list(), ex);
+        const hit = recommendHit();
         if (!hit) { notice('照片 EXIF 没匹配到机型库，可在列表里手动选'); return null; }
         if (hit.ambiguous) { notice('EXIF 匹配到多款机型，点一张卡片确认'); return hit; }
         applyDevice(hit.id, undefined, { auto: true });
@@ -508,6 +521,8 @@
         });
         const cnt = host.querySelector('#deviceCount');
         if (cnt) cnt.textContent = n + ' 台';
+        const empty = host.querySelector('#deviceEmpty');
+        if (empty) empty.hidden = n > 0;
         host.querySelectorAll('[data-device-brand]').forEach((b) => {
             b.classList.toggle('active', b.dataset.deviceBrand === brand);
         });
@@ -587,18 +602,18 @@
     // 卡片选中态 + 推荐角标 + 推荐条选中态：纯 class/属性更新，不碰 DOM 结构和图片。
     function syncActive() {
         if (!host) return;
-        host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
-            b.classList.toggle('active', b.dataset.device === activeId);
-        });
         const hit = recommendHit();
         const recDev = hit ? deviceById(hit.id) : null;
-        const recKey = recDev ? String(recDev.group || recDev.id) : '';
+        const recGroup = recDev ? String(recDev.group || recDev.id) : '';
+        // 一次遍历同时更新选中态与「推荐」角标；机型索引是 Map，查找 O(1)。
         host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
+            const id = b.dataset.device;
+            b.classList.toggle('active', id === activeId);
             const badge = b.querySelector('.device-rec');
             if (!badge) return;
-            const d = deviceById(b.dataset.device);
+            const d = recDev ? deviceById(id) : null;
             badge.hidden = !(recDev && d
-                && (d.id === recDev.id || (recKey && String(d.group || d.id) === recKey)));
+                && (d.id === recDev.id || (recGroup && String(d.group || d.id) === recGroup)));
         });
         host.querySelectorAll('#deviceExifRec [data-rec-device]').forEach((b) => {
             b.classList.toggle('on', b.dataset.recDevice === activeId);
@@ -614,14 +629,6 @@
         const hit = recommendHit();
         const dev = hit ? deviceById(hit.id) : null;
         if (!hit || !dev) {
-            if (window.QF_DIAG) {
-                const ex0 = exifNow();
-                const exifText = [ex0.make, ex0.model].filter(Boolean).join('/');
-                if (exifText || hit) {
-                    window.QF_DIAG('REC none exif=' + exifText
-                        + ' hit=' + (hit ? hit.id : 'none') + ' dev=' + (dev ? dev.id : 'none'));
-                }
-            }
             if (recSig !== 'none' || !box.hidden) {
                 recSig = 'none';
                 box.hidden = true;
@@ -639,17 +646,13 @@
         const sig = [hit.id, hit.ambiguous ? '1' : '0', exifText, sibs.map((d) => d.id).join(',')].join('|');
         if (sig === recSig && !box.hidden) return;
         recSig = sig;
-        if (window.QF_DIAG) {
-            window.QF_DIAG('REC hit=' + (hit ? hit.id : 'none')
-                + ' exif=' + [ex.make, ex.model].filter(Boolean).join('/'));
-        }
         box.innerHTML = `<div class="der-head">
                 <span class="der-title">${hit.ambiguous ? 'EXIF 匹配到多款' : '根据 EXIF 推荐'}</span>
                 ${exifText ? `<span class="der-exif" title="照片 EXIF 里的相机厂商与型号：${esc(exifText)}">${esc(exifText)}</span>` : ''}
             </div>
             <div class="der-list">${sibs.map((d) => `<button type="button"
                 class="der-item${d.id === activeId ? ' on' : ''}" data-rec-device="${esc(d.id)}"
-                title="${esc(nameOf(d))}">${d.thumb ? `<img src="${esc(d.thumb)}" alt="">` : '<span class="der-ph"></span>'}
+                title="${esc(nameOf(d))}">${d.thumb ? `<img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async">` : '<span class="der-ph"></span>'}
                 <span class="der-name">${esc(d.model || nameOf(d))}</span></button>`).join('')}</div>`;
         box.title = hit.ambiguous ? 'EXIF 型号能对上不止一台，点一台确认' : '';
         box.hidden = false;
@@ -666,7 +669,7 @@
                 data-device="${esc(d.id)}" data-brand="${esc(d.brand || '')}" data-search="${esc(search)}"
                 title="${esc(name)}">
                 <i class="device-rec" hidden>推荐</i>
-                <span class="device-thumb"><img src="${esc(d.thumb)}" alt=""></span>
+                <span class="device-thumb"><img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async" draggable="false"></span>
                 <span class="device-name">${esc(name)}</span>
                 <span class="device-meta">${esc([d.brand, d.category].filter(Boolean).join(' · '))}</span>
             </button>`;
@@ -683,7 +686,9 @@
             <div class="style-head"><label>机型库</label><span id="deviceCount" class="count">${all.length} 台</span></div>
             <div id="deviceExifRec" class="device-exif-rec" hidden></div>
             <div class="device-grid" id="deviceList">${cards}</div>
+            <p id="deviceEmpty" class="note" hidden>没有匹配的机型，换个关键词或品牌试试</p>
             <div id="deviceCurrent" class="device-current" hidden></div>`;
+        built = true;
         recSig = '';
         filterCards();
         bind();
@@ -696,7 +701,25 @@
 
     function bind() {
         const q = host.querySelector('#deviceQuery');
-        if (q) q.addEventListener('input', () => { query = q.value; filterCards(); });
+        if (q) {
+            q.addEventListener('input', () => { query = q.value; filterCards(); });
+            // 搜索框：Esc 清空；Enter 直接套用第一台可见机型。
+            q.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    q.value = '';
+                    query = '';
+                    filterCards();
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    const first = host.querySelector('#deviceList [data-device]:not([hidden])');
+                    if (first) {
+                        e.preventDefault();
+                        applyDevice(first.dataset.device, undefined, {});
+                    }
+                }
+            });
+        }
         const auto = host.querySelector('#btnDeviceAuto');
         if (auto) auto.addEventListener('click', () => matchExif());
         host.querySelectorAll('[data-device-brand]').forEach((b) => b.addEventListener('click', () => {
@@ -778,6 +801,9 @@
     function activate() {
         if (!host) return;
         host.hidden = false;
+        // 机型页默认隐藏：网格（177 张卡片 + 缩略图）第一次切到机型页时才建，
+        // 面板启动不为看不见的页面付 DOM 与图片解码成本。
+        if (!built) render();
         if (!tpl) {
             // 首次进入机型页（或重新打开面板）：按上次存档恢复所选机型和版式。
             if (activeId && deviceById(activeId)) {
@@ -798,7 +824,12 @@
     function deactivate() { if (host) host.hidden = true; }
 
     window.QF_DevicePanel = {
-        init(el) { host = el; loadState(); render(); },
+        init(el) {
+            host = el;
+            loadState();
+            // 只记录状态，不建网格：等第一次 activate() 再渲染。
+            built = false;
+        },
         list,
         isDevice,
         fillExif,
@@ -806,8 +837,7 @@
         setTemplate(t) {
             tpl = t || null;
             if (t && isDevice(t)) activeId = String(t.device.id || activeId);
-            if (!host) return;
-            if (!host.querySelector('#deviceList')) { render(); return; }
+            if (!host || !built) return;
             syncCurrent();
             renderRecommend();
             syncActive();
