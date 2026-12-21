@@ -194,7 +194,6 @@
     let exifStripPref = false;
     // 识别成功时记下文档 key，用来判断「这批 EXIF 是不是这张照片的」
     let exifDocKey = '';
-    let retryExifTimer = 0;
     let previewSource = null;
     let liveTemplate = null;
     let lastTemplate = null;
@@ -657,18 +656,7 @@
         const text = String(msg == null ? '' : msg).replace(/^ERR:/, '');
         diag('EXIF fail=' + text + ' path=' + lastDocPath);
         renderExifFields('识别失败：' + text);
-        // 启动自检会临时切到「未保存的测试文档」再切回来：那一刻 qfGetDocPath 读不到路径，
-        // 识别失败；文档复原后 key 会变，这里补一次，否则 EXIF 机型推荐一直不出现。
-        if (st && !retryExifTimer) {
-            const key = st.key;
-            retryExifTimer = setTimeout(async () => {
-                retryExifTimer = 0;
-                try {
-                    const fresh = await getDocState();
-                    if (fresh && fresh.key !== key) await detectExif();
-                } catch (_) { /* 文档还没就绪，交给下一次交互 */ }
-            }, 800);
-        }
+        // 诊断：失败原因已写入诊断日志
     }
 
     // 把「这张照片的 EXIF」整体作废：面板、内存、当前模板三处一起清，
@@ -2174,7 +2162,7 @@
         prepareSource().catch(() => {});
         // 自检会临时新建并激活「未保存的测试文档」再切回来：若和启动识别同时发生，
         // qfGetDocPath 会指到那份未保存文档，EXIF 读不到且不再重试，机型推荐就永远不出现。
-        // 延后启动，且不让任一等待阻塞面板（evalScript 偶发不回调时预览仍要能用）。
+        // 延后启动，且不让任一等待阻塞面板。
         if (cs && !window.qfMockHost) {
             setTimeout(() => runSelfTest().catch(() => {}), 1500);
         }

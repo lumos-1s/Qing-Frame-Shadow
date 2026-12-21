@@ -8,7 +8,7 @@
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
     else if (root) root.QfsDeviceSchema = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
     // 别名多的品牌排前面，避免「FUJI」抢在「FUJIFILM」之前。

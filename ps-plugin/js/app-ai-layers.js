@@ -22,7 +22,7 @@
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
     if (root) root.AiLayers = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
     const TYPES = ['rect', 'circle', 'line', 'text', 'image', 'photo'];

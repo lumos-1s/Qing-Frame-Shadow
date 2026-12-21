@@ -6,7 +6,7 @@
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
     else if (root) root.QfsColorSpace = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
     const MATRICES = {

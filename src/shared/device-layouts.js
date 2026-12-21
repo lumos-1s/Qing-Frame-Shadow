@@ -10,7 +10,7 @@
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
     else if (root) root.QfsDeviceLayouts = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this), function () {
     'use strict';
 
     const STACK_RATIO = '4:5';
