@@ -536,6 +536,7 @@
             const target = strip.scrollLeft + (ar.left - sr.left) - (strip.clientWidth - ar.width) / 2;
             strip.scrollLeft = Math.max(0, target);
         }
+        syncRoving();
     }
 
     // 把指定机型卡片滚进网格可见区（按 EXIF 识别 / 恢复上次选择时用）。
@@ -546,6 +547,24 @@
         if (b && !b.hidden && typeof b.scrollIntoView === 'function') {
             b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
+    }
+
+    // 网格采用 roving tabindex：整个网格只占一个 Tab 停靠点，方向键在卡片间移动，
+    // 否则 177 张卡片要按 177 次 Tab 才能跳过。
+    function setRovingCard(card) {
+        if (!host) return;
+        host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
+            b.tabIndex = b === card ? 0 : -1;
+        });
+    }
+    function syncRoving() {
+        if (!host) return;
+        const visible = Array.from(host.querySelectorAll('#deviceList [data-device]:not([hidden])'));
+        if (!visible.length) return;
+        const focused = visible.find((b) => b === document.activeElement);
+        const active = visible.find((b) => b.dataset.device === activeId);
+        const cur = visible.find((b) => b.tabIndex === 0);
+        setRovingCard(focused || active || cur || visible[0]);
     }
 
     // 「当前机型」控制区的内容：只包含随选中机型/版式变化的控件。
@@ -628,7 +647,9 @@
         // 一次遍历同时更新选中态与「推荐」角标；机型索引是 Map，查找 O(1)。
         host.querySelectorAll('#deviceList [data-device]').forEach((b) => {
             const id = b.dataset.device;
-            b.classList.toggle('active', id === activeId);
+            const on = id === activeId;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
             const badge = b.querySelector('.device-rec');
             if (!badge) return;
             const d = recDev ? deviceById(id) : null;
@@ -638,6 +659,7 @@
         host.querySelectorAll('#deviceExifRec [data-rec-device]').forEach((b) => {
             b.classList.toggle('on', b.dataset.recDevice === activeId);
         });
+        syncRoving();
     }
 
     // 照片 EXIF 能对上的机型单独列在列表最上面（与桌面端同一口径）：
@@ -687,6 +709,7 @@
             const search = `${name} ${d.brand || ''} ${d.model || ''} ${d.category || ''}`.toLowerCase();
             return `<button type="button" class="device-card${activeId === d.id ? ' active' : ''}"
                 data-device="${esc(d.id)}" data-brand="${esc(d.brand || '')}" data-search="${esc(search)}"
+                tabindex="-1" aria-pressed="${activeId === d.id ? 'true' : 'false'}"
                 title="${esc(name)}">
                 <i class="device-rec" hidden>推荐</i>
                 <span class="device-thumb"><img src="${esc(d.thumb)}" alt="" loading="lazy" decoding="async" draggable="false"></span>
@@ -714,6 +737,10 @@
         bind();
         const grid = host.querySelector('#deviceList');
         if (grid && keepScroll) grid.scrollTop = keepScroll;
+        // 已缓存的缩略图不会再触发 load，直接亮出来；其余等 load 事件淡入
+        host.querySelectorAll('#deviceList .device-thumb img').forEach((img) => {
+            if (img.complete && img.naturalWidth) img.classList.add('ready');
+        });
         syncCurrent();
         renderRecommend();
         syncActive();
@@ -749,10 +776,53 @@
         }));
         // 卡片与推荐行用事件委托：网格只建一次 DOM，点击只切 active/重画控制区。
         const grid = host.querySelector('#deviceList');
-        if (grid) grid.addEventListener('click', (e) => {
-            const b = e.target && e.target.closest ? e.target.closest('[data-device]') : null;
-            if (b && grid.contains(b)) applyDevice(b.dataset.device, undefined, {});
-        });
+        if (grid) {
+            grid.addEventListener('click', (e) => {
+                const b = e.target && e.target.closest ? e.target.closest('[data-device]') : null;
+                if (b && grid.contains(b)) applyDevice(b.dataset.device, undefined, {});
+            });
+            // 缩略图懒加载完成后淡入（load 不冒泡，用捕获阶段统一接）
+            grid.addEventListener('load', (e) => {
+                const t = e.target;
+                if (t && t.tagName === 'IMG') t.classList.add('ready');
+            }, true);
+            // 键盘：方向键在卡片间移动（3 列布局），Home/End 到首尾，空格/回车套用
+            grid.addEventListener('keydown', (e) => {
+                if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].indexOf(e.key) < 0) return;
+                const cards = Array.from(grid.querySelectorAll('[data-device]:not([hidden])'));
+                if (!cards.length) return;
+                const cur = cards.indexOf(document.activeElement);
+                if (cur < 0) return;
+                e.preventDefault();
+                let next = cur;
+                if (e.key === 'ArrowLeft') next = Math.max(0, cur - 1);
+                else if (e.key === 'ArrowRight') next = Math.min(cards.length - 1, cur + 1);
+                else if (e.key === 'ArrowUp') next = Math.max(0, cur - 3);
+                else if (e.key === 'ArrowDown') next = Math.min(cards.length - 1, cur + 3);
+                else if (e.key === 'Home') next = 0;
+                else if (e.key === 'End') next = cards.length - 1;
+                const target = cards[next];
+                if (target) {
+                    setRovingCard(target);
+                    target.focus();
+                }
+            });
+            grid.addEventListener('focusin', (e) => {
+                const b = e.target && e.target.closest ? e.target.closest('[data-device]') : null;
+                if (b && grid.contains(b)) setRovingCard(b);
+            });
+        }
+        // 品牌条是单行横向滚动：鼠标滚轮在条上直接横滚，滚到两端后交还页面纵向滚动
+        const brandsEl = host.querySelector('.device-brands');
+        if (brandsEl) brandsEl.addEventListener('wheel', (e) => {
+            if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+            if (brandsEl.scrollWidth <= brandsEl.clientWidth) return;
+            const atStart = brandsEl.scrollLeft <= 0 && e.deltaY < 0;
+            const atEnd = brandsEl.scrollLeft + brandsEl.clientWidth >= brandsEl.scrollWidth - 1 && e.deltaY > 0;
+            if (atStart || atEnd) return;
+            brandsEl.scrollLeft += e.deltaY;
+            e.preventDefault();
+        }, { passive: false });
         const rec = host.querySelector('#deviceExifRec');
         if (rec) rec.addEventListener('click', (e) => {
             const b = e.target && e.target.closest ? e.target.closest('[data-rec-device]') : null;

@@ -36,10 +36,12 @@
         logEl.textContent += line + '\n';
         // 日志只留最近一段，避免长时间使用后越滚越大
         if (logEl.textContent.length > 24000) logEl.textContent = logEl.textContent.slice(-18000);
+        const panel = document.getElementById('logPanel');
         if (/失败|ERR|错误/.test(line)) {
-            const panel = document.getElementById('logPanel');
             if (panel) panel.open = true;
         }
+        // 日志面板开着时自动跟到最新一行
+        if (panel && panel.open) logEl.scrollTop = logEl.scrollHeight;
     }
     function clearLog() { if (logEl) logEl.textContent = ''; }
     let toastTimer = 0;
@@ -1667,11 +1669,20 @@
         const wall = document.getElementById('presetWall');
         if (!wall || !presetSel) return;
         const cur = String(presetSel.value);
-        wall.querySelectorAll('[data-wall]').forEach((b) => {
-            b.classList.toggle('active', b.dataset.wall === cur);
+        const btns = Array.from(wall.querySelectorAll('[data-wall]'));
+        btns.forEach((b) => {
+            const on = b.dataset.wall === cur;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', on ? 'true' : 'false');
         });
-        const active = wall.querySelector(`[data-wall="${cur}"]`);
-        if (!active || active.hidden) return;
+        // roving tabindex：95 个风格按钮只占一个 Tab 停靠点，方向键在墙上移动
+        const visible = btns.filter((b) => !b.hidden);
+        const focused = visible.find((b) => b === document.activeElement);
+        const active = visible.find((b) => b.dataset.wall === cur);
+        const curTab = visible.find((b) => b.tabIndex === 0);
+        const pick = focused || active || curTab || visible[0];
+        btns.forEach((b) => { b.tabIndex = b === pick ? 0 : -1; });
+        if (!active) return;
         const wr = wall.getBoundingClientRect();
         const ar = active.getBoundingClientRect();
         if (ar.top < wr.top) wall.scrollTop -= (wr.top - ar.top);
@@ -1712,6 +1723,27 @@
                 if (!b || !presetSel) return;
                 presetSel.value = b.dataset.wall;
                 presetSel.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            // 键盘：方向键在风格墙移动（2 列布局），Home/End 到首尾，回车/空格套用
+            wall.addEventListener('keydown', (e) => {
+                if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].indexOf(e.key) < 0) return;
+                const btns = Array.from(wall.querySelectorAll('[data-wall]:not([hidden])'));
+                if (!btns.length) return;
+                const cur = btns.indexOf(document.activeElement);
+                if (cur < 0) return;
+                e.preventDefault();
+                let next = cur;
+                if (e.key === 'ArrowLeft') next = Math.max(0, cur - 1);
+                else if (e.key === 'ArrowRight') next = Math.min(btns.length - 1, cur + 1);
+                else if (e.key === 'ArrowUp') next = Math.max(0, cur - 2);
+                else if (e.key === 'ArrowDown') next = Math.min(btns.length - 1, cur + 2);
+                else if (e.key === 'Home') next = 0;
+                else if (e.key === 'End') next = btns.length - 1;
+                const target = btns[next];
+                if (target) {
+                    btns.forEach((b) => { b.tabIndex = b === target ? 0 : -1; });
+                    target.focus();
+                }
             });
         }
         filterWall(presetSearch ? presetSearch.value : '');
@@ -2227,9 +2259,11 @@
         document.addEventListener('keydown', (e) => {
             const tag = String((e.target && e.target.tagName) || '').toLowerCase();
             const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+            // 焦点在按钮/链接/折叠标题上时，回车交给控件自己的默认行为（套用风格、选机型、展开）
+            const interactive = tag === 'button' || tag === 'a' || tag === 'summary';
             if (e.key === 'Escape' && busy) { cancelRequested = true; e.preventDefault(); return; }
             if (typing) return;
-            if (e.key === 'Enter' && !busy) { e.preventDefault(); apply(); return; }
+            if (e.key === 'Enter' && !busy && !interactive) { e.preventDefault(); apply(); return; }
             if (e.key === '/') {
                 e.preventDefault();
                 // 当前在哪个页签就聚焦哪个页签的搜索框
