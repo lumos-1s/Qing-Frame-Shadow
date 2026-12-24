@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.40-orange?style=flat-square" alt="Version 0.1.40"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.41-orange?style=flat-square" alt="Version 0.1.41"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20·%20macOS-0078D4?style=flat-square" alt="Windows 10/11 · macOS">
 </p>
 
@@ -28,9 +28,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| `Qingframe-Setup-0.1.40-x64.exe` | Windows 安装版（NSIS），推荐 |
-| `Qingframe-Portable-0.1.40-x64.exe` | Windows 便携版，免安装 |
-| `Qingframe-0.1.40-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
+| `Qingframe-Setup-0.1.41-x64.exe` | Windows 安装版（NSIS），推荐 |
+| `Qingframe-Portable-0.1.41-x64.exe` | Windows 便携版，免安装 |
+| `Qingframe-0.1.41-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
 
 > **首次打开出现 SmartScreen「未知发布者」**：点「更多信息 → 仍要运行」。安装包目前**未签名**，这是未签名软件的正常行为；想先核对可运行 `certutil -hashfile <安装包> SHA256`（每个 Release 正文都附了 SHA-256），或改用便携版。
 >
@@ -38,14 +38,14 @@
 
 ### Photoshop 面板（Photoshop 2022 及以上）
 
-到 [ps-v0.1.40](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/tag/ps-v0.1.40)（以及之后的 `ps-v*` 标签）下载 `qingframe-ps-v*.zip`：
+到 [ps-v0.1.41](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/tag/ps-v0.1.41)（以及之后的 `ps-v*` 标签）下载 `qingframe-ps-v*.zip`：
 
 1. 把 zip 解压到任意位置（**不要在压缩包里直接双击**）
 2. 双击 `install.bat`
 3. 重启 Photoshop → 菜单 `窗口 → 扩展功能 → 清框影桥接`
 4. 卸载：双击 `uninstall.bat`
 
-面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 96 款边框预设与 177 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。
+面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 96 款边框预设与 191 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。
 
 <a id="screenshots"></a>
 ## 先看真实效果
@@ -66,7 +66,7 @@
 - **边框与排版** — 96 款边框预设：杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停即预览，点选即套用，每款参数都能继续改。
 - **调色** — 直方图、曲线、混色器、校准、蒙版、黑白与锐化；吸管定白平衡、溢出警示、一键自动调色，全程本地计算、可撤销。
 - **RAW 直读** — arw / cr2 / cr3 / nef / raf / dng 等三十余种格式，先出代理图，切到该张自动补齐全尺寸。
-- **机型卡片** — 177 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
+- **机型卡片** — 191 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
 - **文字 · Logo · EXIF · 签名** — 自动读取相机参数，签名与头像排版，文字可在画布上拖动、改字号颜色。
 - **我的样式 / 我的调色** — 把边框、文字、Logo 存成本机样式；调色可导出 Lightroom 可读的 `.xmp`。
 - **批量出图 · 拼图 · 切图** — 多图导入、逐张记忆样式、照片墙、拼图字幕、2×2 到自定义行列切图；PNG / JPEG / WebP，最高 8192px，可选 sRGB / Display P3 / Adobe RGB。
@@ -75,6 +75,14 @@
 ## 最近更新
 
 完整变更见 [Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases)；应用内「设置 → 关于 → 更新内容」也有离线版。
+
+### v0.1.41 · 2026-12-24
+
+- 新增「拍摄地邮戳」：读 EXIF 的 GPS 坐标，离线反查最近城市（内置 3.4 万条 GeoNames 城市库），生成可拖拽、可旋转的邮戳贴纸。
+- 新增「前后对比」：快捷键 C 一键左右分屏看原图与成片，分割线可拖到两端；开着对比导出即得分屏成片。
+- 拼图新增「胶片整卷」版式与「12·宫格」版式（含格子比例选项）；年度照片墙新增「语义排序」与「跟随照片」自动配色。
+- 机型库扩充至 191 台：索尼 A1 / A1 II / A7 / A7 V / A7C / A7CR 银 / A7 III / A7S / A7S III / A7R II / A7R III / A7R V / A7R VI，大疆 RC / RC 2 / RC Plus / RC Pro 2 等。
+- 拼图导出明显提速；前后对比拖动分割线更跟手；PS 面板机型卡片支持机身旋转、键盘导航与标题栏「♥ 打赏」。
 
 ### v0.1.40 · 2026-12-20
 
