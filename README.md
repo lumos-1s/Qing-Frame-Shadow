@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.41-orange?style=flat-square" alt="Version 0.1.41"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.42-orange?style=flat-square" alt="Version 0.1.42"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20·%20macOS-0078D4?style=flat-square" alt="Windows 10/11 · macOS">
 </p>
 
@@ -28,9 +28,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| `Qingframe-Setup-0.1.41-x64.exe` | Windows 安装版（NSIS），推荐 |
-| `Qingframe-Portable-0.1.41-x64.exe` | Windows 便携版，免安装 |
-| `Qingframe-0.1.41-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
+| `Qingframe-Setup-0.1.42-x64.exe` | Windows 安装版（NSIS），推荐 |
+| `Qingframe-Portable-0.1.42-x64.exe` | Windows 便携版，免安装 |
+| `Qingframe-0.1.42-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
 
 > **首次打开出现 SmartScreen「未知发布者」**：点「更多信息 → 仍要运行」。安装包目前**未签名**，这是未签名软件的正常行为；想先核对可运行 `certutil -hashfile <安装包> SHA256`（每个 Release 正文都附了 SHA-256），或改用便携版。
 >
@@ -45,7 +45,7 @@
 3. 重启 Photoshop → 菜单 `窗口 → 扩展功能 → 清框影桥接`
 4. 卸载：双击 `uninstall.bat`
 
-面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 96 款边框预设与 191 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。
+面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 96 款边框预设与 191 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。（v0.1.42 桌面端发布时 PS 面板未更新，请继续使用 `ps-v0.1.41`。）
 
 <a id="screenshots"></a>
 ## 先看真实效果
@@ -66,7 +66,7 @@
 - **边框与排版** — 96 款边框预设：杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停即预览，点选即套用，每款参数都能继续改。
 - **调色** — 直方图、曲线、混色器、校准、蒙版、黑白与锐化；吸管定白平衡、溢出警示、一键自动调色，全程本地计算、可撤销。
 - **RAW 直读** — arw / cr2 / cr3 / nef / raf / dng 等三十余种格式，先出代理图，切到该张自动补齐全尺寸。
-- **机型卡片** — 191 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
+- **机型卡片** — 193 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
 - **文字 · Logo · EXIF · 签名** — 自动读取相机参数，签名与头像排版，文字可在画布上拖动、改字号颜色。
 - **我的样式 / 我的调色** — 把边框、文字、Logo 存成本机样式；调色可导出 Lightroom 可读的 `.xmp`。
 - **批量出图 · 拼图 · 切图** — 多图导入、逐张记忆样式、照片墙、拼图字幕、2×2 到自定义行列切图；PNG / JPEG / WebP，最高 8192px，可选 sRGB / Display P3 / Adobe RGB。
@@ -75,6 +75,14 @@
 ## 最近更新
 
 完整变更见 [Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases)；应用内「设置 → 关于 → 更新内容」也有离线版。
+
+### v0.1.42 · 2026-12-26
+
+- 机型卡片签名行正式参与排版：作为编译器第六行跟在日期下方，随文案数量自动给机身让步；可在画布点选拖动到任意位置。文案区新增签名字体（默认「志莽行书」）、颜色（默认金色，可选 9 色与自定义）与大小（50%–200%），跨重启记住上次选择。
+- 文字与签名均可横向 / 纵向拉伸（30%–300%）；机型卡片新增「换边」、机身双层阴影与「位置 / 亮度 / 大小」三微调。
+- 机型文案「其余字色」可独立改色；经典版补齐照片旋转、文案显示选择、日期地点、九宫格与机身亮度；新照片按画幅自动选上下拼 / 左右拼。
+- 签名字体池全部平铺展示，窄侧栏控件统一对齐；书法题字水印补上预设墙封面；机型库扩至 193 台（新增尼康 Z70、Zf 等）。
+- 修复动态比例机型卡改画布比例被压扁、上下拼 / 左右拼底纸换色失效、勾选文案时屏幕照片意外旋转、签名大小倍率非线性放大等问题。
 
 ### v0.1.41 · 2026-12-24
 
