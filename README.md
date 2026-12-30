@@ -8,12 +8,12 @@
   给照片一副好框，给参数一个位置。
 </p>
 
-<p align="center"><sub>A local-first Windows / macOS desktop app — 96 presets and 96 frame styles, live grading, RAW developing, watermarks and batch export. No account, no uploads.</sub></p>
+<p align="center"><sub>A local-first Windows / macOS desktop app — 98 presets and 97 frame styles, live grading, RAW developing, watermarks and batch export. No account, no uploads.</sub></p>
 
 <p align="center">
   <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/stargazers"><img src="https://img.shields.io/github/stars/lumos-1s/Qing-Frame-Shadow?style=flat-square&color=blue" alt="GitHub stars"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat-square" alt="MIT License"></a>
-  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.42-orange?style=flat-square" alt="Version 0.1.42"></a>
+  <a href="https://github.com/lumos-1s/Qing-Frame-Shadow/releases"><img src="https://img.shields.io/badge/version-0.1.44-orange?style=flat-square" alt="Version 0.1.44"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20·%20macOS-0078D4?style=flat-square" alt="Windows 10/11 · macOS">
 </p>
 
@@ -28,9 +28,9 @@
 
 | 文件 | 说明 |
 |---|---|
-| `Qingframe-Setup-0.1.42-x64.exe` | Windows 安装版（NSIS），推荐 |
-| `Qingframe-Portable-0.1.42-x64.exe` | Windows 便携版，免安装 |
-| `Qingframe-0.1.42-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
+| `Qingframe-Setup-0.1.44-x64.exe` | Windows 安装版（NSIS），推荐 |
+| `Qingframe-Portable-0.1.44-x64.exe` | Windows 便携版，免安装 |
+| `Qingframe-0.1.44-universal.dmg` / `.zip` | macOS（Apple Silicon + Intel 通用，未签名） |
 
 > **首次打开出现 SmartScreen「未知发布者」**：点「更多信息 → 仍要运行」。安装包目前**未签名**，这是未签名软件的正常行为；想先核对可运行 `certutil -hashfile <安装包> SHA256`（每个 Release 正文都附了 SHA-256），或改用便携版。
 >
@@ -38,14 +38,14 @@
 
 ### Photoshop 面板（Photoshop 2022 及以上）
 
-到 [ps-v0.1.41](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/tag/ps-v0.1.41)（以及之后的 `ps-v*` 标签）下载 `qingframe-ps-v*.zip`：
+到 [ps-v0.1.43](https://github.com/lumos-1s/Qing-Frame-Shadow/releases/tag/ps-v0.1.43)（以及之后的 `ps-v*` 标签）下载 `qingframe-ps-v*.zip`：
 
 1. 把 zip 解压到任意位置（**不要在压缩包里直接双击**）
 2. 双击 `install.bat`
 3. 重启 Photoshop → 菜单 `窗口 → 扩展功能 → 清框影桥接`
 4. 卸载：双击 `uninstall.bat`
 
-面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 96 款边框预设与 191 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。（v0.1.42 桌面端发布时 PS 面板未更新，请继续使用 `ps-v0.1.41`。）
+面板装进当前用户目录（`%APPDATA%\Adobe\CEP\extensions`），**不需要管理员权限，也不需要签名证书**；安装脚本是纯文本，可打开核对。面板内置与桌面端同一份的 98 款边框预设与 197 台机型卡片库，支持 EXIF 自动回填、机型推荐、批量导出。（v0.1.44 桌面端发布时 PS 面板未更新，请继续使用 `ps-v0.1.43`。）
 
 <a id="screenshots"></a>
 ## 先看真实效果
@@ -63,10 +63,10 @@
 <a id="features"></a>
 ## 能做什么
 
-- **边框与排版** — 96 款边框预设：杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停即预览，点选即套用，每款参数都能继续改。
+- **边框与排版** — 98 款边框预设：杂志、拍立得、邮票、报纸、撕纸、胶片、渐变卡、3D 卡、水印与头像叠加；悬停即预览，点选即套用，每款参数都能继续改。
 - **调色** — 直方图、曲线、混色器、校准、蒙版、黑白与锐化；吸管定白平衡、溢出警示、一键自动调色，全程本地计算、可撤销。
 - **RAW 直读** — arw / cr2 / cr3 / nef / raf / dng 等三十余种格式，先出代理图，切到该张自动补齐全尺寸。
-- **机型卡片** — 193 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
+- **机型卡片** — 197 台相机机身库：机身剪影角标、机身档案卡、器材进化轴等版式，按 EXIF 自动匹配机型，屏幕里显示你的照片。
 - **文字 · Logo · EXIF · 签名** — 自动读取相机参数，签名与头像排版，文字可在画布上拖动、改字号颜色。
 - **我的样式 / 我的调色** — 把边框、文字、Logo 存成本机样式；调色可导出 Lightroom 可读的 `.xmp`。
 - **批量出图 · 拼图 · 切图** — 多图导入、逐张记忆样式、照片墙、拼图字幕、2×2 到自定义行列切图；PNG / JPEG / WebP，最高 8192px，可选 sRGB / Display P3 / Adobe RGB。
@@ -75,6 +75,14 @@
 ## 最近更新
 
 完整变更见 [Releases](https://github.com/lumos-1s/Qing-Frame-Shadow/releases)；应用内「设置 → 关于 → 更新内容」也有离线版。
+
+### v0.1.44 · 2026-12-30
+
+- 设计室（自由画板）大升级：15 套版式库一键套用，按当前照片自动推荐 3 套版式，另有随机版式与「换一组照片」；照片框双击进入框内取景、右键菜单替换 / 锁定 / 复制 / 置顶 / 删除；相框风格五选一（拍立得 / 胶片 / 细白边 / 无框 / 圆角杂志），拍立得底栏可写字。
+- 设计室画布底支持纯色 / 纸纹 / 背景图（浓淡、缩放、模糊）与全局光影；机型卡片可直接作为元素放进画布，Logo 与机型元素支持拖边单向拉伸。
+- 元素按模式隔离：照片加框（含切图）/ 设计室 / 拼图 各有一套独立的 Logo、文字、贴纸，切换模式互不串；新增第 98 款边框「黑底柔边」，机型库扩至 197 台（新增 Insta360 Ace、小米 14 / 15 / 15 Pro）。
+- 新增快捷键面板（按 ?）、参数行右键菜单（精确值 / 重置 / 复制粘贴）、照片库搜索筛选与悬停抽拉预览；界面质感新增「液态玻璃」皮肤与系统透明（实验）。
+- 机型卡片几何重做：机身始终留在画布内、屏幕照片按洞位贴合并盖住内框描边，旧工程坏几何打开即自修复；设计室拖动更跟手，照片库刷新不再弹回顶部。
 
 ### v0.1.42 · 2026-12-26
 
